@@ -187,3 +187,105 @@ threshold (Amendment 1: under both fill models) also holds with the charge at 1%
 with no data behind it must survive being wrong by a factor of two. Results at 2%, 5% and under (b) are reported
 next to it and must be stated in any proposal; they are not thresholds, because no number for them could be
 justified today. Everything else in the registration and in Amendment 1 is unchanged.
+
+---
+## Amendment 3 (2026-11-30; written after the mechanics code exists, before that code has processed any real quote or print, and before any outcome is computed)
+Owner, 2026-11-30: "Choose C: evaluate both sizes, with the existing threshold required under both. Record this as a
+dated amendment before processing real-event outcomes." And: "Keep the original 30-event population unchanged. Do not
+count the two sizes as independent observations or replace unfilled events." "Missing operational size, quotes, or
+prints must produce the registered explicit status—not an invented estimate or silent exclusion." "One letter must
+not have a universal interpretation across tapes."
+
+**What does not change.** The population (the first 30 price-test events from 2026-11-23, in order), the single read
+(the 30th event or 2027-02-26), the seal, the reported figures, the one governing figure (per alert, an unfilled alert
+at 0), the session lower bound, the use of the result (a label), and everything in Amendments 1 and 2.
+
+### 1. Why an amendment about the order's size is needed
+Amendment 1 says "Order size = the short book's paper size for that alert, in shares". Building the variant showed
+that this quantity does not exist for most events. The book sizes a trade at one place only: when it creates the
+alert's row as a candidate (`fade._insert`: `trade_weight x drift_scale`, "fixed at entry"). An alert that is refused
+before that point (a repeat of the prior week, outside the hours) is never sized, and the settings the size is
+computed from (the dollar setting, the drift scale) are kept as current values with no history. Size matters to this
+variant in one way: it decides whether the volume traded through the limit makes a FULL fill or a PARTIAL one, and
+only full fills count toward the 15 of the threshold; a partial fill enters per alert as its fraction. A quantity
+that changes the count must be fixed before any outcome exists, not chosen afterwards. That is the whole reason.
+
+Not claimed: that the larger order gives the more conservative return (it changes which events are full fills and
+how much weight a partial fill carries; the direction of the effect on the average is not known), or that a threshold
+which is harder to meet is for that reason a valid one.
+
+### 2. The two sizes
+| Name | Definition | When it does not exist |
+|---|---|---|
+| **Fixed research size** | $5,000 per event: shares = 5,000 / the limit price | never |
+| **Operational size** | the size the book itself fixed for that alert at its decision: the `weight` stored on the alert's own row (written once, when the row was created) x the short book's value at the decision (its starting value compounded over the short trades settled BEFORE the decision, by their stored settlement times), divided by the limit price | the row has no stored weight (the book never sized the alert), or no row exists. Nothing is reconstructed from today's settings, from another alert, or from a default |
+
+Both are computed for the same 30 events. They are two readings of one sample: never 60 observations, never pooled,
+never averaged together.
+
+### 3. The threshold, under both
+A follow-up may be PROPOSED only if the threshold of the registration as amended (at least 15 FULL fills and the
+per-event lower bound above 0 with an unfilled event at 0; under AS WRITTEN and AS SPECIFIED; and with the locate at
+1% under (a)) holds **under the fixed research size AND under the operational size**.
+
+An event with no operational size keeps its place among the 30 and is shown by name with the status "no operational
+size". It is not replaced, not given the other size, and not counted as a fill. Under the operational size the
+threshold is NOT MET when any event with no operational size had eligible volume through its limit (its fill could
+not be classed): unknown is not a pass. Passing permits proposing one independent follow-up, by the owner's
+decision. It is not evidence, and it authorizes no trade.
+
+### 4. Missing data: the explicit statuses
+| What is missing | Status of the event | In the figures |
+|---|---|---|
+| No usable standing quote at the submission (none that session, a zero side, offer at or under the bid) | "no quote" (as registered): no order | not filled; stays in every per-alert figure |
+| The offer is less than one tick above the bid | "no order: tick check" (Amendment 1) | not filled; stays |
+| A quote or print request failed, was cut at its page bound, or returned unreadable rows | "not measured (data)": tried again on later nights | never read as "no quote" or "no print". An event still not measured at the read is listed by name, and the read says the figures are incomplete |
+| No stored weight | "no operational size" (section 3) | fixed-size figures unaffected |
+| A halt: the order is entered and nothing prints | not filled (as registered) | stays |
+
+### 5. Which prints count, per tape (`print-eligibility-v1 2026-11-30`, `sgt.fast.print_rules`)
+The two plans that publish the tape define their own sale-condition tables. "B" is an Average Price Trade on tapes A
+and B (CTA) and an ordinary Bunched Trade on tape C (UTP), whose average-price code is "W". Sources read 2026-11-30:
+CTS Pillar Multicast Output Binary Specification 2.11b (2026-01-29); UTP Data Feed Services Specification 4.1
+(September 2026), sections 3.14.1 and 3.14.2; the data vendor's own tables per tape, which agree.
+
+| Reading | Rule |
+|---|---|
+| AS SPECIFIED, "eligible trades" | a WHITELIST per tape of ordinary continuous-market executions of a round lot or more: regular sale, intermarket sweep, automatic execution (CTA), Rule 127 / 155, bunched (UTP), yellow flag regular (UTP). Everything else is refused with its reason: Amendment 1's list (odd lot, average price, derivatively priced, out of sequence, extended hours, corrected), and also prints it did not name: not regular-way settlement, contingent, prior reference price, price variation, official open / close, auction prints (opening, reopening, closing), crosses, late reports, the special trades of tape C (acquisition, distribution, split, stopped stock), reserved codes, a code the tape's table does not have, and a tape-dependent code on a print whose tape is unknown |
+| AS WRITTEN, "official trade", and the buy stop's "first trade at or above it" | a price-setting trade as the official record already reads one (`intrabar.EXCLUDED_CONDITIONS`), with the one correction the plans require: an average-price print is not one on any tape |
+
+Why the wider refusal list: Amendment 1's sentence is "Only regular-way prints of a round lot or more can fill us";
+a whitelist is that sentence as code, and an unknown code is then refused instead of counted. It removes fills that
+would rest on an assumption about a print we cannot verify. No claim is made about what it does to the result.
+
+The frozen execution model (`exec_model v1`, the nightly ledger and its registered review) keeps its own single list
+and is NOT changed by this amendment or this code. Recorded for the owner (tests in `tests/fast/test_print_rules.py`):
+that list does not refuse "B" on tapes A and B, so there an average-price print survives its cleaning; in that model
+such a print cannot create a stop crossing by itself (a crossing is only looked for in a minute whose official bar
+reached the level) but can be taken as the first crossing inside such a minute. Whether any stored trade was touched
+has not been measured. A correction to that model would be its own versioned change, by the owner's decision.
+
+### 6. Three points on which the registration is silent, fixed now
+1. A print stamped at the exact instant of submission is not ours: only prints strictly after it count, in both models.
+2. The time of an AS SPECIFIED fill is the print that completes the filled quantity (full: the print that brings the
+   eligible volume through the limit up to the order; partial: the last qualifying print of the window). The exit
+   clock of the frozen fade starts there.
+3. "Strictly above" is compared at 1/10,000 of a dollar. The volume that was through the limit by less than one tick
+   is reported beside every fill; it is not a criterion.
+
+### 7. The seal, and what the validation may reveal
+- **Mechanics validation** (Amendment 1) runs on the 23 flagged events of 2026-11-04 to 11-20. They are not among
+  the 30 and their bar-priced results were already seen (disclosed above). The validation computes, per event: order
+  or no order and why, the limit, the quote's age, the displayed size, the prints of the order's life with the
+  reason each was dropped, the eligible volume through the limit, full / partial / none and the time. It computes no
+  exit, no return, and no total of fills across events.
+- **The five hand checks** (the first five by date: CHSN and PMAX 2026-11-04, SERV and SNT 2026-11-06, NCI
+  2026-11-10) show raw quotes from 2 s before to 6 s after the decision and every print at or above the limit in the
+  67 s after it. A reader learns the price path of that minute for those five stocks. A reader does not learn an
+  exit or a result from them. They appear in the pull request, which the owner and the assistant session that wrote
+  it can read; the raw file stays under `reports/` (not in the repository, not on the site).
+- **The forward cohort.** The nightly step writes one line per event to its own file on the runner
+  (`reports/ssr_limit/sealed.jsonl`). Its log line states only how many events were written and how many are "not
+  measured (data)". No price, fill, count of fills or result is printed, texted, summarized or shown on the site.
+  The seal is a rule, not a lock: anyone with a shell on the runner (the owner; the assistant session) could open
+  the file. Opening it before the read point is forbidden and would be reported as a breach of this registration.
