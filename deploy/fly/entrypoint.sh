@@ -84,6 +84,10 @@ if [ "${1:-}" = "job" ]; then
                 run reports/feed_shadow/run.log python /app/scripts/feed_shadow.py compare ;;
     execledger) mkdir -p reports/exec_model
                run reports/exec_model/run.log python /app/scripts/exec_ledger.py --append reports/exec_model/ledger.jsonl ;;
+    # 2026-11-30 (prereg_short_price_test_limit_2026-11-22, Amendment 3): the sealed variant short-ssr-limit-v1, after
+    # the ledger's append, in its own step and its own file; a failure here cannot touch the ledger. Counts only in its log.
+    ssrlimit)  mkdir -p reports/ssr_limit
+               run reports/ssr_limit/run.log python /app/scripts/ssr_limit.py nightly ;;
     fadechallengers) run reports/fade_challengers/run.log python /app/scripts/fade_challengers.py shadow ;;
     fadeexits) run reports/fade_exits/run.log python /app/scripts/fade_exits.py shadow ;;
     fadehold)  run reports/fade_hold/run.log python /app/scripts/fade_exits.py shadow --study hold ;;

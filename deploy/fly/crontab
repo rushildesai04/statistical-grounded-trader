@@ -35,6 +35,9 @@
 # Execution model (audit phase 2, 2026-11-21): each settled alert trade re-priced from the official quotes and trades
 # of its own decision time; appended to reports/exec_model/ledger.jsonl. Read-only on the ops database.
 25 21 * * 1-5  /app/deploy/entrypoint.sh job execledger
+# 2026-11-30: the sealed variant short-ssr-limit-v1 (H1), after the ledger; writes only reports/ssr_limit/sealed.jsonl.
+# Its results are sealed until its 30th event or 2027-02-26: the log line states counts only.
+32 21 * * 1-5  /app/deploy/entrypoint.sh job ssrlimit
 # 2026-11-27 (owner: the no-cost Stage 0 of the feed shadow): what the live candle reader held at each look, set
 # beside the vendor's finished candles (free feed, and the full tape, free once 15 minutes old). One line a session
 # in reports/feed_shadow/daily.jsonl; no trade result is read; nothing but its own files is written.

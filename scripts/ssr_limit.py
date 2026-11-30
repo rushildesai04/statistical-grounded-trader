@@ -1,6 +1,7 @@
 """Variant short-ssr-limit-v1 (H1): the MECHANICS-ONLY validation of its fill model.
 
     python scripts/ssr_limit.py validate RAW.json            # prints one JSON document; reads nothing else
+    python scripts/ssr_limit.py nightly                      # on the runner, after the ledger's append: sealed
 
 Registration: docs/findings/prereg_short_price_test_limit_2026-11-22.md, Amendment 1, "Validation of the fill model,
 before any return is looked at". ``RAW.json`` holds, per event, the official standing quote at the decision + 1 s and
@@ -22,13 +23,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from sgt.fast import ssr_limit as sl
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from sgt.fast import ssr_limit as sl  # noqa: E402
 
 MAX_BYTES = 200_000_000                      # the raw file, bounded
 FIXED_USD = 5_000.0                          # Amendment 3: the fixed research size, dollars per event
 FIXED, OPERATIONAL = "fixed research size", "operational size"
 NO_SIZE = "no operational size"              # the book never sized this alert: never reconstructed (Amendment 3)
 NOT_MEASURED = "not measured (data)"
+NOT_IN_SAMPLE = "not in the sample"
 HAND = 5                                     # the first five events by date are checked by hand
 
 
@@ -129,12 +133,263 @@ def validate(doc: dict) -> dict:
                             for e, m in list(zip(events, every))[:HAND]]}
 
 
+# --- the sealed nightly step (the forward cohort) ----------------------------------------------------------------------
+# Registration, "Operation": computed after the baseline's nightly append, in its own step; it writes only its own
+# file. Amendment 3, section 7: the log line states counts only. Nothing here is shown anywhere else.
+
+COHORT_FROM, SAMPLE_N = "2026-11-23", 30
+SEALED = Path("reports/ssr_limit/sealed.jsonl")
+SEALED_MAX_BYTES = 50_000_000
+OPS_DB = "reports/ops/ops.db"
+LOCATE_NOTE = "locate assumed 0.5%, applied at the read (Amendment 2); every figure here is gross"
+
+
+def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
+    """The forward record's events from COHORT_FROM that have a stored receipt time, in the order they were decided
+    (the later of the receipt and the tested minute's start), each once per stock and session. Events received more
+    than five minutes after posting are not events at that timing (the baseline's rule)."""
+    from sgt.fast import fade
+
+    ev = ev[(ev.status == "ok") & (ev.session.astype(str) >= COHORT_FROM)]
+    got = got.assign(posted_at=pd.to_datetime(got.posted_at, utc=True, format="ISO8601"))
+    got = got.sort_values("created_at").drop_duplicates(["symbol", "posted_at"])
+    ev = ev.merge(got, on=["symbol", "posted_at"], how="left")
+    out = []
+    for r in ev[ev.created_at.notna()].itertuples(index=False):
+        posted = pd.Timestamp(r.posted_at)
+        received = pd.to_datetime(r.created_at, utc=True)
+        decided = max(received, pd.Timestamp(fade.entry_start(posted.to_pydatetime())))
+        if decided - posted > pd.Timedelta(fade.MAX_ENTRY_DELAY):
+            continue
+        w = getattr(r, "weight", None)
+        out.append({"symbol": r.symbol, "session": str(r.session), "alert_type": r.alert_type, "posted_at": posted,
+                    "received_at": received, "decided_at": decided,
+                    "weight": float(w) if w is not None and pd.notna(w) else None,
+                    "ib_avail": float(r.ib_avail) if pd.notna(r.ib_avail) else None,
+                    "bar_priced_net": float(r.tested_net) if pd.notna(getattr(r, "tested_net", float("nan"))) else None})
+    out.sort(key=lambda e: (e["decided_at"], e["symbol"]))
+    keys = [(e["symbol"], e["session"]) for e in out]
+    assert len(keys) == len(set(keys)), "an event appears twice: it would be counted twice"
+    return out
+
+
+def member(api, e: dict) -> tuple[str, dict]:
+    """Is this event one of the sample's? ("yes" | "no" | "undetermined", details). The baseline's own test: the
+    price-test flag at the decision + 1 s, and a rule-conforming event at the baseline's entry there ($1 to 50, 09:30
+    to 15:44 ET, within five minutes of the post). A failed request leaves it undetermined, never "no"."""
+    from sgt.fast import exec_model as em
+    from sgt.fast import fade
+
+    at = e["decided_at"] + sl.LATENCY
+    try:
+        day, (pc, pl, ppc) = api.day(e["symbol"], e["session"]), api.prior(e["symbol"], e["session"])
+        rth = day[day.rth]
+        basis = {"prior_close": pc, "prior_low": pl, "close_before_prior": ppc,
+                 "low_before_entry": float(rth[rth.ts + em.MINUTE <= at].low.min()) if len(rth[rth.ts + em.MINUTE <= at]) else None}
+        flag = em.ssr(rth, at, pc, pl, ppc)
+        if not flag:
+            return "no", {"why": "price-test status unknown" if flag is None else "no price test", "ssr_basis": basis}
+        entry = em.fill(api.tape(e["symbol"], e["session"]), e["symbol"], "sell", at)
+    except em.NoData as exc:
+        return "undetermined", {"why": str(exc)[:120]}
+    if entry.how != "last" and entry.px > 0:
+        et = entry.at.tz_convert(fade.ET)
+        mins = et.hour * 60 + et.minute
+        if not (fade.PRICE_MIN <= entry.px <= fade.PRICE_MAX and 9 * 60 + 30 <= mins <= 15 * 60 + 44) \
+                or entry.at - e["posted_at"] > pd.Timedelta(fade.MAX_ENTRY_DELAY):
+            return "no", {"why": "not an event at the baseline's entry", "ssr_basis": basis}
+    return "yes", {"ssr_basis": basis}
+
+
+def book_value(c, decided: pd.Timestamp) -> float:
+    """The short book's value at ``decided``: its starting value compounded over the short trades settled BEFORE it."""
+    from sgt.fast import fade
+
+    v = fade.NAV0
+    for w, net, at in c.execute("SELECT weight, net, settled_at FROM fade_trades WHERE status='settled' ORDER BY settled_at, id"):
+        if at and w is not None and net is not None and pd.to_datetime(at, utc=True) < decided:
+            v *= 1 + w * net
+    return float(v)
+
+
+def process(api, e: dict, value: float) -> dict:
+    """One event of the sample: the order, both fill models under both sizes at both latencies, and the frozen fade
+    from each distinct fill. Any failed or unreadable request makes the whole event "not measured (data)"."""
+    from sgt.fast import exec_model as em
+
+    sym, decided = e["symbol"], e["decided_at"]
+    out = {"variant": sl.VARIANT, "prints_version": sl.PRINTS, "symbol": sym, "session": e["session"],
+           "alert_type": e["alert_type"], "posted_at": e["posted_at"], "received_at": e["received_at"], "decided_at": decided,
+           "ib_avail": e["ib_avail"], "on_list": None if e["ib_avail"] is None else e["ib_avail"] > 0,
+           "bar_priced_net": e["bar_priced_net"], "locate": LOCATE_NOTE,
+           "sizes_usd": {FIXED: FIXED_USD, OPERATIONAL: e["weight"] * value if e["weight"] else None}}
+
+    def prints(a: pd.Timestamp, z: pd.Timestamp) -> list:
+        try:
+            got, bad = sl.parse_prints(api.raw_trades(sym, a, z))
+        except em.NoData as exc:
+            raise sl.NoData(str(exc)) from exc
+        if bad:
+            raise sl.NoData(f"prints: {bad} unreadable rows")
+        return got
+
+    def quote(at: pd.Timestamp):
+        try:
+            return api.quote(sym, at)
+        except em.NoData as exc:
+            raise sl.NoData(str(exc)) from exc
+    try:
+        tape = api.tape(sym, e["session"])
+        mkt = sl.Market(quote, prints, tape.bars, tape.close)
+        window = api.raw_trades(sym, decided + sl.LATENCY, decided + sl.STRESS_LATENCY + sl.GOOD_FOR + sl.CANCEL_LAG
+                                + pd.Timedelta(microseconds=1))
+        if sl.parse_prints(window)[1]:
+            raise sl.NoData("prints: unreadable rows in the order's window")
+        done: dict = {}
+        out["by_latency"] = {}
+        for name, lat in (("baseline 1 s", sl.LATENCY), ("stress 5 s", sl.STRESS_LATENCY)):
+            q = quote(decided + lat)
+            by_size = {}
+            for size, usd in out["sizes_usd"].items():
+                if not usd:
+                    by_size[size] = {"status": NO_SIZE}
+                    continue
+                m = sl.mechanics(q, window, decided, latency=lat, usd=usd)
+                for model in ("as_written", "as_specified"):
+                    f = m[model]
+                    if f["fill"] != "none":
+                        key = (f["at"], lat)
+                        if key not in done:
+                            done[key] = sl.outcome(mkt, m["limit"], f["at"], latency=lat)
+                        f["outcome"] = done[key]
+                by_size[size] = m
+            out["by_latency"][name] = by_size
+    except (sl.NoData, em.NoData, ValueError) as exc:
+        return {**{k: out[k] for k in ("variant", "symbol", "session", "decided_at")}, "status": NOT_MEASURED,
+                "why": f"{type(exc).__name__}: {exc}"[:160]}
+    return {**out, "status": "measured"}
+
+
+def sealed_rows(path: Path = SEALED) -> dict[tuple[str, str], dict]:
+    """The last line written for each event. A missing file is no lines; a damaged line is skipped (the event is then
+    simply measured again). Reads only what the step itself needs to know: which events are already final."""
+    out: dict[tuple[str, str], dict] = {}
+    if not path.exists() or path.stat().st_size > SEALED_MAX_BYTES:
+        return out
+    for ln in path.read_text().splitlines():
+        try:
+            r = json.loads(ln)
+            out[(r["symbol"], r["session"])] = {"status": r["status"]}
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = None) -> dict:
+    """Walk the candidates in order; the first SAMPLE_N members are the sample. An event is written once it is
+    measured; one that is "not measured (data)" is written as such and tried again on a later night. The walk stops
+    at an event whose membership cannot be decided tonight: the order of the sample is never guessed."""
+    have, n, counts = sealed_rows(path), 0, {"written": 0, "not_measured": 0, "undetermined": None}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = now or pd.Timestamp.now(tz="UTC").isoformat()
+
+    def write(rec: dict) -> None:
+        with path.open("a") as fh:
+            fh.write(json.dumps({**rec, "written_at": stamp}, default=_plain) + "\n")
+    for e in cands:
+        if n >= SAMPLE_N:
+            break
+        was = have.get((e["symbol"], e["session"]), {}).get("status")
+        if was == NOT_IN_SAMPLE:                      # decided on an earlier night, from that night's finished data
+            continue
+        why: dict = {}
+        if was != "measured":
+            is_member, why = member(api, e)
+            if is_member == "undetermined":
+                counts["undetermined"] = f"{e['symbol']} {e['session']}"
+                break
+            if is_member == "no":
+                write({"variant": sl.VARIANT, "symbol": e["symbol"], "session": e["session"], "decided_at": e["decided_at"],
+                       "status": NOT_IN_SAMPLE, **why})
+                continue
+        n += 1
+        if was == "measured":
+            continue
+        rec = {**process(api, e, book_value(ops, e["decided_at"])), "sample_index": n, **why}
+        write(rec)
+        counts["written" if rec["status"] == "measured" else "not_measured"] += 1
+    counts["in_sample_so_far"] = n
+    return counts
+
+
+def line(c: dict) -> str:
+    """The step's whole public output: counts. No symbol's price, no fill, no count of fills, no result."""
+    wait = f"; stopped at {c['undetermined']}: its place in the sample could not be decided tonight (data)" if c["undetermined"] else ""
+    return (f"sealed variant {sl.VARIANT}: {c['in_sample_so_far']} of {SAMPLE_N} events in the sample so far; "
+            f"{c['written']} measured tonight, {c['not_measured']} not measured (data){wait}. Sealed until the "
+            f"{SAMPLE_N}th event or 2027-02-26.")
+
+
+def run_nightly() -> int:
+    import sqlite3
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import httpx
+    from alert_fade_forward import CHANNEL, DB, forward_events
+    from alert_fade_test import score
+    from megacap_forward import last_complete_session
+    from telegram_alert_test import load_alerts
+
+    import exec_ledger as el
+    from sgt.core.secrets import get_secret
+    from sgt.fast import exec_model as em
+    from sgt.intraday.store import ParquetBarStore
+
+    class Api(el.Api):
+        def raw_trades(self, symbol: str, start: pd.Timestamp, end: pd.Timestamp) -> list:
+            """Every vendor trade row of the span, WITH its conditions and tape (the frozen ``trades`` drops them)."""
+            rows, token = [], None
+            for _ in range(el.TRADE_PAGES):
+                p = {"feed": "sip", "start": start.isoformat(), "end": end.isoformat(), "limit": el.PAGE}
+                if token:
+                    p["page_token"] = token
+                j = self._get(f"/v2/stocks/{symbol}/trades", p)
+                got = j.get("trades")
+                if got is not None and not isinstance(got, list):
+                    raise em.NoData("trades: bad payload")
+                rows += got or []
+                token = j.get("next_page_token")
+                if not isinstance(token, str) or not token:
+                    return rows
+            raise em.NoData("trades: more than the page bound in one span")
+
+    import contextlib
+
+    ops = sqlite3.connect(f"file:{OPS_DB}?mode=ro", uri=True)
+    store = ParquetBarStore("data/alpaca")
+    with contextlib.redirect_stdout(sys.stderr):                     # the research loaders print their own counts
+        ev = forward_events(load_alerts(DB, CHANNEL), store, last_complete_session(datetime.now(ZoneInfo("America/New_York"))),
+                            fill_bars=False)
+        ev = ev[ev.status == "ok"].reset_index(drop=True)
+        ev = ev.assign(tested_net=score(ev, store).net.to_numpy())
+    got = pd.read_sql("SELECT symbol, posted_at, created_at, ib_avail, weight FROM fade_trades", ops)
+    h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
+    with httpx.Client(base_url=el.BASE, headers=h, timeout=el.TIMEOUT) as client:
+        c = nightly(Api(client), candidates(ev, got), ops)
+    print(line(c))
+    return 1 if c["not_measured"] or c["undetermined"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("validate", help="mechanics-only validation over a stored raw file")
     v.add_argument("raw", type=Path)
+    sub.add_parser("nightly", help="the sealed nightly step on the runner (writes only its own file; prints counts)")
     args = ap.parse_args(argv)
+    if args.cmd == "nightly":
+        return run_nightly()
     if args.raw.stat().st_size > MAX_BYTES:
         print("the raw file is larger than the bound", file=sys.stderr)
         return 2
