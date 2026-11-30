@@ -19,7 +19,9 @@ correction to that model would be its own versioned change, by the owner's decis
 Two readings are offered:
 - ``refusal``: may this print fill a resting order of ours? A WHITELIST of ordinary continuous-market executions; every
   other code, a code the tape's table does not have, an unknown tape with a tape-dependent code, a corrected print and
-  a print under a round lot are refused, each with its reason. Fail closed.
+  a print under a round lot are refused, each with its reason. Fail closed. The round-lot rule is the registered
+  MODELING RESTRICTION of the variant's Amendment 1, not a statement that odd lots cannot execute; and "corrected"
+  can only be seen where the source marks corrections (its historical rows do not: status unavailable, not clean).
 - ``official``: is this a price-setting trade, as the official record reads one? The existing list, with the one
   per-tape correction the plans require: an average-price print is never price-setting on any tape.
 """

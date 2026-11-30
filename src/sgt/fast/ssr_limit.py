@@ -39,6 +39,13 @@ GOOD_FOR = pd.Timedelta(seconds=60)          # the order's life as registered
 CANCEL_LAG = pd.Timedelta(seconds=1)         # Amendment 1: the cancel takes effect this long after it is sent
 UNITS = 10_000                               # prices are compared in 1/10,000 of a dollar
 MAX_PRINTS = 200_000                         # one window's prints, bounded (external data)
+# Owner 2026-11-30: rows that carry no correction marker are not thereby verified clean.
+CORRECTIONS_UNAVAILABLE = "correction status unavailable: the source's rows carry no correction marker (not verified clean)"
+CORRECTIONS_MARKED = "corrections are marked by the source on these rows"
+# Owner 2026-11-30: AS SPECIFIED's round-lot rule is the registered MODELING RESTRICTION of Amendment 1 ("only
+# regular-way prints of a round lot or more can fill us"). It is not a statement that odd lots cannot execute.
+ROUND_LOT_NOTE = ("prints under a round lot are refused by the registered modeling restriction (Amendment 1); "
+                  "that is not a statement that odd lots cannot execute")
 
 
 def units(px: float) -> int:
@@ -167,8 +174,9 @@ def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float | N
         return {**out, "as_written": {"fill": "none"}, "sensitivity_at_or_above": {"fill": "none"},
                 "as_specified": {"fill": "none", "fraction": 0.0}}
     prints, bad = parse_prints(rows)
+    marked = any(isinstance(r, dict) and "u" in r for r in rows) if isinstance(rows, list) else False
     return {**out, **fills(order, prints, float(shares) if shares is not None else float(usd) / order["limit"]),
-            "unreadable_rows": bad}
+            "unreadable_rows": bad, "corrections": CORRECTIONS_MARKED if marked else CORRECTIONS_UNAVAILABLE}
 
 
 # --- from a fill: the frozen fade (sealed; never run by the mechanics validation) ---------------------------------------

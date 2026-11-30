@@ -43,7 +43,8 @@ def test_validation_reports_the_four_checks_no_result_and_no_total_of_fills():
     c = r["checks"]
     assert c["1 tick check holds on every order"] is True and c["2 second pass identical"] is True
     assert c["4 no usable quote"] == {"events": 1, "of": 2, "why": ["no quote"]}
-    assert c["4 prints dropped as ineligible"] == {"dropped": 1, "of_prints": 3, "by_reason": {"odd lot": 1}}
+    assert c["4 prints dropped as ineligible"] == {"dropped": 1, "of_prints": 3, "by_reason": {"odd lot": 1}, "note": job.sl.ROUND_LOT_NOTE}
+    assert c["corrections"] == [job.sl.CORRECTIONS_UNAVAILABLE]
     assert fill(r, 0) == "full" and fill(r, 0, "as_written") == "full" and fill(r, 1) == "none"
     text = json.dumps(r, default=str)
     assert not any(k in text for k in ('"net"', '"gross"', '"exit"', '"cover"')), "mechanics only: no entry-to-exit result"

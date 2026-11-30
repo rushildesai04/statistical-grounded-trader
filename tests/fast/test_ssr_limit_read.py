@@ -78,7 +78,8 @@ def test_the_locate_charge_on_shares_sold_and_on_every_order_and_the_break_even(
 def test_a_fixed_arm_that_meets_everything_still_leaves_the_follow_up_not_established_while_the_operational_arm_is_inconclusive():
     r = rd.report(sample(gross=0.08), "2027-01-15")
     fx = r["fixed_research_size"]
-    assert r["due"] is True and r["sample"] == {"events": 30, "of": 30, "measured": 30, "not_measured": [], "sessions": 20, "complete": True}
+    assert r["due"] is True and r["sample"] == {"events": 30, "of": 30, "measured": 30, "not_measured": [], "sessions": 20,
+                                                "complete": True, "arrived_late_not_in_the_sample": []}
     assert fx["state"] == "MET" and all(fx["threshold"]["conditions"].values())
     assert r["operational_size"]["state"].startswith("INCONCLUSIVE") and len(r["operational_size"]["not_assessable"]) == 30
     assert r["may_a_follow_up_be_proposed"].startswith("NOT ESTABLISHED: the operational size arm is inconclusive")
@@ -159,3 +160,9 @@ def test_an_assessable_operational_arm_cannot_pass_in_this_version_and_says_why(
     r = rd.report(sample(gross=0.08, assessable=True), "2027-01-15")
     assert r["fixed_research_size"]["state"] == "MET" and r["operational_size"]["state"] == "assessable"
     assert r["may_a_follow_up_be_proposed"].startswith("NOT ESTABLISHED: the operational size arm is assessable but this version")
+
+
+def test_events_that_arrived_late_are_named_at_the_read_and_are_not_in_the_sample():
+    late = {"variant": "short-ssr-limit-v1", "symbol": "LATE", "session": "2026-12-03", "status": "arrived late (not in the sample)"}
+    r = rd.report(sample(gross=0.08) + [late], "2027-01-15")
+    assert r["sample"]["arrived_late_not_in_the_sample"] == ["LATE 2026-12-03"] and r["sample"]["events"] == 30

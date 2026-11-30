@@ -34,6 +34,7 @@ FIXED, OPERATIONAL = "fixed research size", "operational size"
 NOT_ASSESSABLE = "not assessable (operational size)"    # a missing RECORD: never a failed fill, never a result of 0
 NOT_MEASURED = "not measured (data)"
 NOT_IN_SAMPLE = "not in the sample"
+LATE = "arrived late (not in the sample)"    # appeared among the candidates after the walk had passed its place
 DIAGNOSTIC = "DIAGNOSTIC ONLY: the size rests on a reconstruction; it never counts toward the threshold"
 HAND = 5                                     # the first five events by date are checked by hand
 
@@ -140,7 +141,9 @@ def validate(doc: dict) -> dict:
                        "4 no usable quote": {"events": sum(1 for b in base if not b["order"]), "of": len(base),
                                              "why": sorted({b["why"] for b in base if not b["order"]})},
                        "4 prints dropped as ineligible": {"dropped": sum(dropped.values()), "of_prints": prints,
-                                                          "by_reason": dict(sorted(dropped.items()))}},
+                                                          "by_reason": dict(sorted(dropped.items())),
+                                                          "note": sl.ROUND_LOT_NOTE},
+                       "corrections": sorted({b["corrections"] for b in base if "corrections" in b})},
             "data_errors": {f"{m['symbol']} {m['session']}": m["data_errors"] for m in every if m["data_errors"]},
             "operational_size": {"assessable": sum(1 for m in first if m["operational"]["assessable"]),
                                  "not_assessable": sum(1 for m in first if not m["operational"]["assessable"]),
@@ -315,7 +318,7 @@ def sealed_rows(path: Path = SEALED) -> dict[tuple[str, str], dict]:
     for ln in path.read_text().splitlines():
         try:
             r = json.loads(ln)
-            out[(r["symbol"], r["session"])] = {"status": r["status"]}
+            out[(r["symbol"], r["session"])] = {"status": r["status"], "decided_at": r.get("decided_at")}
         except (ValueError, KeyError, TypeError):
             continue
     return out
@@ -325,7 +328,14 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
     """Walk the candidates in order; the first SAMPLE_N members are the sample. An event is written once it is
     measured; one that is "not measured (data)" is written as such and tried again on a later night. The walk stops
     at an event whose membership cannot be decided tonight: the order of the sample is never guessed."""
-    have, n, counts = sealed_rows(path), 0, {"written": 0, "not_measured": 0, "undetermined": None}
+    have, n, counts = sealed_rows(path), 0, {"written": 0, "not_measured": 0, "arrived_late": 0, "undetermined": None}
+    # Where the walk has already been: the latest (decision time, symbol) it has written a line for. An event that
+    # turns up among the candidates LATER with an earlier place (its bars or its receipt were stored after the walk
+    # passed) is never slipped into the sample: it is recorded once as "arrived late", named at the read, and the
+    # sample stays the events the walk met in order (owner 2026-11-30: no silent reordering, and no event admitted
+    # on information that became available afterwards).
+    passed = [(pd.to_datetime(v["decided_at"], utc=True), k[0]) for k, v in have.items() if v.get("decided_at")]
+    frontier = max(passed) if passed else None
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = now or pd.Timestamp.now(tz="UTC").isoformat()
 
@@ -338,7 +348,12 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
         if n >= SAMPLE_N:
             break
         was = have.get((e["symbol"], e["session"]), {}).get("status")
-        if was == NOT_IN_SAMPLE:                      # decided on an earlier night, from that night's finished data
+        if was in (NOT_IN_SAMPLE, LATE):              # decided on an earlier night, from that night's finished data
+            continue
+        if was is None and frontier is not None and (e["decided_at"], e["symbol"]) < frontier:
+            write({"variant": sl.VARIANT, "symbol": e["symbol"], "session": e["session"], "decided_at": e["decided_at"],
+                   "status": LATE, "why": "not among the candidates when the walk passed its place"})
+            counts["arrived_late"] += 1
             continue
         why: dict = {}
         if was != "measured":
@@ -363,8 +378,9 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
 def line(c: dict) -> str:
     """The step's whole public output: counts. No symbol's price, no fill, no count of fills, no result."""
     wait = f"; stopped at {c['undetermined']}: its place in the sample could not be decided tonight (data)" if c["undetermined"] else ""
+    late = f"; {c['arrived_late']} arrived after the walk had passed their place (recorded, not in the sample)" if c.get("arrived_late") else ""
     return (f"sealed variant {sl.VARIANT}: {c['in_sample_so_far']} of {SAMPLE_N} events in the sample so far; "
-            f"{c['written']} measured tonight, {c['not_measured']} not measured (data){wait}. Sealed until the "
+            f"{c['written']} measured tonight, {c['not_measured']} not measured (data){late}{wait}. Sealed until the "
             f"{SAMPLE_N}th event or 2027-02-26.")
 
 

@@ -218,3 +218,14 @@ def test_the_labelled_sensitivity_fills_at_a_trade_at_the_limit_and_never_change
     assert m["as_written"]["at"] == SUB + pd.Timedelta(seconds=9) and m["as_specified"]["at"] == SUB + pd.Timedelta(seconds=9)
     assert run([row(5, 2.04, 100)])["sensitivity_at_or_above"]["fill"] == "none"
     assert run([row(5, 2.05, 100, conds=("B",), tape="A")])["sensitivity_at_or_above"]["fill"] == "none"   # average price
+
+
+def test_correction_status_is_unavailable_unless_the_source_marks_corrections():
+    plain = run([row(5, 2.06, 500)])
+    assert plain["corrections"] == sl.CORRECTIONS_UNAVAILABLE and "not verified clean" in plain["corrections"]
+    marked = run([row(5, 2.06, 500), row(6, 2.07, 500, u="canceled")])
+    assert marked["corrections"] == sl.CORRECTIONS_MARKED and marked["dropped"] == {"corrected": 1}
+
+
+def test_the_round_lot_rule_is_named_a_modeling_restriction():
+    assert "registered modeling restriction" in sl.ROUND_LOT_NOTE and "not a statement that odd lots cannot execute" in sl.ROUND_LOT_NOTE

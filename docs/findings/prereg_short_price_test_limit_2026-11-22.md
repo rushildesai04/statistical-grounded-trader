@@ -200,6 +200,12 @@ not have a universal interpretation across tapes."
 (the 30th event or 2027-02-26), the seal, the reported figures, the one governing figure (per alert, an unfilled alert
 at 0), the session lower bound, the use of the result (a label), and everything in Amendments 1 and 2.
 
+**Approved by the owner, 2026-11-30 (evening), on this basis, in his words:** "Missing operational size remains NOT
+ASSESSABLE. The existing population stays unchanged. Fixed-size results may answer their own research question, but
+cannot satisfy the two-arm follow-up criterion alone. No trading, sizing increase, or live-readiness conclusion
+follows from this study." The same message approved DRAFTING a separate prospective operational-size registration
+(section 8), not running it.
+
 ### 1. Why an amendment about the order's size is needed
 Amendment 1 says "Order size = the short book's paper size for that alert, in shares". Building the variant showed
 that this quantity does not exist for most events. The book sizes a trade at one place only: when it creates the
@@ -265,7 +271,11 @@ per-event lower bound above 0 with an unfilled event at 0; under AS WRITTEN and 
 | A quote or print request failed, was cut at its page bound, or returned unreadable rows | "not measured (data)": tried again on later nights | never read as "no quote" or "no print". An event still not measured at the read is listed by name, and the read says the figures are incomplete |
 | The weight, or the book's value at the decision, was not recorded at the time | "not assessable (operational size)", with which input is missing | fixed-size figures unaffected; the operational arm as in section 3 |
 | The prior closes that decide the price-test flag did not come back | membership "undetermined": retried for three days, the walk waiting so the sample's order is never guessed. After that the baseline's own reading applies (status unknown = not flagged) and the event is recorded as decided after retries | not in the sample only by that recorded decision |
+| An event turns up among the candidates after the nightly walk has passed its place (its bars or its receipt were stored late) | "arrived late (not in the sample)", recorded once and named at the read | never slipped into the sample: the sample is the events the walk met in order, so a later night can neither reorder it nor admit an event on information that became available afterwards |
 | A halt: the order is entered and nothing prints | not filled (as registered) | stays |
+
+The walk stops at the registered boundary: once 30 events are in the sample nothing further is fetched or written,
+on that night or any later one.
 
 ### 5. Which prints count, per tape (`print-eligibility-v1 2026-11-30`, `sgt.fast.print_rules`)
 The two plans that publish the tape define their own sale-condition tables. "B" is an Average Price Trade on tapes A
@@ -277,6 +287,13 @@ CTS Pillar Multicast Output Binary Specification 2.11b (2026-01-29); UTP Data Fe
 |---|---|
 | AS SPECIFIED, "eligible trades" | a WHITELIST per tape of ordinary continuous-market executions of a round lot or more: regular sale, intermarket sweep, automatic execution (CTA), Rule 127 / 155, bunched (UTP), yellow flag regular (UTP). Everything else is refused with its reason: Amendment 1's list (odd lot, average price, derivatively priced, out of sequence, extended hours, corrected), and also prints it did not name: not regular-way settlement, contingent, prior reference price, price variation, official open / close, auction prints (opening, reopening, closing), crosses, late reports, the special trades of tape C (acquisition, distribution, split, stopped stock), reserved codes, a code the tape's table does not have, and a tape-dependent code on a print whose tape is unknown |
 | AS WRITTEN, "official trade", and the buy stop's "first trade at or above it" | a price-setting trade as the official record already reads one (`intrabar.EXCLUDED_CONDITIONS`), with the one correction the plans require: an average-price print is not one on any tape |
+
+Two limits of these rules, stated so they are not read as more than they are:
+- **Round lots.** Refusing every print under a round lot is the registered MODELING RESTRICTION of Amendment 1. It is
+  not a statement that odd lots cannot execute against a resting order; in these stocks most prints are odd lots (in
+  the validation: 37,754 of the 65,269 prints in the orders' lives).
+- **Corrections.** The vendor's historical trade rows carry no correction marker. For such rows the correction status
+  is UNAVAILABLE: they are not verified clean, and each event's record says so.
 
 Why the wider refusal list: Amendment 1's sentence is "Only regular-way prints of a round lot or more can fill us";
 a whitelist is that sentence as code, and an unknown code is then refused instead of counted. It removes fills that
@@ -313,7 +330,10 @@ has not been measured. A correction to that model would be its own versioned cha
   counts only: how many events are in the sample so far, how many were measured tonight, how many are "not measured
   (data)". No price, fill, count of fills, share of events with an order, result, or any other figure that depends on
   what the market did is printed, texted, summarized or shown on the site. An error is logged by its type only, never
-  with the data it was holding.
+  with the data it was holding. Tested: the same events with opposite fills produce the identical public line.
+  One residual, stated: an event whose exit could not be fetched is "not measured (data)", and an exit is only fetched
+  for an event that filled, so a NON-zero not-measured count is weakly more likely on a night with a fill. It reveals
+  no count and no result.
 - **Access.** The seal is a rule, not a lock: anyone with a shell on the runner (the owner; the assistant session)
   could open the file. Opening it before the read point is forbidden and would be reported as a breach of this
   registration. The read report is written and tested on synthetic data before any real event is evaluated, and is
