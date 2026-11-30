@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -30,21 +31,31 @@ from sgt.fast import ssr_limit as sl  # noqa: E402
 MAX_BYTES = 200_000_000                      # the raw file, bounded
 FIXED_USD = 5_000.0                          # Amendment 3: the fixed research size, dollars per event
 FIXED, OPERATIONAL = "fixed research size", "operational size"
-NO_SIZE = "no operational size"              # the book never sized this alert: never reconstructed (Amendment 3)
+NOT_ASSESSABLE = "not assessable (operational size)"    # a missing RECORD: never a failed fill, never a result of 0
 NOT_MEASURED = "not measured (data)"
 NOT_IN_SAMPLE = "not in the sample"
+DIAGNOSTIC = "DIAGNOSTIC ONLY: the size rests on a reconstruction; it never counts toward the threshold"
 HAND = 5                                     # the first five events by date are checked by hand
 
 
-def operational_usd(e: dict) -> float | None:
-    """The size the book itself fixed for this alert: its row's stored weight x the short book's value at the
-    decision, both as stored with the event. None when the row carries no weight: nothing stands in for it."""
-    op = e.get("operational")
-    if not isinstance(op, dict):
-        return None
-    w, v = op.get("weight"), op.get("book_value")
-    ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 for x in (w, v))
-    return float(w) * float(v) if ok else None
+def operational(weight, weight_at, decided: pd.Timestamp, value, value_note: str) -> dict:
+    """Amendment 3, section 2: the operational size's two inputs, each with whether it was RECORDED AT THE TIME.
+    ``weight_at``: when the decision record wrote the weight (None: only the row holds it, or nothing does).
+    ``value``: the short book's value at the decision as computed NOW from stored rows: a reconstruction, labelled.
+    Assessable only when both inputs were recorded before the order; today the book's value never is."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and x > 0  # noqa: E731
+    w = float(weight) if num(weight) else None
+    at = pd.to_datetime(weight_at, utc=True, errors="coerce") if weight_at is not None else pd.NaT
+    in_time = w is not None and not pd.isna(at) and at <= decided
+    v = float(value) if num(value) else None
+    why = ("no weight was recorded for this alert (the book never sized it)" if w is None else
+           "the weight is stored on the row but no record written before the order confirms it" if not in_time else
+           "the book's value at the decision was not recorded at the time; only a present-day reconstruction exists")
+    return {"status": NOT_ASSESSABLE, "assessable": False, "why": why,
+            "weight": w, "weight_recorded_at": None if pd.isna(at) else at,
+            "weight_is": "recorded at the time (decision record)" if in_time else "not confirmed as recorded before the order",
+            "book_value": v, "book_value_is": f"RECONSTRUCTION, {value_note}",
+            "diagnostic_usd": w * v if w is not None and v is not None else None}
 
 
 def _plain(o):
@@ -77,12 +88,17 @@ def event(e: dict) -> dict:
     out["measured"] = not out["data_errors"]        # a failed request is never read as "no quote" or "no print"
     if not out["measured"]:
         return {**out, "status": NOT_MEASURED}
-    op = operational_usd(e)
-    out["operational_usd"] = op
+    raw = e.get("operational") if isinstance(e.get("operational"), dict) else {}
+    op = operational(raw.get("weight"), raw.get("weight_recorded_at"), decided, raw.get("book_value"),
+                     "computed when the raw file was fetched, from short trades settled before the decision as stored then")
+    out["operational"] = op
     for name, lat in (("baseline 1 s", sl.LATENCY), ("stress 5 s", sl.STRESS_LATENCY)):
         q = _quote(quotes[str(lat.total_seconds())])
+        usd = op["diagnostic_usd"]
         out[name] = {FIXED: sl.mechanics(q, e["trades"], decided, latency=lat, usd=FIXED_USD),
-                     OPERATIONAL: sl.mechanics(q, e["trades"], decided, latency=lat, usd=op) if op else {"status": NO_SIZE}}
+                     OPERATIONAL: {"status": NOT_ASSESSABLE, "why": op["why"],
+                                   **({"diagnostic": DIAGNOSTIC, "mechanics": sl.mechanics(q, e["trades"], decided, latency=lat, usd=usd)}
+                                      if usd else {})}}
     return out
 
 
@@ -126,7 +142,9 @@ def validate(doc: dict) -> dict:
                        "4 prints dropped as ineligible": {"dropped": sum(dropped.values()), "of_prints": prints,
                                                           "by_reason": dict(sorted(dropped.items()))}},
             "data_errors": {f"{m['symbol']} {m['session']}": m["data_errors"] for m in every if m["data_errors"]},
-            "no_operational_size": [f"{m['symbol']} {m['session']}" for m in first if m["operational_usd"] is None],
+            "operational_size": {"assessable": sum(1 for m in first if m["operational"]["assessable"]),
+                                 "not_assessable": sum(1 for m in first if not m["operational"]["assessable"]),
+                                 "why": sorted({m["operational"]["why"] for m in first})},
             "per_event": every,
             "hand_checks": [hand(e, m) if m["measured"] else {"symbol": e["symbol"], "session": e["session"],
                                                                "not measured": m["data_errors"]}
@@ -165,6 +183,7 @@ def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
         out.append({"symbol": r.symbol, "session": str(r.session), "alert_type": r.alert_type, "posted_at": posted,
                     "received_at": received, "decided_at": decided,
                     "weight": float(w) if w is not None and pd.notna(w) else None,
+                    "weight_at": getattr(r, "weight_at", None) if pd.notna(getattr(r, "weight_at", None)) else None,
                     "ib_avail": float(r.ib_avail) if pd.notna(r.ib_avail) else None,
                     "bar_priced_net": float(r.tested_net) if pd.notna(getattr(r, "tested_net", float("nan"))) else None})
     out.sort(key=lambda e: (e["decided_at"], e["symbol"]))
@@ -212,33 +231,37 @@ def book_value(c, decided: pd.Timestamp) -> float:
     return float(v)
 
 
-def process(api, e: dict, value: float) -> dict:
-    """One event of the sample: the order, both fill models under both sizes at both latencies, and the frozen fade
-    from each distinct fill. Any failed or unreadable request makes the whole event "not measured (data)"."""
+def process(api, e: dict, value: float, stamp: str) -> dict:
+    """One event of the sample: the order, both fill models at both latencies under the fixed size (and, labelled as
+    a diagnostic, under the reconstructed operational size where a weight was recorded), and the frozen fade from each
+    distinct fill. Any failed or unreadable request makes the whole event "not measured (data)". An unexpected error
+    does too, and is recorded by its TYPE only: no message, so nothing it was holding reaches a log."""
     from sgt.fast import exec_model as em
 
     sym, decided = e["symbol"], e["decided_at"]
-    out = {"variant": sl.VARIANT, "prints_version": sl.PRINTS, "symbol": sym, "session": e["session"],
-           "alert_type": e["alert_type"], "posted_at": e["posted_at"], "received_at": e["received_at"], "decided_at": decided,
-           "ib_avail": e["ib_avail"], "on_list": None if e["ib_avail"] is None else e["ib_avail"] > 0,
-           "bar_priced_net": e["bar_priced_net"], "locate": LOCATE_NOTE,
-           "sizes_usd": {FIXED: FIXED_USD, OPERATIONAL: e["weight"] * value if e["weight"] else None}}
-
-    def prints(a: pd.Timestamp, z: pd.Timestamp) -> list:
-        try:
-            got, bad = sl.parse_prints(api.raw_trades(sym, a, z))
-        except em.NoData as exc:
-            raise sl.NoData(str(exc)) from exc
-        if bad:
-            raise sl.NoData(f"prints: {bad} unreadable rows")
-        return got
-
-    def quote(at: pd.Timestamp):
-        try:
-            return api.quote(sym, at)
-        except em.NoData as exc:
-            raise sl.NoData(str(exc)) from exc
+    head = {"variant": sl.VARIANT, "symbol": sym, "session": e["session"], "decided_at": decided}
     try:
+        op = operational(e["weight"], e.get("weight_at"), decided, value,
+                         f"computed {stamp[:10]} from short trades settled before the decision as stored that day")
+        out = {**head, "prints_version": sl.PRINTS, "alert_type": e["alert_type"], "posted_at": e["posted_at"],
+               "received_at": e["received_at"], "ib_avail": e["ib_avail"],
+               "on_list": None if e["ib_avail"] is None else e["ib_avail"] > 0,
+               "bar_priced_net": e["bar_priced_net"], "locate": LOCATE_NOTE, "fixed_usd": FIXED_USD, "operational": op}
+
+        def prints(a: pd.Timestamp, z: pd.Timestamp) -> list:
+            try:
+                got, bad = sl.parse_prints(api.raw_trades(sym, a, z))
+            except em.NoData as exc:
+                raise sl.NoData(str(exc)) from exc
+            if bad:
+                raise sl.NoData(f"prints: {bad} unreadable rows")
+            return got
+
+        def quote(at: pd.Timestamp):
+            try:
+                return api.quote(sym, at)
+            except em.NoData as exc:
+                raise sl.NoData(str(exc)) from exc
         tape = api.tape(sym, e["session"])
         mkt = sl.Market(quote, prints, tape.bars, tape.close)
         window = api.raw_trades(sym, decided + sl.LATENCY, decided + sl.STRESS_LATENCY + sl.GOOD_FOR + sl.CANCEL_LAG
@@ -246,27 +269,29 @@ def process(api, e: dict, value: float) -> dict:
         if sl.parse_prints(window)[1]:
             raise sl.NoData("prints: unreadable rows in the order's window")
         done: dict = {}
+
+        def one(q, lat, usd) -> dict:
+            m = sl.mechanics(q, window, decided, latency=lat, usd=usd)
+            for model in ("as_written", "as_specified"):
+                f = m[model]
+                if f["fill"] != "none":
+                    key = (f["at"], lat)
+                    if key not in done:
+                        done[key] = sl.outcome(mkt, m["limit"], f["at"], latency=lat)
+                    f["outcome"] = done[key]
+            return m
         out["by_latency"] = {}
         for name, lat in (("baseline 1 s", sl.LATENCY), ("stress 5 s", sl.STRESS_LATENCY)):
             q = quote(decided + lat)
-            by_size = {}
-            for size, usd in out["sizes_usd"].items():
-                if not usd:
-                    by_size[size] = {"status": NO_SIZE}
-                    continue
-                m = sl.mechanics(q, window, decided, latency=lat, usd=usd)
-                for model in ("as_written", "as_specified"):
-                    f = m[model]
-                    if f["fill"] != "none":
-                        key = (f["at"], lat)
-                        if key not in done:
-                            done[key] = sl.outcome(mkt, m["limit"], f["at"], latency=lat)
-                        f["outcome"] = done[key]
-                by_size[size] = m
-            out["by_latency"][name] = by_size
-    except (sl.NoData, em.NoData, ValueError) as exc:
-        return {**{k: out[k] for k in ("variant", "symbol", "session", "decided_at")}, "status": NOT_MEASURED,
-                "why": f"{type(exc).__name__}: {exc}"[:160]}
+            usd = op["diagnostic_usd"]
+            out["by_latency"][name] = {
+                FIXED: one(q, lat, FIXED_USD),
+                OPERATIONAL: {"status": NOT_ASSESSABLE, "why": op["why"],
+                              **({"diagnostic": DIAGNOSTIC, "mechanics": one(q, lat, usd)} if usd else {})}}
+    except (sl.NoData, em.NoData) as exc:
+        return {**head, "status": NOT_MEASURED, "why": str(exc)[:120]}
+    except Exception as exc:  # noqa: BLE001 - never a traceback with data in a log: the type, and the event is retried
+        return {**head, "status": NOT_MEASURED, "why": f"error ({type(exc).__name__})"}
     return {**out, "status": "measured"}
 
 
@@ -294,8 +319,10 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
     stamp = now or pd.Timestamp.now(tz="UTC").isoformat()
 
     def write(rec: dict) -> None:
-        with path.open("a") as fh:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)      # readable by its own user only
+        with os.fdopen(fd, "a") as fh:
             fh.write(json.dumps({**rec, "written_at": stamp}, default=_plain) + "\n")
+        os.chmod(path, 0o600)
     for e in cands:
         if n >= SAMPLE_N:
             break
@@ -315,7 +342,7 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
         n += 1
         if was == "measured":
             continue
-        rec = {**process(api, e, book_value(ops, e["decided_at"])), "sample_index": n, **why}
+        rec = {**process(api, e, book_value(ops, e["decided_at"]), stamp), "sample_index": n, **why}
         write(rec)
         counts["written" if rec["status"] == "measured" else "not_measured"] += 1
     counts["in_sample_so_far"] = n
@@ -373,7 +400,11 @@ def run_nightly() -> int:
                             fill_bars=False)
         ev = ev[ev.status == "ok"].reset_index(drop=True)
         ev = ev.assign(tested_net=score(ev, store).net.to_numpy())
-    got = pd.read_sql("SELECT symbol, posted_at, created_at, ib_avail, weight FROM fade_trades", ops)
+    # The weight, with the time the decision record wrote it (its "pending" line): a fact recorded at the time. A row
+    # whose weight has no such line keeps the weight and no stamp, and is then not confirmed as recorded in time.
+    got = pd.read_sql("SELECT f.symbol, f.posted_at, f.created_at, f.ib_avail, f.weight, "
+                      "(SELECT MIN(d.at) FROM decisions d WHERE d.book='short' AND d.ref=f.id AND d.state_to='pending' "
+                      " AND d.facts LIKE '%\"weight\"%') AS weight_at FROM fade_trades f", ops)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
     with httpx.Client(base_url=el.BASE, headers=h, timeout=el.TIMEOUT) as client:
         c = nightly(Api(client), candidates(ev, got), ops)
@@ -389,7 +420,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("nightly", help="the sealed nightly step on the runner (writes only its own file; prints counts)")
     args = ap.parse_args(argv)
     if args.cmd == "nightly":
-        return run_nightly()
+        try:
+            return run_nightly()
+        except Exception as exc:  # noqa: BLE001 - the log must never carry what the step was holding: the type only
+            print(f"sealed variant {sl.VARIANT}: stopped by an error ({type(exc).__name__}); no figure is shown. "
+                  "The sealed file is unchanged by this failure beyond the lines already written.")
+            return 1
     if args.raw.stat().st_size > MAX_BYTES:
         print("the raw file is larger than the bound", file=sys.stderr)
         return 2

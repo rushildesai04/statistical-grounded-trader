@@ -31,8 +31,8 @@ def doc(*events):
     return {"fetched_at": "2026-11-30T21:30:00+00:00", "events": list(events)}
 
 
-def fill(r, i, size, model="as_specified", lat="baseline 1 s"):
-    return r["per_event"][i][lat][size][model]["fill"] if "status" not in r["per_event"][i][lat][size] else r["per_event"][i][lat][size]["status"]
+def fill(r, i, model="as_specified", lat="baseline 1 s"):
+    return r["per_event"][i][lat][job.FIXED][model]["fill"]
 
 
 def test_validation_reports_the_four_checks_no_result_and_no_total_of_fills():
@@ -44,23 +44,43 @@ def test_validation_reports_the_four_checks_no_result_and_no_total_of_fills():
     assert c["1 tick check holds on every order"] is True and c["2 second pass identical"] is True
     assert c["4 no usable quote"] == {"events": 1, "of": 2, "why": ["no quote"]}
     assert c["4 prints dropped as ineligible"] == {"dropped": 1, "of_prints": 3, "by_reason": {"odd lot": 1}}
-    assert fill(r, 0, job.FIXED) == "full" and fill(r, 0, job.FIXED, "as_written") == "full" and fill(r, 1, job.FIXED) == "none"
+    assert fill(r, 0) == "full" and fill(r, 0, "as_written") == "full" and fill(r, 1) == "none"
     text = json.dumps(r, default=str)
     assert not any(k in text for k in ('"net"', '"gross"', '"exit"', '"cover"')), "mechanics only: no entry-to-exit result"
     assert not any(k in r for k in ("fills", "fills_baseline", "fill_rate", "filled")), "no total of fills across events"
 
 
-def test_both_sizes_are_shown_and_an_alert_the_book_never_sized_says_so():
+def test_the_operational_size_is_never_assessable_here_and_a_reconstructed_size_is_only_a_labelled_diagnostic():
+    """Amendment 3: the book's value at the decision was not recorded at the time, so the operational size is NOT
+    ASSESSABLE for every event; where a weight exists the fills under the reconstructed size are shown as a diagnostic."""
     sized = ev(trades=[trade(5, 2.06, 1000)], operational={"weight": 0.0125, "book_value": 98_000.0})   # $1,225 = 598 shares
     never = ev("BBB", trades=[trade(5, 2.06, 1000)])
     bad = ev("CCC", trades=[trade(5, 2.06, 1000)], operational={"weight": None, "book_value": 98_000.0})
     r = job.validate(doc(sized, never, bad))
-    assert fill(r, 0, job.FIXED) == "partial"                       # 1,000 shares through against $5,000 = 2,439 shares
-    assert fill(r, 0, job.OPERATIONAL) == "full" and r["per_event"][0]["operational_usd"] == 1225.0
+    assert [fill(r, i) for i in range(3)] == ["partial"] * 3                 # 1,000 shares through against $5,000 = 2,439
+    op = r["per_event"][0]["baseline 1 s"][job.OPERATIONAL]
+    assert op["status"] == "not assessable (operational size)" and op["diagnostic"].startswith("DIAGNOSTIC ONLY")
+    assert op["mechanics"]["as_specified"]["fill"] == "full"
+    assert r["per_event"][0]["operational"]["assessable"] is False
+    assert r["per_event"][0]["operational"]["book_value_is"].startswith("RECONSTRUCTION")
+    assert r["per_event"][0]["operational"]["weight_is"] == "not confirmed as recorded before the order"   # no stamp in the raw file
     for i in (1, 2):
-        assert fill(r, i, job.OPERATIONAL) == "no operational size" and fill(r, i, job.FIXED) == "partial"
-        assert r["per_event"][i]["operational_usd"] is None
-    assert r["no_operational_size"] == ["BBB 2026-11-04", "CCC 2026-11-04"] and r["measured"] == 3   # still in the sample
+        op = r["per_event"][i]["baseline 1 s"][job.OPERATIONAL]
+        assert op == {"status": "not assessable (operational size)", "why": "no weight was recorded for this alert (the book never sized it)"}
+    assert r["operational_size"]["assessable"] == 0 and r["operational_size"]["not_assessable"] == 3 and r["measured"] == 3
+
+
+def test_a_weight_counts_as_recorded_at_the_time_only_with_a_record_from_before_the_order():
+    d = T
+    early = job.operational(0.0125, (d - pd.Timedelta(seconds=20)).isoformat(), d, 99_000.0, "today")
+    late = job.operational(0.0125, (d + pd.Timedelta(seconds=1)).isoformat(), d, 99_000.0, "today")
+    none = job.operational(0.0125, None, d, 99_000.0, "today")
+    assert early["weight_is"] == "recorded at the time (decision record)" and early["diagnostic_usd"] == 0.0125 * 99_000.0
+    assert early["assessable"] is False and "book's value at the decision was not recorded" in early["why"]   # still a reconstruction
+    for x in (late, none):
+        assert x["weight_is"] == "not confirmed as recorded before the order" and x["assessable"] is False
+    for junk in (None, 0, -1, True, "0.01", float("nan")):
+        assert job.operational(junk, None, d, 99_000.0, "today")["diagnostic_usd"] is None
 
 
 def test_unreadable_print_rows_make_the_event_not_measured():

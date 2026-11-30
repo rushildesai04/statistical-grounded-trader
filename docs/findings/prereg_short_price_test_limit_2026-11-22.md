@@ -230,7 +230,7 @@ rows were selected by the book's own candidate creation, which is a selection, n
 |---|---|---|
 | The alert's weight | Yes, for alerts the book created as candidates, from 2026-11-22: the decision record's "pending" line carries it, stamped when written. Every weighted row since 2026-11-23 has such a line, none written after its row (0 of the rows checked). Before the simulated order is confirmed per event: the line's time must be at or before the decision | `decisions` (append-only), `fade._insert` (the only place a weight is written) |
 | The alert's weight, when the book refused the alert before sizing it | No. It was never computed, and the settings it would be computed from (the dollar setting, the drift scale) are kept as current values with no history | 108 of the 178 alert rows since 2026-11-23 |
-| The short book's value at the decision | **No.** It is computed when needed from the settled trades and stored nowhere with a time | a value computed today from settled rows is a present-day RECONSTRUCTION: settled results can be restated after the fact (three were, 2026-11-19), so it is not the figure the book had |
+| The short book's value at the decision | **No.** It is computed when needed from the settled trades and stored nowhere with a time | a value computed today from settled rows is a present-day RECONSTRUCTION: settled results can be restated after the fact (as on 2026-11-19), so it is not necessarily the figure the book had |
 
 So for the events of this registration the operational size in dollars rests on a reconstruction even where the
 weight is a recorded fact. A reconstruction is labelled as one wherever it appears and is never presented as the

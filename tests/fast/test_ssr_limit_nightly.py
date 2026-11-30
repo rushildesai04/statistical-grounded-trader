@@ -22,7 +22,8 @@ def cand(symbol, at="15:00:00", weight=0.0125, **more):
     posted = pd.Timestamp(f"{DAY}T{at}Z") - pd.Timedelta(seconds=20)
     return {"symbol": symbol, "session": DAY, "alert_type": "volume_spike", "posted_at": posted,
             "received_at": posted + pd.Timedelta(seconds=5), "decided_at": pd.Timestamp(f"{DAY}T{at}Z"),
-            "weight": weight, "ib_avail": 1000.0, "bar_priced_net": 0.0123, **more}
+            "weight": weight, "weight_at": (posted + pd.Timedelta(seconds=5)).isoformat() if weight else None,
+            "ib_avail": 1000.0, "bar_priced_net": 0.0123, **more}
 
 
 class Fake:
@@ -121,9 +122,14 @@ def test_an_event_is_written_once_and_every_part_of_the_record_is_there(tmp_path
     assert c == {"written": 1, "not_measured": 0, "undetermined": None, "in_sample_so_far": 1}
     (r,) = lines(path)
     assert r["status"] == "measured" and r["sample_index"] == 1 and r["on_list"] is True and r["bar_priced_net"] == 0.0123
-    assert r["sizes_usd"] == {job.FIXED: 5000.0, job.OPERATIONAL: pytest.approx(0.0125 * 99_000.0)}   # only the earlier settle counts
+    op = r["operational"]
+    assert r["fixed_usd"] == 5000.0 and op["assessable"] is False and op["status"] == "not assessable (operational size)"
+    assert op["weight_is"] == "recorded at the time (decision record)" and op["book_value_is"].startswith("RECONSTRUCTION")
+    assert op["diagnostic_usd"] == pytest.approx(0.0125 * 99_000.0)          # only the earlier settle counts
     base = r["by_latency"]["baseline 1 s"]
-    assert base[job.FIXED]["as_specified"]["fill"] == "full" and base[job.OPERATIONAL]["as_specified"]["fill"] == "full"
+    assert base[job.FIXED]["as_specified"]["fill"] == "full"
+    assert base[job.OPERATIONAL]["status"] == "not assessable (operational size)" and base[job.OPERATIONAL]["diagnostic"].startswith("DIAGNOSTIC ONLY")
+    assert base[job.OPERATIONAL]["mechanics"]["as_specified"]["fill"] == "full"
     o = base[job.FIXED]["as_specified"]["outcome"]
     assert o["status"] == "ok" and o["reason"] == "60 min" and o["gross"] == pytest.approx((2.05 - 2.05) / 2.05)
     assert "locate assumed 0.5%" in r["locate"] and "net" not in json.dumps(o)
@@ -144,12 +150,43 @@ def test_an_unfilled_event_and_one_with_no_quote_stay_in_the_sample(tmp_path):
     assert dark["status"] == "measured" and dark["by_latency"]["baseline 1 s"][job.FIXED]["why"] == "no quote"
 
 
-def test_an_alert_the_book_never_sized_has_no_operational_size_and_keeps_its_fixed_size_figures(tmp_path):
+def test_an_alert_the_book_never_sized_is_not_assessable_and_keeps_its_place_and_its_fixed_size_figures(tmp_path):
     path = tmp_path / "sealed.jsonl"
     job.nightly(Fake({"IN": flagged(FILLED)}), [cand("IN", weight=None)], ops(tmp_path), path)
     (r,) = lines(path)
-    assert r["sizes_usd"][job.OPERATIONAL] is None and r["by_latency"]["baseline 1 s"][job.OPERATIONAL] == {"status": "no operational size"}
+    assert r["by_latency"]["baseline 1 s"][job.OPERATIONAL] == {
+        "status": "not assessable (operational size)", "why": "no weight was recorded for this alert (the book never sized it)"}
     assert r["by_latency"]["baseline 1 s"][job.FIXED]["as_specified"]["fill"] == "full" and r["sample_index"] == 1
+    assert r["status"] == "measured"                                    # not assessable is not "not measured", and not unfilled
+
+
+def test_an_unexpected_error_is_recorded_by_its_type_only_and_the_event_is_tried_again(tmp_path, monkeypatch):
+    api, path = Fake({"IN": flagged(FILLED)}), tmp_path / "sealed.jsonl"
+
+    def boom(*a, **k):
+        raise KeyError("secret 2.0612 inside the message")
+    monkeypatch.setattr(job.sl, "mechanics", boom)
+    c = job.nightly(api, [cand("IN")], ops(tmp_path), path)
+    (r,) = lines(path)
+    assert c["not_measured"] == 1 and r["status"] == "not measured (data)" and r["why"] == "error (KeyError)"
+    assert "2.0612" not in path.read_text()
+    monkeypatch.undo()
+    assert job.nightly(api, [cand("IN")], ops(tmp_path), path)["written"] == 1 and lines(path)[-1]["status"] == "measured"
+
+
+def test_the_sealed_file_is_readable_by_its_own_user_only(tmp_path):
+    path = tmp_path / "sealed.jsonl"
+    job.nightly(Fake({"IN": flagged(FILLED)}), [cand("IN")], ops(tmp_path), path)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_failure_of_the_whole_step_prints_the_error_type_and_nothing_else(monkeypatch, capsys):
+    def boom():
+        raise RuntimeError("fill at 2.0612 for XYZ")
+    monkeypatch.setattr(job, "run_nightly", boom)
+    assert job.main(["nightly"]) == 1
+    out = capsys.readouterr()
+    assert "RuntimeError" in out.out and "2.0612" not in out.out + out.err and "XYZ" not in out.out + out.err
 
 
 def test_a_failed_request_is_not_measured_and_is_tried_again_and_a_non_member_is_decided_once(tmp_path):
