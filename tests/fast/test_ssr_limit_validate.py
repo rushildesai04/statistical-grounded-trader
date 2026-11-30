@@ -31,7 +31,11 @@ def doc(*events):
     return {"fetched_at": "2026-11-30T21:30:00+00:00", "events": list(events)}
 
 
-def test_validation_reports_the_four_checks_and_no_result():
+def fill(r, i, size, model="as_specified", lat="baseline 1 s"):
+    return r["per_event"][i][lat][size][model]["fill"] if "status" not in r["per_event"][i][lat][size] else r["per_event"][i][lat][size]["status"]
+
+
+def test_validation_reports_the_four_checks_no_result_and_no_total_of_fills():
     d = doc(ev(trades=[trade(5, 2.06, 3000), trade(6, 2.06, 50, ("@", "I")), trade(9, 2.05, 500)]),
             ev("BBB", "2026-11-06", quotes={"1.0": None, "5.0": None}))
     r = job.validate(d)
@@ -40,17 +44,29 @@ def test_validation_reports_the_four_checks_and_no_result():
     assert c["1 tick check holds on every order"] is True and c["2 second pass identical"] is True
     assert c["4 no usable quote"] == {"events": 1, "of": 2, "why": ["no quote"]}
     assert c["4 prints dropped as ineligible"] == {"dropped": 1, "of_prints": 3, "by_reason": {"odd lot": 1}}
-    big, small = r["fills_baseline"]["test size, 5% of the book"], r["fills_baseline"]["live size at the 25% scale"]
-    assert big["as_written"] == {"full": 1, "partial": 0, "none": 1} and big["as_specified"] == {"full": 1, "partial": 0, "none": 1}
-    assert small["as_specified"]["full"] == 1
+    assert fill(r, 0, job.FIXED) == "full" and fill(r, 0, job.FIXED, "as_written") == "full" and fill(r, 1, job.FIXED) == "none"
     text = json.dumps(r, default=str)
     assert not any(k in text for k in ('"net"', '"gross"', '"exit"', '"cover"')), "mechanics only: no entry-to-exit result"
+    assert not any(k in r for k in ("fills", "fills_baseline", "fill_rate", "filled")), "no total of fills across events"
 
 
-def test_the_size_decides_full_or_partial_and_both_candidates_are_shown():
-    r = job.validate(doc(ev(trades=[trade(5, 2.06, 1000)])))                 # 1,000 shares through the 2.05 limit
-    assert r["fills_baseline"]["test size, 5% of the book"]["as_specified"]["partial"] == 1     # $5,000 = 2,439 shares
-    assert r["fills_baseline"]["live size at the 25% scale"]["as_specified"]["full"] == 1       # $1,250 = 610 shares
+def test_both_sizes_are_shown_and_an_alert_the_book_never_sized_says_so():
+    sized = ev(trades=[trade(5, 2.06, 1000)], operational={"weight": 0.0125, "book_value": 98_000.0})   # $1,225 = 598 shares
+    never = ev("BBB", trades=[trade(5, 2.06, 1000)])
+    bad = ev("CCC", trades=[trade(5, 2.06, 1000)], operational={"weight": None, "book_value": 98_000.0})
+    r = job.validate(doc(sized, never, bad))
+    assert fill(r, 0, job.FIXED) == "partial"                       # 1,000 shares through against $5,000 = 2,439 shares
+    assert fill(r, 0, job.OPERATIONAL) == "full" and r["per_event"][0]["operational_usd"] == 1225.0
+    for i in (1, 2):
+        assert fill(r, i, job.OPERATIONAL) == "no operational size" and fill(r, i, job.FIXED) == "partial"
+        assert r["per_event"][i]["operational_usd"] is None
+    assert r["no_operational_size"] == ["BBB 2026-11-04", "CCC 2026-11-04"] and r["measured"] == 3   # still in the sample
+
+
+def test_unreadable_print_rows_make_the_event_not_measured():
+    r = job.validate(doc(ev(trades=[trade(5, 2.06, 1000), {"t": "x"}])))
+    assert r["not_measured"] == 1 and r["per_event"][0]["status"] == "not measured (data)"
+    assert r["data_errors"] == {"AAA 2026-11-04": ["prints: 1 unreadable rows"]}
 
 
 def test_a_failed_request_is_not_measured_never_no_quote_or_no_print():

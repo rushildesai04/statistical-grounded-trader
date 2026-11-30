@@ -61,9 +61,15 @@ class Print:
 
 def parse_prints(rows) -> tuple[list[Print], int]:
     """Vendor trade rows -> prints in time order, and how many rows were unreadable. Strict: a row without a usable
-    time, a positive price and a positive size is counted and dropped, never guessed."""
-    out, bad = [], 0
+    time, a positive price and a positive size is counted and dropped, never guessed. A row repeated with the same
+    trade id on the same exchange (two overlapping pages) is one print: its volume is counted once."""
+    out, bad, seen = [], 0, set()
     for r in rows if isinstance(rows, list) else []:
+        key = (r.get("i"), r.get("x"), r.get("t")) if isinstance(r, dict) and r.get("i") is not None else None
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
         try:
             ns, px, size = pd.Timestamp(r["t"]).value, float(r["p"]), float(r["s"])
             if isinstance(r["p"], bool) or isinstance(r["s"], bool) or not (px > 0 and size > 0):

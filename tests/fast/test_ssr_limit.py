@@ -179,3 +179,33 @@ def test_the_order_can_be_sized_in_dollars_at_the_limit_and_only_one_way():
     for kw in ({}, {"shares": 1.0, "usd": 1.0}):
         with pytest.raises(ValueError):
             sl.mechanics(q(), [], T0, **kw)
+
+
+# --- fill accounting (owner 2026-11-30) ------------------------------------------------------------------------------
+
+def test_a_print_delivered_twice_is_counted_once():
+    a = row(5, 2.06, 100, i=77, x="V")
+    twice = run([a, dict(a), row(6, 2.06, 100, i=78, x="V")], shares=300.0)["as_specified"]
+    assert twice["volume_through"] == 200.0 and twice["fill"] == "partial"
+    no_id = run([row(5, 2.06, 100), row(5, 2.06, 100)], shares=200.0)["as_specified"]      # two prints, no ids: two prints
+    assert no_id["volume_through"] == 200.0 and no_id["fill"] == "full"
+
+
+def test_only_volume_strictly_above_the_limit_counts_and_never_more_than_the_order():
+    s = run([row(5, 2.05, 9_000), row(6, 2.04, 9_000), row(7, 2.06, 100), row(8, 2.20, 50_000)], shares=250.0)["as_specified"]
+    assert s["volume_through"] == 50_100.0 and s["fraction"] == 1.0 and s["at"] == SUB + pd.Timedelta(seconds=8)
+
+
+def test_volume_before_the_submission_and_after_the_cancel_takes_effect_is_never_ours():
+    s = run([row(-0.5, 2.10, 5_000), row(0, 2.10, 5_000), row(61.5, 2.10, 5_000), row(30, 2.06, 100)], shares=400.0)["as_specified"]
+    assert s["volume_through"] == 100.0 and s["fill"] == "partial" and s["fraction"] == 0.25
+
+
+def test_the_displayed_offer_is_ahead_of_us_and_is_recorded_not_used_as_our_fill():
+    m = run([], quote=q(ask_size=50_000))
+    assert m["ask_size"] == 50_000 and m["as_specified"]["fill"] == "none" and m["as_written"]["fill"] == "none"
+
+
+def test_the_two_models_can_disagree_and_both_are_kept():
+    m = run([row(5, 2.06, 10)], shares=100.0)                 # an odd lot through the limit
+    assert m["as_written"]["fill"] == "full" and m["as_specified"]["fill"] == "none" and m["dropped"] == {"odd lot": 1}
