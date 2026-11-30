@@ -123,6 +123,7 @@ def fills(order: dict, prints: list[Print], shares: float) -> dict:
     written_end, spec_end = t0 + GOOD_FOR.value, t0 + (GOOD_FOR + CANCEL_LAG).value
     live = [p for p in prints if t0 < p.ns <= spec_end]
     written = next((p for p in live if p.ns <= written_end and official(p) and units(p.px) > lim), None)
+    touch = next((p for p in live if p.ns <= written_end and official(p) and units(p.px) >= lim), None)
     dropped: dict[str, int] = {}
     vol = under = 0.0
     done_ns = last_ns = None
@@ -145,6 +146,9 @@ def fills(order: dict, prints: list[Print], shares: float) -> dict:
             "as_written": {"fill": "full" if written else "none",
                            "at": pd.Timestamp(written.ns, tz="UTC") if written else None,
                            "by": {"px": written.px, "size": written.size, "conds": "".join(written.conds)} if written else None},
+            # the registration's one labelled sensitivity, never the result: a fill at a trade AT or above the limit
+            "sensitivity_at_or_above": {"fill": "full" if touch else "none",
+                                        "at": pd.Timestamp(touch.ns, tz="UTC") if touch else None},
             "as_specified": {"fill": kind, "fraction": round(filled / shares, 6) if shares > 0 else 0.0,
                              "at": pd.Timestamp(at, tz="UTC") if at is not None else None,
                              "volume_through": vol, "under_tick": under}}
@@ -160,7 +164,8 @@ def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float | N
     order = submit(quote, decided + latency)
     out = {"variant": VARIANT, "prints_version": PRINTS, "latency_s": latency.total_seconds(), **order}
     if not order["order"]:
-        return {**out, "as_written": {"fill": "none"}, "as_specified": {"fill": "none", "fraction": 0.0}}
+        return {**out, "as_written": {"fill": "none"}, "sensitivity_at_or_above": {"fill": "none"},
+                "as_specified": {"fill": "none", "fraction": 0.0}}
     prints, bad = parse_prints(rows)
     return {**out, **fills(order, prints, float(shares) if shares is not None else float(usd) / order["limit"]),
             "unreadable_rows": bad}

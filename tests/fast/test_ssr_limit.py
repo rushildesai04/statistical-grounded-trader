@@ -42,6 +42,7 @@ def test_no_usable_quote_is_no_order_and_counts_as_not_filled(quote, why):
     m = sl.mechanics(quote, [row(5, 9.99, 5000)], T0, 200.0)
     assert m["order"] is False and m["why"] == why
     assert m["as_written"]["fill"] == "none" and m["as_specified"] == {"fill": "none", "fraction": 0.0}
+    assert m["sensitivity_at_or_above"] == {"fill": "none"}
 
 
 def test_the_tick_check_is_a_cent_from_one_dollar_and_a_hundredth_of_a_cent_under_it():
@@ -209,3 +210,11 @@ def test_the_displayed_offer_is_ahead_of_us_and_is_recorded_not_used_as_our_fill
 def test_the_two_models_can_disagree_and_both_are_kept():
     m = run([row(5, 2.06, 10)], shares=100.0)                 # an odd lot through the limit
     assert m["as_written"]["fill"] == "full" and m["as_specified"]["fill"] == "none" and m["dropped"] == {"odd lot": 1}
+
+
+def test_the_labelled_sensitivity_fills_at_a_trade_at_the_limit_and_never_changes_the_two_models():
+    m = run([row(5, 2.05, 100), row(9, 2.06, 500)], shares=100.0)
+    assert m["sensitivity_at_or_above"] == {"fill": "full", "at": SUB + pd.Timedelta(seconds=5)}
+    assert m["as_written"]["at"] == SUB + pd.Timedelta(seconds=9) and m["as_specified"]["at"] == SUB + pd.Timedelta(seconds=9)
+    assert run([row(5, 2.04, 100)])["sensitivity_at_or_above"]["fill"] == "none"
+    assert run([row(5, 2.05, 100, conds=("B",), tape="A")])["sensitivity_at_or_above"]["fill"] == "none"   # average price

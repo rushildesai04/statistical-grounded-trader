@@ -272,7 +272,7 @@ def process(api, e: dict, value: float, stamp: str) -> dict:
 
         def one(q, lat, usd) -> dict:
             m = sl.mechanics(q, window, decided, latency=lat, usd=usd)
-            for model in ("as_written", "as_specified"):
+            for model in ("as_written", "as_specified", "sensitivity_at_or_above"):
                 f = m[model]
                 if f["fill"] != "none":
                     key = (f["at"], lat)
