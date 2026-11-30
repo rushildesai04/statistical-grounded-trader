@@ -28,30 +28,16 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from sgt.decision.intrabar import EXCLUDED_CONDITIONS
+from sgt.fast import print_rules as pr
 
 VARIANT = "short-ssr-limit-v1"
+PRINTS = pr.VERSION                          # which prints count is read per tape (``sgt.fast.print_rules``)
 LATENCY = pd.Timedelta(seconds=1)            # decision -> order live (the baseline's figure; Amendment 1)
 STRESS_LATENCY = pd.Timedelta(seconds=5)     # reported, labelled stress; never the result
 GOOD_FOR = pd.Timedelta(seconds=60)          # the order's life as registered
 CANCEL_LAG = pd.Timedelta(seconds=1)         # Amendment 1: the cancel takes effect this long after it is sent
-ROUND_LOT = 100.0
 UNITS = 10_000                               # prices are compared in 1/10,000 of a dollar
 MAX_PRINTS = 200_000                         # one window's prints, bounded (external data)
-
-# Trade condition codes, from the vendor's own tables per tape (read 2026-11-30, /v2/stocks/meta/conditions/trade).
-# The SAME letter means different things on different tapes: "B" is an average-price trade on tapes A and B and a
-# bunched (ordinary) trade on tape C, where the average-price code is "W". The reasons follow Amendment 1's list.
-_REASONS = {
-    "I": "odd lot", "4": "derivatively priced", "W": "average price",
-    "Z": "out of sequence", "U": "extended hours, out of sequence", "L": "late report", "T": "extended hours",
-    "C": "not regular-way settlement", "N": "not regular-way settlement", "R": "not regular-way settlement",
-    "7": "contingent", "V": "contingent", "P": "prior reference price", "H": "price variation",
-    "Q": "official open or close", "M": "official open or close",
-    "O": "auction print", "5": "auction print", "6": "auction print",
-}
-_AVERAGE_ON_AB = "B"                          # tapes A and B (and an unknown tape: refused, the stricter reading)
-assert EXCLUDED_CONDITIONS <= set(_REASONS), "AS SPECIFIED must refuse every print the official record refuses"
 
 
 def units(px: float) -> int:
@@ -94,21 +80,13 @@ def parse_prints(rows) -> tuple[list[Print], int]:
 
 
 def official(p: Print) -> bool:
-    """A price-setting trade as the official record already reads it (``intrabar.clean_trades``): AS WRITTEN's
-    "official trade"."""
-    return not (set(p.conds) & EXCLUDED_CONDITIONS)
+    """AS WRITTEN's "official trade": a price-setting trade as the official record reads one, per tape."""
+    return pr.official(p.tape, p.conds)
 
 
 def ineligible(p: Print) -> str | None:
-    """Why this print cannot fill us under AS SPECIFIED, or None when it can."""
-    if p.corrected:
-        return "corrected"
-    for c in p.conds:
-        if c in _REASONS:
-            return _REASONS[c]
-        if c == _AVERAGE_ON_AB and p.tape != "C":
-            return "average price"
-    return "odd lot" if p.size < ROUND_LOT else None
+    """Why this print cannot fill us under AS SPECIFIED, or None when it can (per tape; fail closed)."""
+    return pr.refusal(p.tape, p.conds, p.size, p.corrected)
 
 
 def submit(quote: dict | None, at: pd.Timestamp) -> dict:
@@ -173,7 +151,7 @@ def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float | N
     if (shares is None) == (usd is None):
         raise ValueError("give the order's size once: shares or usd")
     order = submit(quote, decided + latency)
-    out = {"variant": VARIANT, "latency_s": latency.total_seconds(), **order}
+    out = {"variant": VARIANT, "prints_version": PRINTS, "latency_s": latency.total_seconds(), **order}
     if not order["order"]:
         return {**out, "as_written": {"fill": "none"}, "as_specified": {"fill": "none", "fraction": 0.0}}
     prints, bad = parse_prints(rows)

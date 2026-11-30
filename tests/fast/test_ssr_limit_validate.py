@@ -74,7 +74,7 @@ def test_hand_checks_are_the_first_five_by_date_with_every_print_at_or_above_the
     h = r["hand_checks"][0]
     assert h["limit"] == 2.05 and len(h["quotes_around"]) == 2
     assert [(p["px"], p["vs_limit"], p["official"], p["ineligible"]) for p in h["prints_at_or_above_the_limit"]] == [
-        (2.06, "above", True, None), (2.05, "at", True, None), (2.07, "above", True, "average price")]
+        (2.06, "above", True, None), (2.05, "at", True, None), (2.07, "above", False, "average price")]
 
 
 def test_the_command_exits_nonzero_when_an_event_is_not_measured(tmp_path, capsys):

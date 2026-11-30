@@ -28,6 +28,7 @@ def test_the_limit_is_the_standing_offer_and_the_quote_age_is_recorded():
     m = run([])
     assert m["order"] and m["limit"] == 2.05 and m["quote_age_s"] == 2.0 and m["ask_size"] == 300 and m["tick"] == 0.01
     assert m["submitted_at"] == SUB and m["variant"] == "short-ssr-limit-v1" and m["latency_s"] == 1.0
+    assert m["prints_version"] == "print-eligibility-v1 2026-11-30"
 
 
 @pytest.mark.parametrize("quote, why", [
@@ -104,19 +105,25 @@ def test_as_specified_a_print_while_the_cancel_is_in_flight_still_fills():
 
 @pytest.mark.parametrize("conds, tape, why", [
     (("@", "I"), "C", "odd lot"), (("@", "W"), "C", "average price"), (("B",), "A", "average price"),
-    (("B",), "B", "average price"), (("B",), "", "average price"), (("@", "4"), "C", "derivatively priced"),
-    (("@", "Z"), "C", "out of sequence"), (("@", "L"), "C", "late report"), (("@", "T"), "C", "extended hours"),
+    (("B",), "B", "average price"), (("B",), "", "tape unknown: the code's meaning depends on the tape"),
+    (("@", "4"), "C", "derivatively priced"), (("@", "Z"), "C", "out of sequence"), (("@", "G"), "C", "out of sequence"),
+    (("@", "L"), "C", "late report"), (("@", "T"), "C", "extended hours"),
     (("@", "U"), "C", "extended hours, out of sequence"), (("C",), "A", "not regular-way settlement"),
     (("@", "N"), "C", "not regular-way settlement"), (("@", "R"), "C", "not regular-way settlement"),
     (("@", "7"), "C", "contingent"), (("@", "P"), "C", "prior reference price"), (("@", "5"), "C", "auction print"),
+    (("@", "X"), "C", "cross or periodic auction"), (("@", "J"), "C", "code not in the tape's table"),
 ])
 def test_as_specified_ignores_the_prints_amendment_one_lists(conds, tape, why):
     m = run([row(5, 2.10, 500, conds=conds, tape=tape)])
     assert m["as_specified"]["fill"] == "none" and m["dropped"] == {why: 1}
 
 
-def test_the_letter_b_is_an_ordinary_bunched_trade_on_tape_c():
+def test_the_letter_b_is_an_ordinary_bunched_trade_on_tape_c_and_an_average_price_on_tapes_a_and_b():
     assert run([row(5, 2.10, 500, conds=("B",), tape="C")])["as_specified"]["fill"] == "full"
+    assert run([row(5, 2.10, 500, conds=("B",), tape="C")])["as_written"]["fill"] == "full"
+    for tape in ("A", "B", ""):                      # an average-price print creates no fill under either model
+        m = run([row(5, 2.10, 500, conds=("B",), tape=tape)])
+        assert m["as_written"]["fill"] == "none" and m["as_specified"]["fill"] == "none", tape
 
 
 def test_as_specified_ignores_a_small_print_and_a_corrected_one():
@@ -125,8 +132,9 @@ def test_as_specified_ignores_a_small_print_and_a_corrected_one():
 
 
 def test_as_specified_refuses_every_print_the_official_record_refuses():
-    for c in EXCLUDED_CONDITIONS:
-        assert sl.ineligible(sl.Print(1, 2.1, 500.0, "C", ("@", c), False)) is not None, c
+    for tape in ("A", "B", "C", ""):
+        for c in EXCLUDED_CONDITIONS:
+            assert sl.ineligible(sl.Print(1, 2.1, 500.0, tape, ("@", c), False)) is not None, (tape, c)
 
 
 def test_volume_less_than_a_tick_above_the_limit_is_counted_and_reported_apart():
