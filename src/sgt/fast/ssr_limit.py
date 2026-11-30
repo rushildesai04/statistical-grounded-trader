@@ -165,12 +165,17 @@ def fills(order: dict, prints: list[Print], shares: float) -> dict:
                              "volume_through": vol, "under_tick": under}}
 
 
-def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float, latency: pd.Timedelta = LATENCY) -> dict:
+def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float | None = None,
+              latency: pd.Timedelta = LATENCY, *, usd: float | None = None) -> dict:
     """One event's mechanics at one latency: the order (or why there is none) and both fill models. ``quote``: the
-    standing quote at ``decided + latency``; ``rows``: the vendor's trade rows from then to the end of the cancel lag."""
+    standing quote at ``decided + latency``; ``rows``: the vendor's trade rows from then to the end of the cancel lag.
+    The order's size is ``shares``, or ``usd`` dollars at the limit (the paper book sizes a trade in dollars)."""
+    if (shares is None) == (usd is None):
+        raise ValueError("give the order's size once: shares or usd")
     order = submit(quote, decided + latency)
     out = {"variant": VARIANT, "latency_s": latency.total_seconds(), **order}
     if not order["order"]:
         return {**out, "as_written": {"fill": "none"}, "as_specified": {"fill": "none", "fraction": 0.0}}
     prints, bad = parse_prints(rows)
-    return {**out, **fills(order, prints, shares), "unreadable_rows": bad}
+    return {**out, **fills(order, prints, float(shares) if shares is not None else float(usd) / order["limit"]),
+            "unreadable_rows": bad}

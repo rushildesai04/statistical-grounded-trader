@@ -163,3 +163,11 @@ def test_an_unreadable_row_is_counted_never_guessed(bad):
 def test_zero_shares_is_never_a_fill():
     assert run([row(5, 2.10, 500)], shares=0.0)["as_specified"] == {"fill": "none", "fraction": 0.0, "at": None,
                                                                      "volume_through": 500.0, "under_tick": 0.0}
+
+
+def test_the_order_can_be_sized_in_dollars_at_the_limit_and_only_one_way():
+    m = sl.mechanics(q(), [row(5, 2.06, 100)], T0, usd=410.0)
+    assert m["shares"] == pytest.approx(200.0) and m["as_specified"]["fraction"] == pytest.approx(0.5)
+    for kw in ({}, {"shares": 1.0, "usd": 1.0}):
+        with pytest.raises(ValueError):
+            sl.mechanics(q(), [], T0, **kw)
