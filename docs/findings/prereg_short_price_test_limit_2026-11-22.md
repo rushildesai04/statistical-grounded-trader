@@ -187,3 +187,164 @@ threshold (Amendment 1: under both fill models) also holds with the charge at 1%
 with no data behind it must survive being wrong by a factor of two. Results at 2%, 5% and under (b) are reported
 next to it and must be stated in any proposal; they are not thresholds, because no number for them could be
 justified today. Everything else in the registration and in Amendment 1 is unchanged.
+
+---
+## Amendment 3 (2026-11-30; written after the mechanics code exists, before that code has processed any real quote or print, and before any outcome is computed)
+Owner, 2026-11-30: "Choose C: evaluate both sizes, with the existing threshold required under both. Record this as a
+dated amendment before processing real-event outcomes." And: "Keep the original 30-event population unchanged. Do not
+count the two sizes as independent observations or replace unfilled events." "Missing operational size, quotes, or
+prints must produce the registered explicit status—not an invented estimate or silent exclusion." "One letter must
+not have a universal interpretation across tapes."
+
+**What does not change.** The population (the first 30 price-test events from 2026-11-23, in order), the single read
+(the 30th event or 2027-02-26), the seal, the reported figures, the one governing figure (per alert, an unfilled alert
+at 0), the session lower bound, the use of the result (a label), and everything in Amendments 1 and 2.
+
+**Approved by the owner, 2026-11-30 (evening), on this basis, in his words:** "Missing operational size remains NOT
+ASSESSABLE. The existing population stays unchanged. Fixed-size results may answer their own research question, but
+cannot satisfy the two-arm follow-up criterion alone. No trading, sizing increase, or live-readiness conclusion
+follows from this study." The same message approved DRAFTING a separate prospective operational-size registration
+(section 8), not running it.
+
+### 1. Why an amendment about the order's size is needed
+Amendment 1 says "Order size = the short book's paper size for that alert, in shares". Building the variant showed
+that this quantity does not exist for most events. The book sizes a trade at one place only: when it creates the
+alert's row as a candidate (`fade._insert`: `trade_weight x drift_scale`, "fixed at entry"). An alert that is refused
+before that point (a repeat of the prior week, outside the hours) is never sized, and the settings the size is
+computed from (the dollar setting, the drift scale) are kept as current values with no history. Size matters to this
+variant in one way: it decides whether the volume traded through the limit makes a FULL fill or a PARTIAL one, and
+only full fills count toward the 15 of the threshold; a partial fill enters per alert as its fraction. A quantity
+that changes the count must be fixed before any outcome exists, not chosen afterwards. That is the whole reason.
+
+Not claimed: that the larger order gives the more conservative return (it changes which events are full fills and
+how much weight a partial fill carries; the direction of the effect on the average is not known), or that a threshold
+which is harder to meet is for that reason a valid one.
+
+### 2. The two sizes
+| Name | Definition | Standing |
+|---|---|---|
+| **Fixed research size** | $5,000 per event: shares = 5,000 / the limit price | defined for every event. This arm proceeds as registered |
+| **Operational size** | the size the book itself fixed for that alert at its decision: the weight it wrote for the alert (a share of the book) x the short book's value at that decision, divided by the limit price | ASSESSABLE only when both inputs were RECORDED AT THE TIME, before the simulated order. Otherwise NOT ASSESSABLE (below) |
+
+Both are computed for the same 30 events. They are two readings of one sample: never 60 observations, never pooled,
+never averaged together. The population is not narrowed to the events that happen to have a stored weight: those
+rows were selected by the book's own candidate creation, which is a selection, not a random draw.
+
+**What was recorded at the time, and what was not** (checked 2026-11-30, read-only, on the runner):
+
+| Input | Recorded at the time? | Evidence |
+|---|---|---|
+| The alert's weight | Yes, for alerts the book created as candidates, from 2026-11-22: the decision record's "pending" line carries it, stamped when written. Every weighted row since 2026-11-23 has such a line, none written after its row (0 of the rows checked). Before the simulated order is confirmed per event: the line's time must be at or before the decision | `decisions` (append-only), `fade._insert` (the only place a weight is written) |
+| The alert's weight, when the book refused the alert before sizing it | No. It was never computed, and the settings it would be computed from (the dollar setting, the drift scale) are kept as current values with no history | 108 of the 178 alert rows since 2026-11-23 |
+| The short book's value at the decision | **No.** It is computed when needed from the settled trades and stored nowhere with a time | a value computed today from settled rows is a present-day RECONSTRUCTION: settled results can be restated after the fact (as on 2026-11-19), so it is not necessarily the figure the book had |
+
+So for the events of this registration the operational size in dollars rests on a reconstruction even where the
+weight is a recorded fact. A reconstruction is labelled as one wherever it appears and is never presented as the
+size the book used.
+
+### 3. The threshold, and the standing of the operational arm
+A follow-up may be PROPOSED only if the threshold of the registration as amended (at least 15 FULL fills and the
+per-event lower bound above 0 with an unfilled event at 0; under AS WRITTEN and AS SPECIFIED; and with the locate at
+1% under (a)) holds **under the fixed research size AND under the operational size**.
+
+- **Fixed research size arm:** evaluated as registered, on all 30 events.
+- **Operational size arm, for the events of this registration:** an event whose operational size is not assessable
+  is **NOT ASSESSABLE** under that arm. That is a statement about a missing record. It is not an observed failure to
+  fill, not a result of 0, and not evidence for or against the strategy. The event keeps its place among the 30, is
+  listed by name with the reason, is not replaced and is not given the other size.
+- If events that are not assessable prevent the registered threshold from being evaluated under the operational
+  size, **the operational arm is INCONCLUSIVE.** It cannot pass. It is not reported as failed, and no economic
+  conclusion is drawn from it.
+- Where the weight was recorded and only the book's value is reconstructed, the fills are still computed under the
+  reconstructed size and shown as a labelled DIAGNOSTIC. A diagnostic never counts toward the threshold.
+- Consequence, stated before any outcome exists: because the book's value at the decision was not recorded for any
+  event, the operational arm of this registration is expected to be inconclusive, and the condition for proposing a
+  follow-up will then be "not established" whatever the fixed arm shows. That would describe the records, not the
+  strategy. Passing, were it possible, would permit proposing one independent follow-up by the owner's decision; it
+  would not be evidence and would authorize no trade.
+
+### 4. Missing data: the explicit statuses
+| What is missing | Status of the event | In the figures |
+|---|---|---|
+| No usable standing quote at the submission (none that session, a zero side, offer at or under the bid) | "no quote" (as registered): no order | not filled; stays in every per-alert figure |
+| The offer is less than one tick above the bid | "no order: tick check" (Amendment 1) | not filled; stays |
+| A quote or print request failed, was cut at its page bound, or returned unreadable rows | "not measured (data)": tried again on later nights | never read as "no quote" or "no print". An event still not measured at the read is listed by name, and the read says the figures are incomplete |
+| The weight, or the book's value at the decision, was not recorded at the time | "not assessable (operational size)", with which input is missing | fixed-size figures unaffected; the operational arm as in section 3 |
+| The prior closes that decide the price-test flag did not come back | membership "undetermined": retried for three days, the walk waiting so the sample's order is never guessed. After that the baseline's own reading applies (status unknown = not flagged) and the event is recorded as decided after retries | not in the sample only by that recorded decision |
+| An event turns up among the candidates after the nightly walk has passed its place (its bars or its receipt were stored late) | "arrived late (not in the sample)", recorded once and named at the read | never slipped into the sample: the sample is the events the walk met in order, so a later night can neither reorder it nor admit an event on information that became available afterwards |
+| A halt: the order is entered and nothing prints | not filled (as registered) | stays |
+
+The walk stops at the registered boundary: once 30 events are in the sample nothing further is fetched or written,
+on that night or any later one.
+
+### 5. Which prints count, per tape (`print-eligibility-v1 2026-11-30`, `sgt.fast.print_rules`)
+The two plans that publish the tape define their own sale-condition tables. "B" is an Average Price Trade on tapes A
+and B (CTA) and an ordinary Bunched Trade on tape C (UTP), whose average-price code is "W". Sources read 2026-11-30:
+CTS Pillar Multicast Output Binary Specification 2.11b (2026-01-29); UTP Data Feed Services Specification 4.1
+(September 2026), sections 3.14.1 and 3.14.2; the data vendor's own tables per tape, which agree.
+
+| Reading | Rule |
+|---|---|
+| AS SPECIFIED, "eligible trades" | a WHITELIST per tape of ordinary continuous-market executions of a round lot or more: regular sale, intermarket sweep, automatic execution (CTA), Rule 127 / 155, bunched (UTP), yellow flag regular (UTP). Everything else is refused with its reason: Amendment 1's list (odd lot, average price, derivatively priced, out of sequence, extended hours, corrected), and also prints it did not name: not regular-way settlement, contingent, prior reference price, price variation, official open / close, auction prints (opening, reopening, closing), crosses, late reports, the special trades of tape C (acquisition, distribution, split, stopped stock), reserved codes, a code the tape's table does not have, and a tape-dependent code on a print whose tape is unknown |
+| AS WRITTEN, "official trade", and the buy stop's "first trade at or above it" | a price-setting trade as the official record already reads one (`intrabar.EXCLUDED_CONDITIONS`), with the one correction the plans require: an average-price print is not one on any tape |
+
+Two limits of these rules, stated so they are not read as more than they are:
+- **Round lots.** Refusing every print under a round lot is the registered MODELING RESTRICTION of Amendment 1. It is
+  not a statement that odd lots cannot execute against a resting order; in these stocks most prints are odd lots (in
+  the validation: 37,754 of the 65,269 prints in the orders' lives).
+- **Corrections.** The vendor's historical trade rows carry no correction marker. For such rows the correction status
+  is UNAVAILABLE: they are not verified clean, and each event's record says so.
+
+Why the wider refusal list: Amendment 1's sentence is "Only regular-way prints of a round lot or more can fill us";
+a whitelist is that sentence as code, and an unknown code is then refused instead of counted. It removes fills that
+would rest on an assumption about a print we cannot verify. No claim is made about what it does to the result.
+
+The frozen execution model (`exec_model v1`, the nightly ledger and its registered review) keeps its own single list
+and is NOT changed by this amendment or this code. Recorded for the owner (tests in `tests/fast/test_print_rules.py`):
+that list does not refuse "B" on tapes A and B, so there an average-price print survives its cleaning; in that model
+such a print cannot create a stop crossing by itself (a crossing is only looked for in a minute whose official bar
+reached the level) but can be taken as the first crossing inside such a minute. Whether any stored trade was touched
+has not been measured. A correction to that model would be its own versioned change, by the owner's decision.
+
+### 6. Three points on which the registration is silent, fixed now
+1. A print stamped at the exact instant of submission is not ours: only prints strictly after it count, in both models.
+2. The time of an AS SPECIFIED fill is the print that completes the filled quantity (full: the print that brings the
+   eligible volume through the limit up to the order; partial: the last qualifying print of the window). The exit
+   clock of the frozen fade starts there.
+3. "Strictly above" is compared at 1/10,000 of a dollar. The volume that was through the limit by less than one tick
+   is reported beside every fill; it is not a criterion.
+
+### 7. The seal, and what the validation may reveal
+- **Mechanics validation** (Amendment 1) runs on the 23 flagged events of 2026-11-04 to 11-20. They are not among
+  the 30 and their bar-priced results were already seen (disclosed above). The validation computes, per event: order
+  or no order and why, the limit, the quote's age, the displayed size, the prints of the order's life with the
+  reason each was dropped, the eligible volume through the limit, full / partial / none and the time. It computes no
+  exit, no return, and no total of fills across events.
+- **The five hand checks** (the first five by date: CHSN and PMAX 2026-11-04, SERV and SNT 2026-11-06, NCI
+  2026-11-10) show raw quotes from 2 s before to 6 s after the decision and every print at or above the limit in the
+  67 s after it. A reader learns the price path of that minute for those five stocks. A reader does not learn an
+  exit or a result from them. They appear in the pull request, which the owner and the assistant session that wrote
+  it can read; the raw file stays under `reports/` (not in the repository, not on the site).
+- **The forward cohort.** The nightly step writes one line per event to its own file on the runner
+  (`reports/ssr_limit/sealed.jsonl`, readable by its own user only). Its log line states processing and data-quality
+  counts only: how many events are in the sample so far, how many were measured tonight, how many are "not measured
+  (data)". No price, fill, count of fills, share of events with an order, result, or any other figure that depends on
+  what the market did is printed, texted, summarized or shown on the site. An error is logged by its type only, never
+  with the data it was holding. Tested: the same events with opposite fills produce the identical public line.
+  One residual, stated: an event whose exit could not be fetched is "not measured (data)", and an exit is only fetched
+  for an event that filled, so a NON-zero not-measured count is weakly more likely on a night with a fill. It reveals
+  no count and no result.
+- **Access.** The seal is a rule, not a lock: anyone with a shell on the runner (the owner; the assistant session)
+  could open the file. Opening it before the read point is forbidden and would be reported as a breach of this
+  registration. The read report is written and tested on synthetic data before any real event is evaluated, and is
+  run once, at the read point.
+
+### 8. Proposed, NOT active: a prospective operational-size measurement
+The gap in section 2 cannot be closed for past events. It can be closed going forward, at no cost to any book: at
+the decision of EVERY alert of a tested kind (taken, refused or filtered), the decision record would also store the
+inputs of the book's sizing rule as they stand at that instant: the dollar setting, the drift scale, the resulting
+weight, the short book's value, and the shares the rule gives at the reference price. Recording only: no order, size,
+gate or text changes. A measurement built on those records would have its own dated registration, its own start
+date after the recording is live, and its own sample; it would not extend, replace or reinterpret the 30 events
+above, and no criterion of this registration changes because of it. It is put to the owner as a proposal. Nothing of
+it is built or switched on by this amendment.

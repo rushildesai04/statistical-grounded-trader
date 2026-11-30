@@ -57,6 +57,9 @@ JOBS = {
                     "On a half day the model books may still hold yesterday's calls; on a full day nothing is affected."),
     "execledger": ("execution model ledger",
                    "Today's trades were not re-priced at real quotes tonight; it tries again tomorrow. No trade is affected."),
+    "ssrlimit": ("sealed limit-order variant (a research measurement)",
+                 "Nothing was traded and no book reads it. An event that could not be measured tonight is tried again "
+                 "tomorrow; its figures stay sealed."),
     "analyst": ("AI trade analyst", "No lessons tonight; trading is unaffected. It retries tomorrow."),
     "fadevol": ("fade calm-skip / vol-sizing shadow", "Nothing was traded; it catches up on the next run."),
     "megacapoverlay": ("megacap timing-overlay shadow", "Nothing was traded; it catches up on the next run."),
