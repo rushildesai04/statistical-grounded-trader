@@ -25,6 +25,7 @@ pull request for the owner, none changes a registered criterion):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 import pandas as pd
 
@@ -163,3 +164,75 @@ def mechanics(quote: dict | None, rows, decided: pd.Timestamp, shares: float | N
     prints, bad = parse_prints(rows)
     return {**out, **fills(order, prints, float(shares) if shares is not None else float(usd) / order["limit"]),
             "unreadable_rows": bad}
+
+
+# --- from a fill: the frozen fade (sealed; never run by the mechanics validation) ---------------------------------------
+# Registration, "The order, exactly": buy stop 20% above the fill, triggered by the first trade at or above it, filled
+# at the ask one second later and never better than the level; otherwise a market buy 60 minutes after the fill (or
+# 60 s before the close) at the ask. Amendment 3, section 5: the triggering trade is an OFFICIAL print read per tape,
+# so an average-price print cannot trigger the stop. The result is a gross figure; the locate charge is an ASSUMPTION
+# applied at the read (Amendment 2), never folded in here.
+
+QUIET = pd.Timedelta(seconds=60)             # nothing official prints this long after a cover order: next print instead
+BEFORE_CLOSE = pd.Timedelta(seconds=60)
+MINUTE = pd.Timedelta(minutes=1)
+
+
+class NoData(Exception):
+    """A quote or print request failed: the event is "not measured (data)" and is tried again another night."""
+
+
+@dataclass(frozen=True, slots=True)
+class Market:
+    quote: "Callable[[pd.Timestamp], dict | None]"                      # the standing quote at or before T
+    prints: "Callable[[pd.Timestamp, pd.Timestamp], list[Print]]"       # every print with start <= t < end; raises NoData
+    bars: pd.DataFrame            # the session's official regular-hours 1-minute bars: ts (UTC), high, close
+    close: pd.Timestamp           # the session's regular close
+
+
+def _official(mkt: Market, start: pd.Timestamp, end: pd.Timestamp) -> list[Print]:
+    return [p for p in mkt.prints(start, end) if start.value <= p.ns < end.value and official(p)]
+
+
+def cover(mkt: Market, at: pd.Timestamp) -> dict:
+    """A marketable buy live at ``at``: the standing offer when the stock is trading and quoted; else the next official
+    print (a halt); else nothing traded again that session: unresolved."""
+    q = mkt.quote(at)
+    bid, ask = (float(q.get("bid") or 0), float(q.get("ask") or 0)) if q else (0.0, 0.0)
+    nxt = _official(mkt, at, at + QUIET)
+    if nxt and bid > 0 and ask >= bid:
+        return {"px": ask, "at": at, "how": "quote"}
+    if nxt:
+        return {"px": nxt[0].px, "at": pd.Timestamp(nxt[0].ns, tz="UTC"), "how": "next print (no usable quote)"}
+    for m in mkt.bars.ts[mkt.bars.ts >= at.floor("min")].iloc[:5]:
+        later = _official(mkt, max(at, m), m + MINUTE)
+        if later:
+            return {"px": later[0].px, "at": pd.Timestamp(later[0].ns, tz="UTC"), "how": "next print (halt)"}
+    return {"px": None, "at": None, "how": "unresolved"}
+
+
+def outcome(mkt: Market, fill_px: float, fill_at: pd.Timestamp, latency: pd.Timedelta = LATENCY) -> dict:
+    """The frozen fade from a fill at ``fill_px`` at ``fill_at``: gross result per share sold, before the locate."""
+    from sgt.fast.fade_rule import HOLD, STOP
+
+    end = min(fill_at + HOLD, mkt.close - BEFORE_CLOSE)
+    if not fill_px > 0 or fill_at >= end:
+        return {"status": "unresolved", "why": "filled at or after the last exit time"}
+    level, hit = fill_px * (1 + STOP), None
+    b = mkt.bars[(mkt.bars.ts >= fill_at.floor("min")) & (mkt.bars.ts < end)]
+    for r in b.itertuples(index=False):
+        if r.high < level:
+            continue
+        hit = next((p for p in _official(mkt, max(fill_at, r.ts), min(end, r.ts + MINUTE))
+                    if p.ns > fill_at.value and p.px >= level), None)
+        if hit is not None:
+            break
+    x = cover(mkt, (pd.Timestamp(hit.ns, tz="UTC") if hit is not None else end) + latency)
+    if x["px"] is None:
+        return {"status": "unresolved", "why": "nothing traded after the cover order", "stop_level": level}
+    px = max(x["px"], level) if hit is not None else x["px"]
+    reason = "stop" if hit is not None else "60 min" if end == fill_at + HOLD else "close"
+    return {"status": "ok", "stop_level": level, "exit": px, "exit_at": x["at"], "exit_how": x["how"], "reason": reason,
+            "triggered_by": {"px": hit.px, "at": pd.Timestamp(hit.ns, tz="UTC"), "tape": hit.tape,
+                             "conds": "".join(hit.conds)} if hit is not None else None,
+            "gross": (fill_px - px) / fill_px}
