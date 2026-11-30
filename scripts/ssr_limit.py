@@ -192,7 +192,10 @@ def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
     return out
 
 
-def member(api, e: dict) -> tuple[str, dict]:
+UNKNOWN_RETRY_DAYS = 3        # a price-test status that cannot be read is retried this long before the baseline's reading applies
+
+
+def member(api, e: dict, now: pd.Timestamp | None = None) -> tuple[str, dict]:
     """Is this event one of the sample's? ("yes" | "no" | "undetermined", details). The baseline's own test: the
     price-test flag at the decision + 1 s, and a rule-conforming event at the baseline's entry there ($1 to 50, 09:30
     to 15:44 ET, within five minutes of the post). A failed request leaves it undetermined, never "no"."""
@@ -206,8 +209,16 @@ def member(api, e: dict) -> tuple[str, dict]:
         basis = {"prior_close": pc, "prior_low": pl, "close_before_prior": ppc,
                  "low_before_entry": float(rth[rth.ts + em.MINUTE <= at].low.min()) if len(rth[rth.ts + em.MINUTE <= at]) else None}
         flag = em.ssr(rth, at, pc, pl, ppc)
+        if flag is None:
+            # No prior close came back. That is a real state (a first day of trading) and also what a short or
+            # malformed answer looks like (review 2026-11-30): it is retried for UNKNOWN_RETRY_DAYS, the walk waiting,
+            # and only then read as the baseline reads it (unknown = not flagged), marked as decided after retries.
+            age = ((now or pd.Timestamp.now(tz="UTC")) - e["decided_at"]).total_seconds() / 86_400
+            if age < UNKNOWN_RETRY_DAYS:
+                return "undetermined", {"why": "price-test status unknown: no prior close returned yet"}
+            return "no", {"why": f"price-test status unknown after {UNKNOWN_RETRY_DAYS} days of retries", "ssr_basis": basis}
         if not flag:
-            return "no", {"why": "price-test status unknown" if flag is None else "no price test", "ssr_basis": basis}
+            return "no", {"why": "no price test", "ssr_basis": basis}
         entry = em.fill(api.tape(e["symbol"], e["session"]), e["symbol"], "sell", at)
     except em.NoData as exc:
         return "undetermined", {"why": str(exc)[:120]}
@@ -331,7 +342,7 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
             continue
         why: dict = {}
         if was != "measured":
-            is_member, why = member(api, e)
+            is_member, why = member(api, e, pd.Timestamp(stamp))
             if is_member == "undetermined":
                 counts["undetermined"] = f"{e['symbol']} {e['session']}"
                 break

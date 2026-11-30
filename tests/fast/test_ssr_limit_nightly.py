@@ -109,7 +109,10 @@ def test_membership_is_the_price_test_flag_and_a_conforming_event_and_a_failed_r
                 "CHEAP": flagged([tr("15:00:01.5", 0.8)], quote={"bid": 0.80, "ask": 0.81})})
     assert job.member(api, cand("IN"))[0] == "yes"
     assert job.member(api, cand("FREE"))[1]["why"] == "no price test"
-    assert job.member(api, cand("UNK"))[1]["why"] == "price-test status unknown"
+    fresh, old = pd.Timestamp(f"{DAY}T22:00:00Z"), pd.Timestamp(f"{DAY}T15:00:00Z") + pd.Timedelta(days=3, seconds=1)
+    assert job.member(api, cand("UNK"), fresh) == ("undetermined", {"why": "price-test status unknown: no prior close returned yet"})
+    late = job.member(api, cand("UNK"), old)
+    assert late[0] == "no" and late[1]["why"] == "price-test status unknown after 3 days of retries"
     assert job.member(api, cand("CHEAP"))[1]["why"] == "not an event at the baseline's entry"
     api.fail.add(("prior", "IN"))
     assert job.member(api, cand("IN"))[0] == "undetermined"
@@ -228,3 +231,15 @@ def test_the_public_line_states_counts_only():
     text = job.line({"written": 2, "not_measured": 1, "undetermined": "AAA 2026-11-24", "in_sample_so_far": 7})
     assert text.startswith("sealed variant short-ssr-limit-v1: 7 of 30 events in the sample so far; 2 measured tonight, 1 not measured (data)")
     assert "stopped at AAA 2026-11-24" in text and not any(w in text for w in ("fill", "$", "%", "gross", "net "))
+
+
+def test_a_missing_prior_close_is_retried_and_never_locked_as_a_non_member_on_the_first_night(tmp_path):
+    """Review 2026-11-30: a short or malformed answer for the prior closes looks exactly like a first day of trading."""
+    two = flagged([tr("15:30:01.5", 2.03), tr("15:30:20", 2.06, 4000), tr("16:30:22", 1.9), tr("16:30:30", 1.9)])
+    api, path = Fake({"UNK": {**flagged(FILLED), "prior_close": None}, "TWO": two}), tmp_path / "sealed.jsonl"
+    cands = [cand("UNK"), cand("TWO", at="15:30:00")]
+    c = job.nightly(api, cands, ops(tmp_path), path, now=f"{DAY}T22:00:00+00:00")
+    assert c["undetermined"] == f"UNK {DAY}" and c["written"] == 0 and (not path.exists() or lines(path) == [])
+    api.book["UNK"]["prior_close"] = 3.0                                 # the next night the answer is whole
+    c = job.nightly(api, cands, ops(tmp_path), path, now="2026-11-25T22:00:00+00:00")
+    assert c["written"] == 2 and [(r["symbol"], r["sample_index"]) for r in lines(path)] == [("UNK", 1), ("TWO", 2)]

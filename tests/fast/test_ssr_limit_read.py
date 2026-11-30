@@ -146,3 +146,16 @@ def test_the_command_reads_once_at_the_read_point_and_only_with_the_flag(tmp_pat
     assert json.loads(capsys.readouterr().out)["sample"]["events"] == 29
     assert cmd.main(["--sealed", str(path), "--confirm-single-read"], today="2027-03-01") == 2   # once means once
     assert capsys.readouterr().out == ""
+
+
+def test_before_the_read_point_nothing_is_met_whatever_the_figures(tmp_path):
+    r = rd.report(sample(29, gross=0.08), "2026-12-20")                      # 29 events, before 2027-02-26
+    assert r["due"] is False and r["fixed_research_size"]["state"] == "NOT ESTABLISHED (not the read point)"
+    assert r["may_a_follow_up_be_proposed"] == "NOT ESTABLISHED: not the read point"
+    assert rd.report(sample(29, gross=0.08), "2027-02-26")["due"] is True     # the date is the other read point
+
+
+def test_an_assessable_operational_arm_cannot_pass_in_this_version_and_says_why():
+    r = rd.report(sample(gross=0.08, assessable=True), "2027-01-15")
+    assert r["fixed_research_size"]["state"] == "MET" and r["operational_size"]["state"] == "assessable"
+    assert r["may_a_follow_up_be_proposed"].startswith("NOT ESTABLISHED: the operational size arm is assessable but this version")

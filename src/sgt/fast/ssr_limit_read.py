@@ -61,6 +61,8 @@ def _event(rec: dict, m: dict, model: str) -> dict:
 def _value(e: dict, charge: float, per_order: bool = False, unfilled: str = "zero") -> float | None:
     """The event's per-alert value. None = unknown (an unresolved exit, or a would-have that does not exist)."""
     if e["kind"] == "none":
+        # Charge (b), "on every order placed", is defined by Amendment 2 for the GOVERNING figure (unfilled at 0) only:
+        # the would-have is a bar-priced result of a trade that was never an order of this variant, so it carries none.
         base = 0.0 if unfilled == "zero" else e["would_have"]
         return None if base is None else base - (charge if per_order and e["order"] and unfilled == "zero" else 0.0)
     if not e["resolved"]:
@@ -157,12 +159,19 @@ def report(lines: list[dict], today: str) -> dict:
           if not (r.get("operational") or {}).get("assessable")]
     complete = not missing and all(v["figures"]["unresolved_exits"] == 0 for k, v in fixed.items() if k in MODELS)
     hold = _holds(fixed, len(sample))
-    fixed_state = "MET" if complete and hold["holds"] else "NOT MET" if complete and hold["all_known"] else "NOT ESTABLISHED (incomplete)"
+    # Defence in depth (review 2026-11-30): the command refuses before the read point, and so does the arithmetic.
+    fixed_state = ("NOT ESTABLISHED (not the read point)" if not due else
+                   "MET" if complete and hold["holds"] else "NOT MET" if complete and hold["all_known"] else
+                   "NOT ESTABLISHED (incomplete)")
     oper_state = "INCONCLUSIVE (not assessable: a missing record, not a result)" if na or not measured else "assessable"
-    overall = ("NOT MET: the fixed research size arm does not meet the registered threshold" if fixed_state == "NOT MET" else
+    # No event of this registration can be assessable (Amendment 3, section 2). Should one ever be, this version has no
+    # evaluation of that arm: it says so and cannot pass, rather than leaving the answer open.
+    overall = ("NOT ESTABLISHED: not the read point" if not due else
+               "NOT MET: the fixed research size arm does not meet the registered threshold" if fixed_state == "NOT MET" else
                "NOT ESTABLISHED: the figures are incomplete" if fixed_state != "MET" else
                "NOT ESTABLISHED: the operational size arm is inconclusive; this describes the records, not the strategy"
-               if oper_state != "assessable" else "see the operational arm")
+               if oper_state != "assessable" else
+               "NOT ESTABLISHED: the operational size arm is assessable but this version does not evaluate it; no pass is possible")
 
     def strip(arm: dict) -> dict:
         return {k: {kk: vv for kk, vv in v.items() if kk != "_events"} for k, v in arm.items()}

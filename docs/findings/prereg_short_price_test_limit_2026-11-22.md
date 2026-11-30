@@ -264,6 +264,7 @@ per-event lower bound above 0 with an unfilled event at 0; under AS WRITTEN and 
 | The offer is less than one tick above the bid | "no order: tick check" (Amendment 1) | not filled; stays |
 | A quote or print request failed, was cut at its page bound, or returned unreadable rows | "not measured (data)": tried again on later nights | never read as "no quote" or "no print". An event still not measured at the read is listed by name, and the read says the figures are incomplete |
 | The weight, or the book's value at the decision, was not recorded at the time | "not assessable (operational size)", with which input is missing | fixed-size figures unaffected; the operational arm as in section 3 |
+| The prior closes that decide the price-test flag did not come back | membership "undetermined": retried for three days, the walk waiting so the sample's order is never guessed. After that the baseline's own reading applies (status unknown = not flagged) and the event is recorded as decided after retries | not in the sample only by that recorded decision |
 | A halt: the order is entered and nothing prints | not filled (as registered) | stays |
 
 ### 5. Which prints count, per tape (`print-eligibility-v1 2026-11-30`, `sgt.fast.print_rules`)
