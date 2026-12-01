@@ -37,7 +37,9 @@ def beta_line(b: float | None) -> str | None:
             + italic("(split of past data, not a tested rule)"))
 
 
-CONF_LABEL = {"none": "no company news", "own": "company news today", "earn": "earnings news today",
+# 2026-12-01 (BIAF): "none" is what the news vendor's feed held, not a fact about the company (that morning it had an
+# 8-K press release, a channel news alert and catalyst posts, and the feed held nothing for it in 14 days).
+CONF_LABEL = {"none": "no news in our feed", "own": "company news today", "earn": "earnings news today",
               "all": "news check failed"}
 
 
@@ -229,8 +231,12 @@ def ask_text(symbol: str, alert_type: str, px: float | None, size: float, ctx: d
         lines.append(f"📰 “{head_line}”")
     fl = ctx.get("filings")
     if fl:                                       # None = EDGAR unknown: say nothing rather than "no filings"
-        sec = (f"⚠️ offering filed ({fl['dilution_form']}, {fl['dilution_days']:.0f}d ago): company selling shares"
-               if fl.get("dilution_30d") else "no offering filed in 30 days")
+        # 2026-12-01 (BIAF): the flag is a FORM TYPE on file (S-1, S-3, F-1, F-3, their amendments, 424B) in 30 days.
+        # The filing is not read: it can be a sale by the company or a resale by holders, effective or not. The text
+        # said "offering filed ... company selling shares"; BIAF's S-1/A registered a resale by warrant holders.
+        sec = (f"⚠️ {fl['dilution_form']} filed {fl['dilution_days']:.0f}d ago (share registration or prospectus; "
+               "not read: company sale or holders' resale)"
+               if fl.get("dilution_30d") else "no share registration or prospectus filed in 30 days")
         hw, ha, _ = FILING_HIST["8k" if fl.get("eightk_today") else ("dil" if fl.get("dilution_30d") else "no_dil")]
         lines.append(f"📄 SEC: {sec}" + (" · 8-K/6-K today" if fl.get("eightk_today") else "")
                      + " " + italic(f"(past fades like this: win {hw:.0%}, avg {ha:+.1%})"))
@@ -326,12 +332,17 @@ def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: flo
     move = exit_px / entry - 1
     because = (f"price fell {abs(move):.1%} while we were short" if move < 0 else
                f"price rose {move:.1%} while we were short" if move > 0 else "price did not move")
-    if r.get("news_own"):
-        because += " · it had company news (" + ("earnings" if r.get("news_earn") else "news") + \
-                   "), where fades only break even on average"
-    if r.get("filing_dilution"):
-        because += f" · an offering was filed ({r.get('filing_form') or 'S-1/424B'}) in the last 30 days"
     lines.append(f"💡 Why: {because}")
+    # Owner 2026-12-01 (BIAF): the price move describes the result; a flag known at the entry does not explain it.
+    # Both flags used to be appended to "Why" ("... · an offering was filed (S-1/A) in the last 30 days").
+    known = []
+    if r.get("news_own"):
+        known.append("company news that day (" + ("earnings" if r.get("news_earn") else "news") +
+                     "; past fades with news about broke even)")
+    if r.get("filing_dilution"):
+        known.append(f"{r.get('filing_form') or 'a share registration or prospectus'} filed in the 30 days before")
+    if known:
+        lines.append("📎 Known at entry, not the cause: " + " · ".join(known))
     if why.startswith("stop"):                       # owner 2026-11-25: the stop's loss in its parts, never "capped"
         lines += stop_lines("short", entry, entry * (1 + STOP), exit_px, cost)
     lines.append(f"📅 Today: {n_day} trades, {bold(_usd(day_usd))}")

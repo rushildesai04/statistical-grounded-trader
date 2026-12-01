@@ -119,9 +119,12 @@ def words(row) -> str:
     bits = []
     n, kind = _news(row), row["news_kind"]
     if n is not None:
-        bits.append(f"news: {KIND_WORDS.get(kind, 'yes') if kind != 'NONE' else 'yes'}" if n else "no company news")
+        # 2026-12-01 (BIAF): what the vendor's feed held and which form type is on file; neither is read further.
+        # (Was "no company news" and "offering filed (S-1/A)"; ``case`` keeps its stored names.)
+        bits.append(f"news: {KIND_WORDS.get(kind, 'yes') if kind != 'NONE' else 'yes'}" if n else "no news in our feed")
     if row["filing_dilution"]:
-        bits.append("offering filed" + (f" ({str(row['filing_form'])[:16]})" if row["filing_form"] else ""))
+        bits.append((f"{str(row['filing_form'])[:16]} filed" if row["filing_form"] else "share registration filed")
+                    + " in 30 days")
     if row["filing_8k"]:
         bits.append("8-K today")
     if row["st_n60"] is not None:

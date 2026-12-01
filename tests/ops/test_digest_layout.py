@@ -15,7 +15,7 @@ import sms_control as sc  # noqa: E402
 from sgt.fast import fade  # noqa: E402
 from sgt.ops import approvals as ap  # noqa: E402
 from sgt.ops import digest  # noqa: E402
-from sgt.ops.sms import SMS_MAX  # noqa: E402
+SMS_MAX = 1500      # a part with its (i/n) mark stays under this; Twilio refuses a body over 1,600 units
 from sgt.ops.sms_style import bold, italic  # noqa: E402
 from sgt.ops.store import OpsStore  # noqa: E402
 

@@ -211,12 +211,12 @@ def test_the_case_prefers_the_gates_stamp_and_words_are_one_short_line(db):
     ac.stamp(db, looks(), gather, now=T10)
     r = row(db, rid)
     assert ac.case(r) == "company news"
-    assert ac.words(r) == "news: offering · offering filed (S-3) · 8-K today · StockTwits 41/hr · Reddit #7"
+    assert ac.words(r) == "news: offering · S-3 filed in 30 days · 8-K today · StockTwits 41/hr · Reddit #7"
     with db.tx() as c:
         c.execute("UPDATE fade_trades SET news_own=0, news_earn=0 WHERE id=?", (rid,))    # the gate judged: no news
     r = row(db, rid)
-    assert ac.case(r) == "no company news" and ac.words(r).startswith("no company news · offering filed")
-    assert ac.line(db, rid).startswith("\n\U0001F4F0 At the alert: no company news")
+    assert ac.case(r) == "no company news" and ac.words(r).startswith("no news in our feed · S-3 filed in 30 days")
+    assert ac.line(db, rid).startswith("\n\U0001F4F0 At the alert: no news in our feed")
     bare = put(db, "BARE")
     assert ac.case(row(db, bare)) == "news unknown" and ac.words(row(db, bare)) == "" and ac.line(db, bare) == ""
     assert ac.line(db, 99_999) == ""

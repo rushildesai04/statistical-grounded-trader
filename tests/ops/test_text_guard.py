@@ -1,6 +1,7 @@
 """Trade texts are never lost silently (owner 2026-11-18: every trade is texted, winners and losers)."""
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -101,3 +102,23 @@ def test_the_listener_gives_armed_texts_their_own_count():
     assert 'arm_send = CappedSms(db, "armed_text", MAX_ARMED_TEXTS_DAY' in src and "None, arm_send, None, rec.up_since, long_pace.sweep)" in src
     assert "trader_text" not in src and "rule_send" not in src     # owner 2026-11-19: no text for the trend-hold exit
     assert "None, long_send" not in src
+
+
+def test_a_refusal_records_its_status_and_a_part_that_went_out_is_never_sent_twice(db):
+    """2026-12-01: four entry texts failed with only "RuntimeError" on record; and a text is now sent in parts."""
+    from sgt.ops.sms import SmsError
+    calls = []
+
+    def refused(text):
+        calls.append(text)
+        raise SmsError(400)
+    assert tg.send_capped(db, refused, "fade_text", 5, "FADE IN " + "𝗦", "short", NOW) == "failed" and len(calls) == 2
+
+    def half(text):
+        calls.append(text)
+        raise SmsError(503, sent=1)
+    assert tg.send_capped(db, half, "fade_text", 5, "FADE IN", "short", NOW) == "failed" and len(calls) == 3   # one try
+    with db.tx() as c:
+        got = [json.loads(r[0]) for r in c.execute("SELECT detail FROM audit WHERE event='fade_text_failed' ORDER BY id")]
+    assert got == [{"n": 9, "units": 10, "why": "SmsError", "status": 400, "parts_sent": 0},
+                   {"n": 7, "units": 7, "why": "SmsError", "status": 503, "parts_sent": 1}]

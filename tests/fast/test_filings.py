@@ -63,10 +63,11 @@ def test_entry_text_shows_offering_and_omits_unknown():
     assert "SEC" not in base                                             # unknown: no claim either way
     t = fade.ask_text("ABCD", "volume_spike", 4.0, 5000, {**ctx, "filings": {
         "dilution_30d": 1, "dilution_form": "424B5", "dilution_days": 2.7, "eightk_today": 1}}, "")
-    assert "offering filed (424B5, 3d ago)" in t and "8-K/6-K today" in t
+    assert "424B5 filed 3d ago (share registration or prospectus; not read: company sale or holders' resale)" in t
+    assert "8-K/6-K today" in t and "company selling shares" not in t and "offering filed" not in t   # 2026-12-01 (BIAF)
     t = fade.ask_text("ABCD", "volume_spike", 4.0, 5000, {**ctx, "filings": {
         "dilution_30d": 0, "dilution_form": None, "dilution_days": None, "eightk_today": 0}}, "")
-    assert "no offering filed in 30 days" in t
+    assert "no share registration or prospectus filed in 30 days" in t
 
 
 def test_lookback_is_thirty_days():
@@ -75,3 +76,15 @@ def test_lookback_is_thirty_days():
 
 def test_six_k_counts_as_a_fresh_company_report():
     assert filings.flags(sub([("6-K", "2026-11-05T13:00:00.000Z")]), AT)["eightk_today"] == 1
+
+
+def test_the_exit_text_keeps_a_filing_flag_apart_from_why():
+    """Owner 2026-12-01 (BIAF, stopped at -21%): "A price increase describes the loss mechanically; a filing flag alone
+    does not establish causation." The flag used to be appended to the Why line."""
+    r = {"symbol": "BIAF", "news_own": 0, "news_earn": 0, "filing_dilution": 1, "filing_form": "S-1/A"}
+    lines = fade.out_text(r, 2.04, 2.47, "stop", -285.0, -285.0, 1, cost=0.0175).split("\n")
+    assert "💡 Why: price rose 21.1% while we were short" in lines                       # the whole line: no flag on it
+    assert "📎 Known at entry, not the cause: S-1/A filed in the 30 days before" in lines
+    assert not any("offering" in ln for ln in lines)
+    plain = fade.out_text({**r, "filing_dilution": 0}, 2.04, 2.47, "stop", -285.0, -285.0, 1, cost=0.0175)
+    assert "Known at entry" not in plain

@@ -6,7 +6,7 @@ every session to 2026-11-18). Two ways a text could still vanish without a trace
 - the per-day limit of its book was reached: the text was skipped and nothing said so;
 - the send failed: one log line, no second try, no record.
 Now a text over the limit is recorded (``<event>_dropped``) and the FIRST one of the day sends a one-line notice; a
-failed send is tried once more and then recorded (``<event>_failed``). The nightly digest lists both. The limits
+failed send is tried once more and then recorded (``<event>_failed``, with the refusal's status). The nightly digest lists both. The limits
 stay: they are the brake on a runaway loop, set far above any real day.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ from datetime import date, datetime
 from typing import Callable
 
 from sgt.fast.fade import ET
+from sgt.ops.sms_style import units
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -41,17 +42,23 @@ def send_capped(db: OpsStore, send: Callable[[str], None], event: str, cap: int,
             except Exception as exc:  # noqa: BLE001 - the notice is best effort; the drop is already recorded
                 log.error("%s limit notice failed: %s", label, type(exc).__name__)
         return "dropped"
-    why = "unknown"
+    why, status, done = "unknown", None, 0
     for _ in range(TRIES):
         try:
             send(text)
         except Exception as exc:  # noqa: BLE001 - tried again once, then recorded; a text never stops a book
             why = type(exc).__name__
+            status = getattr(exc, "status", None)        # 2026-12-01: the refusal's status (four texts failed with
+            done = getattr(exc, "sent", 0)               # only "RuntimeError" on record), and parts already out
+            status = status if isinstance(status, int) else None
+            done = done if isinstance(done, int) else 0
+            if done:                                     # a second try would text the delivered part twice
+                break
             continue
         db.audit(event, n=len(text))
         return "sent"
-    db.audit(f"{event}_failed", n=len(text), why=why)
-    log.error("%s text failed twice: %s", label, why)
+    db.audit(f"{event}_failed", n=len(text), units=units(text), why=why, status=status, parts_sent=done)
+    log.error("%s text failed: %s (status %s, %d parts out)", label, why, status, done)
     return "failed"
 
 
