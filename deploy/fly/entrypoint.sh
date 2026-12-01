@@ -84,6 +84,10 @@ if [ "${1:-}" = "job" ]; then
                 run reports/feed_shadow/run.log python /app/scripts/feed_shadow.py compare ;;
     execledger) mkdir -p reports/exec_model
                run reports/exec_model/run.log python /app/scripts/exec_ledger.py --append reports/exec_model/ledger.jsonl ;;
+    # 2026-12-01 (print_eligibility_audit_2026-11-30, option A): the same model beside the ledger with the average-price
+    # cleaning read per tape. Diagnostic only: it reads the ledger and the ops database read-only and writes its own file.
+    execparallel) mkdir -p reports/exec_parallel
+               run reports/exec_parallel/run.log python /app/scripts/exec_parallel.py nightly ;;
     # 2026-11-30 (prereg_short_price_test_limit_2026-11-22, Amendment 3): the sealed variant short-ssr-limit-v1, after
     # the ledger's append, in its own step and its own file; a failure here cannot touch the ledger. Counts only in its log.
     ssrlimit)  mkdir -p reports/ssr_limit

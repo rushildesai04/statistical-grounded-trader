@@ -109,3 +109,28 @@ nothing.
 
 Recommendation as put to him: A. It costs one extra computation on lines that are rare (1 of 67 so far, and that one would have been
 identical), it never alters a registered figure, and it turns a latent difference into a recorded one.
+
+## 6. The wiring of option A (2026-12-01): a parallel calculation, beside the ledger
+
+Its own change (`scripts/exec_parallel.py`, job `execparallel`, 21:29 ET on weekdays, after the ledger's 21:25 run).
+What the owner asked of it, and how each point is met:
+
+| Requirement | How |
+|---|---|
+| "Name the effective session before it begins" | `EFFECTIVE_FROM = "2026-12-03"`, written on 2026-12-01. Settled trades of earlier sessions are never touched (test). If the deploy were to slip past that session's open, the date is moved forward in a new commit before deploying; it is never set to a session that has begun |
+| "Preserve both cleaning-version identifiers and outputs" | every line carries `cleaning_frozen` ("exec_model v1 + intrabar.clean_trades (frozen; the authoritative figure)") and `cleaning_parallel` ("exec_model v1 + average-price-per-tape-v1 2026-12-01 (diagnostic only)"), with the whole model result under each |
+| "Compute the parallel result for eligible tape A/B records even when no relevant print occurs" | every settled trade in a tape A or B stock is computed twice, whether or not an average-price print was read; the line says how many such prints the calculations read |
+| "Distinguish identical, different, and not computed, with reasons" | `identical`; `different` with the fields that differ; `not computed` with why (tape C stock: not an eligible record; the tape could not be read; the official data could not be read; an error, by its type). The last three are tried again on a later night |
+| "Do not change sample membership, trading behavior, historical records, or registered decisions" | the step opens the ops database read-only, reads the ledger, and writes one file in its own folder (`reports/exec_parallel/`). The ledger script, the frozen model, the review code, the live loop and the nightly summary do not reference it (test) |
+
+Both results of a record are computed on the SAME night from the SAME fetched quotes and prints (fetched once, cleaned
+twice), so a difference between them can only come from the cleaning. The line also says whether tonight's frozen
+recomputation equals the line the ledger stored; if it does not, the tape or the row changed after the ledger wrote
+it, and the comparison of the two cleanings is still like for like.
+
+Its log line states counts only: settled trades covered, how many in tape A/B stocks (identical / different / not
+computed), how many in tape C stocks, how many to be tried again. A record that cannot be computed makes the step exit
+as failed, so the existing failure text and the nightly digest show it.
+
+What it is not: it is not the authoritative figure for any registered review; it does not correct "G", "T" or any
+letter but the average-price code; and a count of "identical" lines is evidence about those records only.
