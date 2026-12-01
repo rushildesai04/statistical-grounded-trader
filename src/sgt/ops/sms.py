@@ -19,9 +19,9 @@ from sgt.ops.sms_style import parts, units
 
 log = logging.getLogger(__name__)
 TWILIO_UNITS = 1600                                # Twilio refuses a longer body (error 21617), counted in UTF-16 units
-BODY_UNITS = 1580                                  # what one message may hold before its (i/n) mark: every text Twilio
-#                                                    accepted so far still goes as one message; a digest part with its
-#                                                    mark (1,496 at most) is never split a second time
+BODY_UNITS = 1580                                  # what one message may hold before its (i/n) mark: close under the
+#                                                    limit, so a text that went as one message before still does; a
+#                                                    digest part with its mark (1,496 at most) is never split again
 MAX_PARTS = 4                                      # one text is never more than this many messages (bounded)
 CUT_NOTE = "\n… cut here: the rest is on the site"
 BODY_MAX = 200
