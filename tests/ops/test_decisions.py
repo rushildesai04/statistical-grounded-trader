@@ -218,3 +218,137 @@ def test_the_volume_is_named_in_the_nightly_line_from_70_percent_full(tmp_path):
     assert got.startswith("⚠️ disk 72% full (1.4 GB free)") and "nothing on it is pruned" in got
     assert decision_health.disk(db, lambda p: 1 / 0) == "⚠️ disk: cannot be read (ZeroDivisionError)"
     assert "disk" not in decision_health.line(db, "2026-11-02", tmp_path / "absent.db")      # under 70%: not a word
+
+
+# --- sizing inputs on the alert's first line (owner 2026-12-01): recording only --------------------------------------
+
+def _first(db, sym):
+    row = next(r for r in log(db) if r["symbol"] == sym and r["state_from"] is None)
+    return row, json.loads(row["facts"])
+
+
+def test_every_alert_row_records_the_sizing_inputs_of_that_moment_taken_or_refused(db):
+    fade.on_alert(db, alert("TAKE"), now=T10)                                   # a candidate: the book sizes it
+    fade.on_alert(db, alert("NEWS", "news", 2), now=T10)                        # refused by the news rule: never sized by the book
+    for sym, sized in (("TAKE", True), ("NEWS", False)):
+        row, f = _first(db, sym)
+        s = f["sizing"]
+        assert s["version"] == "short-sizing-v1 2026-11-12" and s["at"] == f["received_at"]
+        assert s["book_value"] == 100_000.0 and s["book_value_settled_trades"] == 0 and s["book_value_last_settled_at"] is None
+        assert s["dollar_setting_raw"] is None and s["dollar_setting_usd"] is None and s["drift_scale"] == 1.0
+        assert s["base_weight"] == 0.05 and s["weight"] == 0.05 and s["intended_notional_usd"] == 5_000.0
+        assert s["intended_shares"] is None and s["missing"] == {"intended_shares": fade.SHARES_AT_RECEIPT}
+        assert (f.get("weight") == s["weight"]) is sized                        # the book's own weight exists only for a candidate
+        assert len(row["facts"]) < 1500
+
+
+def test_the_recorded_inputs_follow_the_settings_and_the_book_value_as_they_stand(db):
+    from sgt.learning import live_monitor
+    db.set_flag(fade.SIZE_FLAG, "2500")
+    db.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, "0.25")
+    with db.tx() as c:
+        c.execute("INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status, weight, net, "
+                  "settled_at, created_at) VALUES ('OLD','2026-11-17','volume_spike','2026-11-17T15:00:00+00:00','-1',9,'settled',"
+                  "0.05,-0.20,'2026-11-18T01:40:00+00:00','2026-11-17T15:00:10+00:00')")
+    fade.on_alert(db, alert("TAKE"), now=T10)
+    _, f = _first(db, "TAKE")
+    s = f["sizing"]
+    assert s["book_value"] == pytest.approx(99_000.0) and s["book_value_settled_trades"] == 1
+    assert s["book_value_last_settled_at"] == "2026-11-18T01:40:00+00:00"
+    assert s["dollar_setting_raw"] == "2500" and s["dollar_setting_usd"] == 2500.0 and s["drift_scale_raw"] == "0.25"
+    assert s["base_weight"] == pytest.approx(2500 / 99_000) and s["weight"] == pytest.approx(0.25 * 2500 / 99_000)
+    assert s["intended_notional_usd"] == pytest.approx(625.0)
+    assert f["weight"] == pytest.approx(s["weight"])                            # equal to what the book fixed for this candidate
+    assert s["book_value"] == pytest.approx(fade.nav(db))                       # the same arithmetic as the book's own value
+
+
+def test_a_later_settlement_never_changes_what_was_recorded(db):
+    fade.on_alert(db, alert("TAKE"), now=T10)
+    before = _first(db, "TAKE")[0]["facts"]
+    with db.tx() as c:                                                           # the book's value moves afterwards
+        c.execute("INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status, weight, net, "
+                  "settled_at, created_at) VALUES ('LATER','2026-11-18','volume_spike','2026-11-18T16:00:00+00:00','-1',8,'settled',"
+                  "0.05,0.30,'2026-11-19T01:40:00+00:00','2026-11-18T16:00:10+00:00')")
+    fade.on_alert(db, alert("NEXT", mid=3), now=T10 + timedelta(minutes=30))
+    assert _first(db, "TAKE")[0]["facts"] == before                              # the line is append-only: untouched
+    assert _first(db, "NEXT")[1]["sizing"]["book_value"] == pytest.approx(101_500.0)
+
+
+def test_an_input_that_cannot_be_read_is_named_and_never_costs_the_alert_its_row_or_its_line(db, monkeypatch):
+    def boom(_db):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(fade, "book_value_now", boom)
+    fade.on_alert(db, alert("TAKE"), now=T10)
+    row, f = _first(db, "TAKE")
+    s = f["sizing"]
+    assert row["state_to"] == "pending" and f["weight"] == 0.05                   # the book's own decision is untouched
+    assert s["book_value"] is None and s["missing"]["book_value"] == "not read (OperationalError)"
+    assert s["intended_notional_usd"] is None and "intended_notional_usd" in s["missing"] and s["base_weight"] == 0.05
+    monkeypatch.setattr(fade, "sizing_inputs", lambda *_: (_ for _ in ()).throw(RuntimeError("x")))
+    fade.on_alert(db, alert("TWO", mid=4), now=T10)
+    row, f = _first(db, "TWO")
+    assert row["state_to"] == "pending" and f["sizing"]["missing"] == {"all": "not read (RuntimeError)"}
+    assert len(row["facts"]) < 1500 and json.loads(row["facts"])
+
+
+def test_recording_the_inputs_changes_no_decision_weight_or_row(tmp_path, monkeypatch):
+    """The same alerts in two fresh databases, once with the record and once with it stubbed out: the rows are identical
+    and so is every decision line apart from the sizing key."""
+    def run(name):
+        tmp = OpsStore(tmp_path / name)
+        fade.on_alert(tmp, alert("TAKE"), now=T10)
+        fade.on_alert(tmp, alert("NEWS", "news", 2), now=T10)
+        fade.monitor(tmp, [].append, lambda s, **k: 4.0, now=T10 + timedelta(seconds=20))
+        with tmp.read() as c:
+            rows = [dict(r) for r in c.execute("SELECT symbol, status, reason, weight, est_entry FROM fade_trades ORDER BY id")]
+        lines = [(r["symbol"], r["state_from"], r["state_to"], r["reason"], r["config"],
+                  {k: v for k, v in json.loads(r["facts"]).items() if k != "sizing"}) for r in log(tmp)]
+        return rows, lines
+    with_record = run("a.db")
+    monkeypatch.setattr(fade, "sizing_inputs", lambda *_: {})
+    without = run("b.db")
+    assert with_record == without
+    assert with_record[0][0]["weight"] == 0.05 and with_record[0][0]["status"] == "open" and with_record[0][0]["est_entry"] == 4.0
+
+
+def test_a_long_or_garbage_setting_never_breaks_the_line_and_is_read_as_the_book_reads_it(db, caplog, monkeypatch):
+    """Review 2026-12-01: the raw setting text was stored unbounded; 2,000 characters of it cut the line's JSON in half
+    and the nightly health check could not read the session. It is stored cut, and parsed exactly as the book parses it."""
+    from sgt.learning import live_monitor
+    db.set_flag(fade.SIZE_FLAG, "x" * 1600)
+    db.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, "y" * 400)
+    with caplog.at_level(logging.ERROR):
+        fade.on_alert(db, alert("TAKE"), now=T10)
+    row, f = _first(db, "TAKE")
+    s = f["sizing"]                                                              # json.loads worked: the line is whole
+    assert len(row["facts"]) < 1500 and len(s["dollar_setting_raw"]) == 40 and len(s["drift_scale_raw"]) == 40
+    assert s["dollar_setting_usd"] is None and s["base_weight"] == 0.05         # an invalid setting: the 5% default, as the book
+    assert s["drift_scale"] == live_monitor.MIN_SCALE == live_monitor.scale(db, fade.BOOK)   # an invalid scale: the floor, as the book
+    assert s["weight"] == pytest.approx(f["weight"]) == pytest.approx(0.05 * live_monitor.MIN_SCALE)
+    with_record = sum("fade size flag" in r.message or "drift scale flag" in r.message for r in caplog.records)
+    caplog.clear()
+    other = OpsStore(db.path.parent / "other.db")
+    other.set_flag(fade.SIZE_FLAG, "x" * 1600)
+    other.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, "y" * 400)
+    monkeypatch.setattr(fade, "sizing_inputs", lambda *_: {})
+    with caplog.at_level(logging.ERROR):
+        fade.on_alert(other, alert("TAKE"), now=T10)
+    without = sum("fade size flag" in r.message or "drift scale flag" in r.message for r in caplog.records)
+    assert with_record - 1 == without                                            # the record itself logs nothing (the 1: this test's own scale() call)
+    today = datetime.now(timezone.utc).date().isoformat()                        # lines are stamped with the real clock
+    assert decision_health.health(db, today)["lines"] >= 1                       # the nightly check reads the day's lines, facts parsed
+
+
+@pytest.mark.parametrize("raw", [None, "", "2500", "499", "0", "-5", "inf", "nan", "abc", "1e9", " 2500 "])
+def test_the_quiet_reading_of_the_dollar_setting_equals_the_books(db, raw):
+    if raw is not None:
+        db.set_flag(fade.SIZE_FLAG, raw)
+    assert fade._usd_of(raw) == fade.trade_usd(db)
+
+
+@pytest.mark.parametrize("raw", [None, "1", "0.25", "0", "0.5", "1.5", "-0.1", "nan", "abc", ""])
+def test_the_quiet_reading_of_the_drift_scale_equals_the_books(db, raw):
+    from sgt.learning import live_monitor
+    if raw is not None:
+        db.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, raw)
+    assert fade._scale_of(raw) == live_monitor.scale(db, fade.BOOK)

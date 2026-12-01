@@ -260,9 +260,13 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
                   alert_type=a.alert_type, posted_at=iso(a.posted_at), received_at=iso(now), message_id=a.message_id,
                   **how)
         return None
+    try:                                             # recording only (owner 2026-12-01); it can never cost the line below
+        sizing = sizing_inputs(db, now)
+    except Exception as exc:  # noqa: BLE001
+        sizing = {"version": SIZING_VERSION, "at": iso(now), "missing": {"all": f"not read ({type(exc).__name__})"}}
     db.decide("short", rid, a.symbol, None, status, reason or None, RULE_VERSION, alert_type=a.alert_type,
               posted_at=iso(a.posted_at), received_at=iso(now), received_after_s=round((now - a.posted_at).total_seconds(), 1),
-              weight=w, **how)
+              weight=w, sizing=sizing, **how)
     return rid
 
 
@@ -986,6 +990,108 @@ def notional(db: OpsStore) -> float:
 
 
 BOOK = "alert fade (no-news)"                    # sgt.learning.live_monitor book name
+
+# Owner 2026-12-01: "record sizing inputs for every eligible alert at decision time ... Include the rule version,
+# available book value, sizing settings, intended notional/share quantity, timestamps, and explicit missing-data
+# reasons. Preserve the values known then; never replace them with later settlement data."
+# RECORDING ONLY. Nothing reads these values to size, gate, enter or exit a trade: the book's own weight is computed
+# exactly as before (``_insert``), and a failure here never costs the alert its row or its decision line.
+# (docs/findings/draft_prereg_operational_size_2026-12-01.md, section 3: the record a later study could rest on; no
+# such study is computed.)
+# The rule the identifier names: weight = (dollar setting / book value, capped at MAX_WEIGHT; unset: WEIGHT) x drift
+# scale, fixed when the alert's row is created; shares = ceil(weight x book value / entry price), read in the registered
+# entry minute. Short strings on purpose: a decision line's facts are cut at 2,000 characters (``OpsStore.decide``).
+SIZING_VERSION = "short-sizing-v1 2026-11-12"
+SHARES_AT_RECEIPT = "entry price not known at receipt; shares = ceil(notional / entry price)"
+
+
+def book_value_now(db: OpsStore) -> tuple[float, int, str | None]:
+    """The short book's value as its settled trades stand at this instant, how many settled trades it is compounded
+    over, and the latest settlement time among them. The arithmetic of ``nav``; a read (no write lock)."""
+    with db.read() as c:
+        rows = c.execute("SELECT weight, net, settled_at FROM fade_trades WHERE status='settled' ORDER BY settled_at, id").fetchall()
+    v = NAV0
+    for r in rows:
+        v *= 1 + r["weight"] * r["net"]
+    return v, len(rows), max((r["settled_at"] for r in rows if r["settled_at"]), default=None)
+
+
+RAW_MAX = 40          # a setting's raw text is stored cut to this: a decision line's facts must stay valid JSON (review 2026-12-01)
+
+
+def _usd_of(raw: str | None) -> float | None:
+    """``trade_usd``'s reading of the dollar setting, without its log line (the book has already read and logged it)."""
+    if not raw:
+        return None
+    try:
+        usd = float(raw)
+    except ValueError:
+        return None
+    return usd if usd >= MIN_TRADE_USD and usd != float("inf") else None
+
+
+def _scale_of(raw: str | None) -> float:
+    """``live_monitor.scale``'s reading of the drift flag, without its log line: unset 1.0; not a number in [0, 1]
+    reads as the floor (it never raises size)."""
+    from sgt.learning import live_monitor
+
+    if raw is None:
+        return 1.0
+    try:
+        v = float(raw)
+    except ValueError:
+        return live_monitor.MIN_SCALE
+    return v if math.isfinite(v) and 0.0 <= v <= 1.0 else live_monitor.MIN_SCALE
+
+
+def sizing_inputs(db: OpsStore, now: datetime) -> dict:
+    """The inputs of the short book's sizing rule AS THEY STAND NOW, for the decision record of one alert. Never raises:
+    an input that cannot be read is None and its reason is in ``missing``; nothing is filled in from a default, from
+    another alert or from a later time. Each setting is read ONCE here, a moment after the book read it for its own
+    weight: for a candidate the book's own figure is the line's top-level ``weight``; the two can differ only if a
+    setting or a settlement changed in between, and then both are on the line."""
+    from sgt.learning import live_monitor
+
+    out: dict = {"version": SIZING_VERSION, "at": iso(now), "default_weight": WEIGHT, "max_weight": MAX_WEIGHT}
+    missing: dict[str, str] = {}
+
+    def read(name: str, fn):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - a record of inputs must never stop the alert it describes
+            missing[name] = f"not read ({type(exc).__name__})"
+            return None
+
+    def cut(raw):
+        return None if raw is None else str(raw)[:RAW_MAX]
+    raw_usd = read("dollar_setting", lambda: db.flag(SIZE_FLAG))
+    usd = _usd_of(raw_usd) if "dollar_setting" not in missing else None
+    out["dollar_setting_raw"], out["dollar_setting_usd"] = cut(raw_usd), usd   # usd None, nothing missing: unset or invalid -> the 5% default
+    raw_scale = read("drift_scale", lambda: db.flag(live_monitor.SCALE_FLAG + BOOK))
+    scale = _scale_of(raw_scale) if "drift_scale" not in missing else None
+    out["drift_scale_raw"], out["drift_scale"] = cut(raw_scale), scale
+    book = read("book_value", lambda: book_value_now(db))
+    value, n, last = book if book is not None else (None, None, None)
+    out.update(book_value=value, book_value_settled_trades=n, book_value_last_settled_at=last)
+    base = None
+    if "dollar_setting" not in missing:
+        if usd is None:
+            base = WEIGHT
+        elif value is not None:
+            base = min(usd / value, MAX_WEIGHT) if value > 0 else 0.0
+        else:
+            missing["base_weight"] = "needs the book value, which was not read"
+    else:
+        missing["base_weight"] = "needs the dollar setting, which was not read"
+    weight = base * scale if base is not None and scale is not None else None
+    if weight is None and "weight" not in missing:
+        missing["weight"] = "needs the base weight and the drift scale"
+    notional = weight * value if weight is not None and value is not None else None
+    if notional is None:
+        missing["intended_notional_usd"] = "needs the weight and the book value"
+    missing["intended_shares"] = SHARES_AT_RECEIPT
+    out.update(base_weight=base, weight=weight, intended_notional_usd=notional, intended_shares=None, missing=missing)
+    return out
 
 
 def drift_scale(db: OpsStore) -> float:
