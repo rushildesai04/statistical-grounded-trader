@@ -57,6 +57,9 @@ JOBS = {
                     "On a half day the model books may still hold yesterday's calls; on a full day nothing is affected."),
     "execledger": ("execution model ledger",
                    "Today's trades were not re-priced at real quotes tonight; it tries again tomorrow. No trade is affected."),
+    "execparallel": ("parallel average-price cleaning (a diagnostic beside the execution ledger)",
+                     "The ledger and every registered figure are untouched. A comparison that could not be computed "
+                     "tonight is tried again tomorrow."),
     "ssrlimit": ("sealed limit-order variant (a research measurement)",
                  "Nothing was traded and no book reads it. An event that could not be measured tonight is tried again "
                  "tomorrow; its figures stay sealed."),

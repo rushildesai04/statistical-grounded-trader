@@ -88,3 +88,50 @@ def test_recorded_such_a_print_can_set_the_time_of_a_stop_crossing_in_the_frozen
     hit = em.first_touch(tape(6.10, [avg, _row(40, 6.10, (" ",), "A")]), "X", T0, T0 + pd.Timedelta(minutes=1), hi=6.0)
     assert hit is not None and hit[0] == T0 + pd.Timedelta(seconds=10) and hit[1] == 6.50
     assert isinstance(clean_trades([avg]), np.ndarray)
+
+
+# --- the proposed per-tape cleaning (average-price-per-tape-v1): beside the frozen one, wired into nothing ----------------
+
+def test_the_per_tape_cleaning_equals_the_frozen_one_except_for_average_price_prints_of_tapes_a_and_b():
+    same = [_row(1, 5.0, (" ",), "A"), _row(2, 5.1, ("F",), "B"), _row(3, 5.2, ("@",), "C"), _row(4, 5.3, ("B",), "C"),
+            _row(5, 9.9, ("@", "I"), "C"), _row(6, 9.9, ("Z",), "A"), _row(7, 9.9, ("@", "W"), "C"), {"t": "x", "p": 1, "s": 1},
+            _row(8, -1.0, (" ",), "A"), _row(9, 5.4, ("@", "4"), "C")]
+    assert pr.clean_trades_average_price_per_tape(same).tolist() == clean_trades(same).tolist()
+    avg = [_row(1, 9.99, ("B",), "A"), _row(2, 9.98, ("B",), "B"), _row(3, 5.0, (" ",), "A")]
+    assert [float(p) for p in clean_trades(avg)[:, 1]] == [9.99, 9.98, 5.0]                 # the frozen list keeps both
+    assert [float(p) for p in pr.clean_trades_average_price_per_tape(avg)[:, 1]] == [5.0]
+    unknown = [{k: v for k, v in _row(1, 9.99, ("B",), "A").items() if k != "z"}]
+    assert len(pr.clean_trades_average_price_per_tape(unknown)) == 0 and len(clean_trades(unknown)) == 1   # tape unknown: the stricter reading
+    assert pr.clean_trades_average_price_per_tape([]).shape == (0, 3) and pr.CLEANING == "average-price-per-tape-v1 2026-12-01"
+
+
+def test_with_the_per_tape_cleaning_an_average_price_print_no_longer_sets_the_time_of_a_stop_crossing():
+    """The same tape as the 'recorded' test above: under the frozen cleaning the average-price print at +10 s is taken
+    as the first crossing; under the per-tape cleaning the first OFFICIAL print at the level is (+40 s)."""
+    rows = [_row(10, 6.50, ("B",), "A"), _row(40, 6.10, (" ",), "A")]
+    bars = pd.DataFrame({"ts": [T0], "open": [5.0], "high": [6.10], "low": [5.0], "close": [5.0]})
+    def tape(clean):
+        got = clean(rows)
+        return em.Tape(lambda s, t: None, lambda s, a, z: got, bars, T0 + pd.Timedelta(hours=1))
+    frozen = em.first_touch(tape(clean_trades), "X", T0, T0 + pd.Timedelta(minutes=1), hi=6.0)
+    per_tape = em.first_touch(tape(pr.clean_trades_average_price_per_tape), "X", T0, T0 + pd.Timedelta(minutes=1), hi=6.0)
+    assert frozen[0] == T0 + pd.Timedelta(seconds=10) and frozen[1] == 6.50
+    assert per_tape[0] == T0 + pd.Timedelta(seconds=40) and per_tape[1] == 6.10
+
+
+def test_the_proposal_is_wired_into_nothing_authoritative():
+    """The ledger, the frozen model and the nightly step still read the frozen cleaning. Adoption is the owner's decision."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for f in ("scripts/exec_ledger.py", "src/sgt/fast/exec_model.py", "src/sgt/decision/intrabar.py", "scripts/fade_live.py"):
+        assert "clean_trades_average_price_per_tape" not in (root / f).read_text(), f
+    assert "from sgt.decision.intrabar import clean_trades" in (root / "scripts/exec_ledger.py").read_text()
+
+
+def test_the_correction_is_the_average_price_code_only_g_and_t_stay_as_the_frozen_list_has_them():
+    """Owner 2026-12-01: do not quietly broaden the correction. "G" (tape C, Bunched Sold Trade) and "T" (extended hours)
+    are not in the frozen list; they were checked and left alone: both cleanings keep them, identically."""
+    rows = [_row(1, 5.0, ("@", "G"), "C"), _row(2, 5.1, ("@", "T"), "C"), _row(3, 5.2, (" ", "T"), "A"), _row(4, 5.3, ("@",), "C")]
+    assert pr.clean_trades_average_price_per_tape(rows).tolist() == clean_trades(rows).tolist()
+    assert len(clean_trades(rows)) == 4
+    assert "average-price" in pr.CLEANING and "G" not in pr.AVERAGE.values()
