@@ -84,3 +84,34 @@ def official(tape: str, conds: tuple[str, ...]) -> bool:
         return False
     plan = PLAN.get(tape)
     return AVERAGE[plan] not in s if plan else not (s & set(AVERAGE.values()))
+
+
+# --- a per-tape version of the official record's cleaning: PROPOSED, used by nothing authoritative ------------------------
+# docs/findings/print_eligibility_audit_2026-11-30.md. The frozen execution model (exec_model v1) reads its trades through
+# ``sgt.decision.intrabar.clean_trades``, whose single list reads every letter the same way on every tape; its own
+# specification says "price-setting conditions only". This function is that cleaning with the one per-tape correction
+# (``official`` above). It is NOT wired into the ledger, the registered reviews or any stored result: whether, and from
+# which session, an authoritative calculation may use it is the owner's decision (the adoption boundary in that document).
+CLEANING = "price-setting-per-tape-v1 2026-12-01"
+
+
+def clean_trades_per_tape(rows: list[dict]):
+    """(t_ns, price, size) for price-setting trades, time-ordered: ``intrabar.clean_trades`` row for row, except that an
+    average-price print is dropped on every tape (and "B" on a row whose tape is unknown: the stricter reading)."""
+    import numpy as np
+    import pandas as pd
+
+    out = []
+    for r in rows:
+        try:
+            p, s = float(r["p"]), float(r["s"])
+            t = pd.Timestamp(r["t"]).value
+        except (KeyError, TypeError, ValueError):
+            continue
+        conds = tuple(c for c in (r.get("c") or []) if isinstance(c, str))
+        tape = r.get("z") if r.get("z") in PLAN else ""
+        if p <= 0 or s <= 0 or not official(tape, conds):
+            continue
+        out.append((t, p, s))
+    out.sort()
+    return np.array(out, dtype=float).reshape(-1, 3)
