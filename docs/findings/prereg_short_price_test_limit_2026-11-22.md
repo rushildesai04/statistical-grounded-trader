@@ -281,13 +281,15 @@ on that night or any later one.
 not in sample' rule must not conceal an event that was available before selection but missed by the code"). Every
 night the step appends to `reports/ssr_limit/candidates.jsonl` what it could see: which events were candidates, and
 which events of the cohort it could not use yet and why (the forward record's own status: no bars, no entry bar; or
-no stored receipt). Symbols, sessions, times and data states only: no price, fill or result. A late arrival is then
+no stored receipt), and which usable events it left out and by which rule (received more than five minutes after
+posting; or, should it ever happen, no rule at all). Symbols, sessions, times and states only: no price, fill or
+result. Only a DATA state can explain a late arrival; an event that was usable and left out is never excused by it. A late arrival is then
 classed from that record, written at the time:
 
 | Class | When | What happens |
 |---|---|---|
 | late source delivery | an earlier night's record shows the event was not usable then, or its alert row was written after the walk had passed | recorded with that evidence; not in the sample |
-| possible selector defect | an earlier night's record shows it WAS a candidate and the walk did not write it; or nothing shows its data was missing although its alert row existed before the walk passed; or when the walk passed is not known | recorded with the evidence, counted in the step's public line as needing review, the step exits as failed (the existing failure text), and it is named separately at the read |
+| possible selector defect | an earlier night's record shows it WAS a candidate and the walk did not write it; or shows it was usable and left out; or nothing shows its data was missing although its alert row existed before the walk passed; or when the walk passed is not known | recorded with the evidence, counted in the step's public line as needing review, the step exits as failed (the existing failure text), and it is named separately at the read |
 
 In neither case is a sample member replaced or the order changed: a defect is reported and reviewed, not repaired
 by rewriting the sample.

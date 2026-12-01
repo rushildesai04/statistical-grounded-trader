@@ -26,12 +26,19 @@ def key(symbol: str, session: str) -> str:
     return f"{symbol} {session}"
 
 
-def snapshot(stamp: str, through: str, candidates: list[dict], not_ok: dict[str, str], no_receipt: list[str]) -> dict:
+NO_RECEIPT = "no receipt recorded"                       # a DATA state: the alert's receipt time is not stored
+RECEIVED_LATE = "received more than five minutes after posting: not an event at that timing"
+UNEXPLAINED = "unexplained: usable in the forward record, yet not a candidate, and no rule accounts for it"
+
+
+def snapshot(stamp: str, through: str, candidates: list[dict], not_ok: dict[str, str], excluded: dict[str, str]) -> dict:
     """What the step could see tonight. ``not_ok``: events of the cohort the forward record holds but cannot use yet,
-    with its own status word ("no_bars", "no_entry"); ``no_receipt``: events with no stored receipt time."""
+    with its own status word ("no_bars", "no_entry"). ``excluded``: usable events that are not candidates, each with
+    WHY (review 2026-11-30: the reasons are kept apart, so that only a data state can later explain a late arrival;
+    an exclusion nothing accounts for is itself the sign of a selector defect)."""
     return {"at": stamp, "through_session": through,
             "candidates": sorted(key(e["symbol"], e["session"]) for e in candidates),
-            "not_ok": dict(sorted(not_ok.items())), "no_receipt": sorted(no_receipt)}
+            "not_ok": dict(sorted(not_ok.items())), "excluded": dict(sorted(excluded.items()))}
 
 
 def history(lines: list) -> dict[str, list[tuple[str, str]]]:
@@ -44,8 +51,9 @@ def history(lines: list) -> dict[str, list[tuple[str, str]]]:
             out.setdefault(k, []).append((r["at"], "candidate"))
         for k, why in (r.get("not_ok") or {}).items():
             out.setdefault(k, []).append((r["at"], f"not usable: {str(why)[:40]}"))
-        for k in r.get("no_receipt") or []:
-            out.setdefault(k, []).append((r["at"], "not usable: no receipt recorded"))
+        for k, why in (r.get("excluded") or {}).items():
+            state = f"not usable: {NO_RECEIPT}" if why == NO_RECEIPT else f"excluded: {str(why)[:90]}"
+            out.setdefault(k, []).append((r["at"], state))
     return {k: sorted(v) for k, v in out.items()}
 
 
@@ -60,9 +68,13 @@ def classify(e: dict, walk_passed_at, hist: dict[str, list[tuple[str, str]]]) ->
                 "alert_row_recorded_at": None if pd.isna(received) else received.isoformat(),
                 "alert_row_existed_when_the_walk_passed": row_first, "earlier_nights": [list(x) for x in seen[-6:]]}
     was_candidate = [at for at, state in seen if state == "candidate"]
-    unusable = [(at, state) for at, state in seen if state != "candidate"]
+    unusable = [(at, state) for at, state in seen if state.startswith("not usable")]
+    left_out = [(at, state) for at, state in seen if state.startswith("excluded")]
     if was_candidate:
         return {"cause": DEFECT, "why": f"it was among the candidates on {was_candidate[0][:10]} and the walk did not write it",
+                "evidence": evidence}
+    if left_out:                  # usable then, and left out by a rule (or by nothing): only a data state excuses lateness
+        return {"cause": DEFECT, "why": f"usable on {left_out[0][0][:10]} and left out then ({left_out[0][1][10:60]})",
                 "evidence": evidence}
     if unusable:
         return {"cause": SOURCE, "why": f"{unusable[-1][1]} (recorded {unusable[-1][0][:10]})", "evidence": evidence}

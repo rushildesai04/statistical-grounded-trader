@@ -166,7 +166,7 @@ OPS_DB = "reports/ops/ops.db"
 LOCATE_NOTE = "locate assumed 0.5%, applied at the read (Amendment 2); every figure here is gross"
 
 
-def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
+def candidates(ev: pd.DataFrame, got: pd.DataFrame, why: dict | None = None) -> list[dict]:
     """The forward record's events from COHORT_FROM that have a stored receipt time, in the order they were decided
     (the later of the receipt and the tested minute's start), each once per stock and session. Events received more
     than five minutes after posting are not events at that timing (the baseline's rule)."""
@@ -177,11 +177,15 @@ def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
     got = got.sort_values("created_at").drop_duplicates(["symbol", "posted_at"])
     ev = ev.merge(got, on=["symbol", "posted_at"], how="left")
     out = []
+    why = {} if why is None else why          # for every usable event that is NOT a candidate: the rule that left it out
+    for r in ev[ev.created_at.isna()].itertuples(index=False):
+        why[walk.key(r.symbol, str(r.session))] = walk.NO_RECEIPT
     for r in ev[ev.created_at.notna()].itertuples(index=False):
         posted = pd.Timestamp(r.posted_at)
         received = pd.to_datetime(r.created_at, utc=True)
         decided = max(received, pd.Timestamp(fade.entry_start(posted.to_pydatetime())))
         if decided - posted > pd.Timedelta(fade.MAX_ENTRY_DELAY):
+            why[walk.key(r.symbol, str(r.session))] = walk.RECEIVED_LATE
             continue
         w = getattr(r, "weight", None)
         out.append({"symbol": r.symbol, "session": str(r.session), "alert_type": r.alert_type, "posted_at": posted,
@@ -337,7 +341,7 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
     # passed) is never slipped into the sample: it is recorded once as "arrived late", named at the read, and the
     # sample stays the events the walk met in order (owner 2026-11-30: no silent reordering, and no event admitted
     # on information that became available afterwards).
-    passed = [(pd.to_datetime(v["decided_at"], utc=True), k[0], v.get("written_at")) for k, v in have.items() if v.get("decided_at")]
+    passed = [(pd.to_datetime(v["decided_at"], utc=True), k[0], v.get("written_at") or "") for k, v in have.items() if v.get("decided_at")]
     frontier = max(passed)[:2] if passed else None
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = now or pd.Timestamp.now(tz="UTC").isoformat()
@@ -467,14 +471,15 @@ def run_nightly() -> int:
                       "(SELECT MIN(d.at) FROM decisions d WHERE d.book='short' AND d.ref=f.id AND d.state_to='pending' "
                       " AND d.facts LIKE '%\"weight\"%') AS weight_at FROM fade_trades f", ops)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
-    cands = candidates(ev, got)
-    have_row = {walk.key(e["symbol"], e["session"]) for e in cands}
-    no_receipt = [walk.key(r.symbol, str(r.session)) for r in cohort[cohort.status == "ok"].itertuples(index=False)
-                  if walk.key(r.symbol, str(r.session)) not in have_row]
+    excluded: dict = {}
+    cands = candidates(ev, got, excluded)
+    is_cand = {walk.key(e["symbol"], e["session"]) for e in cands}
+    for r in cohort[cohort.status == "ok"].itertuples(index=False):        # usable, not a candidate, and no rule said why
+        excluded.setdefault(walk.key(r.symbol, str(r.session)), walk.UNEXPLAINED) if walk.key(r.symbol, str(r.session)) not in is_cand else None
     stamp = pd.Timestamp.now(tz="UTC").isoformat()
     with httpx.Client(base_url=el.BASE, headers=h, timeout=el.TIMEOUT) as client:
         c = nightly(Api(client), cands, ops, now=stamp, hist=walk.history(seen_lines()))
-    remember(walk.snapshot(stamp, str(through), cands, not_ok, no_receipt))     # after the walk: tonight is not its own evidence
+    remember(walk.snapshot(stamp, str(through), cands, not_ok, excluded))       # after the walk: tonight is not its own evidence
     print(line(c))
     return 1 if c["not_measured"] or c["undetermined"] or c["selector_review"] else 0
 
