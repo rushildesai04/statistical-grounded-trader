@@ -1074,7 +1074,7 @@ function jnTimeline(e) {
 }
 function jnKnew(e) {
   return [["company news", e.news_own == null ? null : (e.news_own ? "yes" : "none found")], ["headline", e.news_head],
-    ["offering filed", e.filing_dilution == null ? null : (e.filing_dilution ? "yes (" + (e.filing_form || "") + ")" : "no")],
+    ["share registration or prospectus filed in 30 days (not read)", e.filing_dilution == null ? null : (e.filing_dilution ? "yes (" + (e.filing_form || "") + ")" : "no")],
     ["IBKR shares", e.ib_avail == null ? null : Number(e.ib_avail).toLocaleString("en-US")], ["Alpaca shortable", e.alp_shortable == null ? null : (e.alp_shortable ? "yes" : "no")],
     ["StockTwits posts/h", e.st_n60], ["X posts/h", e.x_n60], ["X catalyst posts 24h", e.x_cat24],
     ["Reddit rank", e.rd_rank], ["Reddit mentions 24h", e.rd_mentions], ["spike price", jnPx(e.signal_px)]];

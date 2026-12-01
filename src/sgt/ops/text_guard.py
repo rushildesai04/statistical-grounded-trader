@@ -6,8 +6,8 @@ every session to 2026-11-18). Two ways a text could still vanish without a trace
 - the per-day limit of its book was reached: the text was skipped and nothing said so;
 - the send failed: one log line, no second try, no record.
 Now a text over the limit is recorded (``<event>_dropped``) and the FIRST one of the day sends a one-line notice; a
-failed send is tried once more and then recorded (``<event>_failed``, with the refusal's status). The nightly digest lists both. The limits
-stay: they are the brake on a runaway loop, set far above any real day.
+failed send is tried once more and then recorded (``<event>_failed``, with the refusal's status). The nightly digest
+lists both. The limits stay: they are the brake on a runaway loop, set far above any real day.
 """
 from __future__ import annotations
 

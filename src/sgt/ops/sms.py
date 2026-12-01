@@ -59,7 +59,7 @@ class Sms:
         IN texts never arrived (three on 2026-11-27, BIAF on 2026-12-01; every delivered one was shorter). The
         text is now split at line breaks by units, as the digest has been since 2026-11-09; nothing is dropped
         below ``MAX_PARTS`` messages. Raises ``SmsError`` with the status and how many parts had gone out."""
-        chunks = parts(text, BODY_UNITS)
+        chunks = parts(text, BODY_UNITS) or [text]       # an empty text is still posted (and refused), as before
         if len(chunks) > MAX_PARTS:
             log.warning("sms text of %d parts cut to %d", len(chunks), MAX_PARTS)
             chunks = chunks[:MAX_PARTS]
@@ -68,7 +68,13 @@ class Sms:
                 last = last[:-1]
             chunks[-1] = last + CUT_NOTE
         for k, body in enumerate(chunks):
-            r = self._c.post("/Messages.json", data={"From": self.from_number, "To": self.owner, "Body": body})
+            try:
+                r = self._c.post("/Messages.json", data={"From": self.from_number, "To": self.owner, "Body": body})
+            except httpx.HTTPError as exc:
+                if k == 0:                         # nothing is out: the caller may try the whole text again
+                    raise
+                raise SmsError(0, sent=k) from exc  # review 2026-12-01: a network error after a delivered part must
+                #                                     say so too, or the retry texts that part twice (status 0 = none)
             if r.status_code >= 400:
                 raise SmsError(r.status_code, sent=k)
 

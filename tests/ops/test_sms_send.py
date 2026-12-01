@@ -23,7 +23,7 @@ def wire(monkeypatch):
     bodies, refuse = [], set()
 
     def handler(request: httpx.Request) -> httpx.Response:
-        body = parse_qs(request.content.decode())["Body"][0]
+        body = parse_qs(request.content.decode(), keep_blank_values=True)["Body"][0]
         k = len(bodies)
         bodies.append(body)
         # what Twilio does: a body over its limit is refused whole (error 21617)
@@ -87,3 +87,42 @@ def test_a_refusal_carries_its_status_and_the_parts_already_out(wire):
         s.send(entry_text())
     assert e.value.status == 400 and e.value.sent == 1 and isinstance(e.value, RuntimeError)
     assert str(e.value) == "twilio send HTTP 400"
+
+
+def test_an_empty_text_is_still_posted_and_its_refusal_raised(wire):
+    s, bodies, refuse = wire
+    refuse.add(0)
+    with pytest.raises(sms.SmsError):
+        s.send("")
+    assert bodies == [""]
+
+
+def test_a_network_error_after_a_delivered_part_reports_the_part_so_it_is_not_sent_twice(monkeypatch, tmp_path):
+    """Review 2026-12-01: a timeout on part 2 carried no ``sent``, so the guard's second try texted part 1 again."""
+    from sgt.ops import text_guard
+    from sgt.ops.store import OpsStore
+    monkeypatch.setattr(sms, "get_secret", lambda name, **_: "ACx" if name == "twilio_account_sid" else "+15550000001")
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(parse_qs(request.content.decode())["Body"][0])
+        if len(bodies) >= 2:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(201, json={})
+    s = sms.Sms(client=httpx.Client(transport=httpx.MockTransport(handler), base_url="https://x"))
+    with pytest.raises(sms.SmsError) as e:
+        s.send(entry_text())
+    assert e.value.sent == 1 and e.value.status == 0 and isinstance(e.value.__cause__, httpx.ReadTimeout)
+    bodies.clear()
+    db = OpsStore(tmp_path / "ops.db")
+    assert text_guard.send_capped(db, s.send, "fade_text", 5, entry_text(), "short") == "failed"
+    assert len(bodies) == 2 and bodies[0].startswith("(1/2) ")           # part 1 once; part 2 tried once; no second round
+    bodies.clear()
+
+    def down(request: httpx.Request) -> httpx.Response:
+        bodies.append(1)
+        raise httpx.ConnectError("down", request=request)
+    s0 = sms.Sms(client=httpx.Client(transport=httpx.MockTransport(down), base_url="https://x"))
+    with pytest.raises(httpx.ConnectError):                              # nothing out: the plain error, retried whole
+        s0.send(entry_text())
+    assert text_guard.send_capped(db, s0.send, "fade_text", 5, "short text", "short") == "failed" and len(bodies) == 3
