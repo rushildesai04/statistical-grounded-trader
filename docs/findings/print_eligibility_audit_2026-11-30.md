@@ -61,17 +61,31 @@ no fill of that record was taken from a trade. The print could not have changed 
 ## 4. Limits of this audit
 
 - It answers one question: the letter "B" on tapes A and B, in the records stored on 2026-11-30. It is not a review of
-  every condition letter. One other per-tape difference was noticed and NOT examined: "G" (Bunched Sold Trade) exists
-  on tape C only, is an out-of-sequence type there, and is not in the frozen list. Whether any record contains one in
-  its window was not counted.
+  every condition letter, and the correction is named for what it corrects (`average-price-per-tape-v1`).
 - The window read is the model's decision to its exit order plus 60 seconds: the model's normal reads. A fill delayed
   by a halt can read trades up to five minutes further; that stretch was not included.
 - The misreading stays LATENT: the next record in a tape A or B stock whose window holds an average-price print at a
   level that matters would be affected.
 
+## 4a. The tape C letter "G", checked separately (2026-12-01)
+
+Asked by the owner before any wiring: "Verify the noticed Tape C 'G' condition against authoritative specifications
+and its actual use by the model. If relevant, document and test it separately. Do not quietly broaden the B-only
+correction."
+
+| Question | Answer | Source |
+|---|---|---|
+| What is it? | Bunched Sold Trade: tape C only (CTA has no "G"). In the UTP matrix it updates the consolidated high and low and updates the last sale only when it is the first or only eligible trade of the day: the same row as "Z", Sold (out of sequence) | UTP Data Feed Services Specification 4.1, sections 3.14.1 and 3.14.2 |
+| How does the frozen list read it? | It is not in the list, so such a print is kept as price-setting. ("Z", its out-of-sequence sibling, is in the list and is dropped.) | `intrabar.EXCLUDED_CONDITIONS` |
+| Does the model actually meet it? | **No occurrence.** Every print inside the model's window was read for all 60 ledger records in tape C stocks (read-only, counts only): 1,315,978 tape C prints, 0 carrying "G". One window (FCUV 2026-11-13) exceeded the page bound and was not read to its end | runner, 2026-12-01 |
+| Is it relevant? | Not on the evidence: it has never been in the data the model read. It is documented here, pinned by a test as untouched, and NOT part of the correction | `tests/fast/test_print_rules.py` |
+
+Seen in the same count and equally outside this correction: "T" (extended hours) on 20 tape C prints inside those
+windows; the frozen list drops "U" (extended hours, out of sequence) and not "T". Counted, not examined, not changed.
+
 ## 5. The proposed correction, and the adoption boundary for review
 
-**The correction** (`sgt.fast.print_rules.clean_trades_per_tape`, version `price-setting-per-tape-v1 2026-12-01`): the
+**The correction** (`sgt.fast.print_rules.clean_trades_average_price_per_tape`, version `average-price-per-tape-v1 2026-12-01`): the
 frozen cleaning row for row, except that an average-price print is dropped on every tape ("B" on tapes A and B, "W" on
 tape C, and "B" on a row whose tape is unknown). Tests show it returns exactly what the frozen cleaning returns on
 every other row, and that with it the average-price print of section 1 no longer sets the time of a crossing. A test
@@ -89,5 +103,9 @@ Under every option: the 67 stored records and their figures stay as they are; no
 file is not edited (the per-tape cleaning lives beside it); and the first session of adoption is a date AFTER the
 decision, never a past one.
 
-Recommendation: A. It costs one extra computation on lines that are rare (1 of 67 so far, and that one would have been
+**Decision (owner, 2026-12-01): A.** "Prospective parallel calculation only. Frozen cleaning remains authoritative for
+existing registered reviews." The wiring is its own reviewed change; merging this document and function activates
+nothing.
+
+Recommendation as put to him: A. It costs one extra computation on lines that are rare (1 of 67 so far, and that one would have been
 identical), it never alters a registered figure, and it turns a latent difference into a recorded one.

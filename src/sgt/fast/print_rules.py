@@ -86,18 +86,23 @@ def official(tape: str, conds: tuple[str, ...]) -> bool:
     return AVERAGE[plan] not in s if plan else not (s & set(AVERAGE.values()))
 
 
-# --- a per-tape version of the official record's cleaning: PROPOSED, used by nothing authoritative ------------------------
+# --- the official record's cleaning with ONE verified correction (average-price prints, per tape): PROPOSED ----------------
+# Scope, by name (owner 2026-12-01): this corrects the reading of the average-price code and nothing else. It is NOT a
+# claim that every other condition letter is read correctly. Noticed and deliberately left as the frozen list has them:
+# "G" (tape C, Bunched Sold Trade; verified against the UTP specification; 0 occurrences in 1,315,978 tape C prints
+# inside the windows of the 60 tape C ledger records, 2026-12-01) and "T" (extended hours; 20 occurrences there).
 # docs/findings/print_eligibility_audit_2026-11-30.md. The frozen execution model (exec_model v1) reads its trades through
 # ``sgt.decision.intrabar.clean_trades``, whose single list reads every letter the same way on every tape; its own
 # specification says "price-setting conditions only". This function is that cleaning with the one per-tape correction
 # (``official`` above). It is NOT wired into the ledger, the registered reviews or any stored result: whether, and from
 # which session, an authoritative calculation may use it is the owner's decision (the adoption boundary in that document).
-CLEANING = "price-setting-per-tape-v1 2026-12-01"
+CLEANING = "average-price-per-tape-v1 2026-12-01"
 
 
-def clean_trades_per_tape(rows: list[dict]):
-    """(t_ns, price, size) for price-setting trades, time-ordered: ``intrabar.clean_trades`` row for row, except that an
-    average-price print is dropped on every tape (and "B" on a row whose tape is unknown: the stricter reading)."""
+def clean_trades_average_price_per_tape(rows: list[dict]):
+    """(t_ns, price, size), time-ordered: ``intrabar.clean_trades`` row for row, except that an average-price print is
+    dropped on every tape (and "B" on a row whose tape is unknown: the stricter reading). Every other letter, "G" and
+    "T" included, is treated exactly as the frozen list treats it."""
     import numpy as np
     import pandas as pd
 
