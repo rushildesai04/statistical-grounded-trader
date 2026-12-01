@@ -153,7 +153,9 @@ def report(lines: list[dict], today: str) -> dict:
     sample = sorted((r for r in last.values() if r.get("sample_index")), key=lambda r: r["sample_index"])[:SAMPLE_N]
     measured = [r for r in sample if r.get("status") == "measured"]
     missing = [f"{r['symbol']} {r['session']}: {r.get('why', r.get('status'))}" for r in sample if r.get("status") != "measured"]
-    late = sorted(f"{r['symbol']} {r['session']}" for r in last.values() if str(r.get("status", "")).startswith("arrived late"))
+    arrived = [r for r in last.values() if str(r.get("status", "")).startswith("arrived late")]
+    late = sorted(f"{r['symbol']} {r['session']}" + (f": {r['cause']}: {r.get('why', '')}" if r.get("cause") else "") for r in arrived)
+    defects = sorted(f"{r['symbol']} {r['session']}: {r.get('why', '')}" for r in arrived if r.get("cause") == "possible selector defect")
     due = len(sample) >= SAMPLE_N or today >= "2027-02-26"
     fixed = _arm(measured, FIXED)
     na = [f"{r['symbol']} {r['session']}: {(r.get('operational') or {}).get('why', 'no record')}" for r in measured
@@ -182,7 +184,10 @@ def report(lines: list[dict], today: str) -> dict:
                        "sessions": len({r["session"] for r in sample}), "complete": complete,
                        # events the nightly walk never met in order (their data was stored after it had passed): by rule
                        # not in the sample; named so the reader can see how many and which
-                       "arrived_late_not_in_the_sample": late},
+                       "arrived_late_not_in_the_sample": late,
+                       # an event that nothing shows was delivered late: it may have been missed by the code. The sample
+                       # is not changed; the reader is told
+                       "possible_selector_defects": defects},
             "governing_figure": "per alert, an unfilled alert at 0, under BOTH fill models",
             "fixed_research_size": {"all_events": strip(fixed), "threshold": {k: v for k, v in hold.items()}, "state": fixed_state,
                                     "events_on_the_lendable_list": {"n": len(on_list), **strip(_arm(on_list, FIXED))},

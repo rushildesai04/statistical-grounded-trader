@@ -122,7 +122,7 @@ def test_an_event_is_written_once_and_every_part_of_the_record_is_there(tmp_path
     api, path = Fake({"IN": flagged(FILLED)}), tmp_path / "sealed.jsonl"
     db = ops(tmp_path, [(0.05, -0.2, "settled", f"{DAY}T01:40:00+00:00"), (0.05, 0.9, "settled", f"{DAY}T23:40:00+00:00")])
     c = job.nightly(api, [cand("IN")], db, path)
-    assert c == {"written": 1, "not_measured": 0, "arrived_late": 0, "undetermined": None, "in_sample_so_far": 1}
+    assert c == {"written": 1, "not_measured": 0, "arrived_late": 0, "selector_review": 0, "undetermined": None, "in_sample_so_far": 1}
     (r,) = lines(path)
     assert r["status"] == "measured" and r["sample_index"] == 1 and r["on_list"] is True and r["bar_priced_net"] == 0.0123
     op = r["operational"]
@@ -198,13 +198,13 @@ def test_a_failed_request_is_not_measured_and_is_tried_again_and_a_non_member_is
                 "TWO": flagged([tr("15:30:01.5", 2.03), torn, tr("15:30:20", 2.06, 4000), tr("16:30:22", 1.9), tr("16:30:30", 1.9)])})
     path, cands = tmp_path / "sealed.jsonl", [cand("FREE", at="14:50:00"), cand("IN"), cand("TWO", at="15:30:00")]
     c1 = job.nightly(api, cands, ops(tmp_path), path)
-    assert c1 == {"written": 1, "not_measured": 1, "arrived_late": 0, "undetermined": None, "in_sample_so_far": 2}
+    assert c1 == {"written": 1, "not_measured": 1, "arrived_late": 0, "selector_review": 0, "undetermined": None, "in_sample_so_far": 2}
     assert [(r["symbol"], r["status"]) for r in lines(path)] == [("FREE", "not in the sample"), ("IN", "measured"),
                                                                  ("TWO", "not measured (data)")]
     api.book["TWO"]["trades"].remove(torn)
     api.calls.clear()
     c2 = job.nightly(api, cands, ops(tmp_path), path)
-    assert c2 == {"written": 1, "not_measured": 0, "arrived_late": 0, "undetermined": None, "in_sample_so_far": 2}
+    assert c2 == {"written": 1, "not_measured": 0, "arrived_late": 0, "selector_review": 0, "undetermined": None, "in_sample_so_far": 2}
     assert {s for _, s in api.calls} == {"TWO"}                       # nothing asked again about FREE or IN
     last = lines(path)[-1]
     assert (last["symbol"], last["status"], last["sample_index"]) == ("TWO", "measured", 2)
@@ -260,6 +260,7 @@ def test_an_event_that_turns_up_after_the_walk_passed_its_place_is_recorded_and_
     api.book["NEXT"] = flagged([tr("15:45:01.5", 2.03), tr("15:45:20", 2.06, 4000), tr("16:45:22", 1.9), tr("16:45:30", 1.9)])
     c = job.nightly(api, [late, cand("IN"), cand("TWO", at="15:30:00"), new], ops(tmp_path), path)
     assert c["arrived_late"] == 1 and c["written"] == 1 and c["in_sample_so_far"] == 3
+    assert c["selector_review"] == 1                                      # no record shows why it was absent: surfaced
     rows = lines(path)
     assert [(r["symbol"], r.get("sample_index"), r["status"]) for r in rows] == [
         ("IN", 1, "measured"), ("TWO", 2, "measured"), ("EARLY", None, "arrived late (not in the sample)"), ("NEXT", 3, "measured")]
@@ -302,3 +303,60 @@ def test_rows_without_a_correction_marker_are_labelled_status_unavailable_not_cl
     job.nightly(Fake({"IN": flagged(FILLED)}), [cand("IN")], ops(tmp_path), path)
     m = lines(path)[0]["by_latency"]["baseline 1 s"][job.FIXED]
     assert m["corrections"].startswith("correction status unavailable") and "not verified clean" in m["corrections"]
+
+
+# --- late source delivery against a selector defect (owner 2026-11-30) -----------------------------------------------
+
+def _three(tmp_path):
+    early = flagged([tr("14:50:01.5", 2.03), tr("14:50:20", 2.06, 4000), tr("15:50:22", 1.9), tr("15:50:30", 1.9)])
+    api, path = Fake({"IN": flagged(FILLED), "EARLY": early}), tmp_path / "sealed.jsonl"
+    job.nightly(api, [cand("IN")], ops(tmp_path), path, now=f"{DAY}T22:00:00+00:00")
+    return api, path, cand("EARLY", at="14:50:00")
+
+
+def test_a_late_arrival_whose_bars_were_missing_that_night_is_late_source_delivery_with_the_evidence(tmp_path):
+    api, path, late = _three(tmp_path)
+    hist = job.walk.history([job.walk.snapshot(f"{DAY}T22:00:01+00:00", DAY, [cand("IN")], {f"EARLY {DAY}": "no_bars"}, [])])
+    c = job.nightly(api, [late, cand("IN")], ops(tmp_path), path, now="2026-11-25T22:00:00+00:00", hist=hist)
+    r = lines(path)[-1]
+    assert c["arrived_late"] == 1 and c["selector_review"] == 0
+    assert (r["status"], r["cause"], r["why"]) == ("arrived late (not in the sample)", "late source delivery", f"not usable: no_bars (recorded {DAY})")
+    ev = r["evidence"]
+    assert ev["walk_passed_at"] == f"{DAY}T22:00:00+00:00" and ev["alert_row_existed_when_the_walk_passed"] is True
+    assert ev["earlier_nights"] == [[f"{DAY}T22:00:01+00:00", "not usable: no_bars"]]
+    assert "MISSED BY THE SELECTOR" not in job.line(c) and "1 arrived after the walk had passed" in job.line(c)
+
+
+def test_a_late_arrival_that_was_a_candidate_before_or_that_nothing_explains_is_a_possible_selector_defect(tmp_path):
+    api, path, late = _three(tmp_path)
+    was = job.walk.history([job.walk.snapshot(f"{DAY}T22:00:01+00:00", DAY, [cand("IN"), late], {}, [])])
+    c = job.nightly(api, [late, cand("IN")], ops(tmp_path), path, now="2026-11-25T22:00:00+00:00", hist=was)
+    r = lines(path)[-1]
+    assert c["selector_review"] == 1 and r["cause"] == "possible selector defect"
+    assert r["why"] == f"it was among the candidates on {DAY} and the walk did not write it"
+    assert "sample_index" not in r and [x["symbol"] for x in lines(path) if x.get("sample_index")] == ["IN"]   # sample not changed
+    text = job.line(c)
+    assert "⚠️ 1 of them may have been MISSED BY THE SELECTOR" in text and "the sample was not changed" in text
+    api2, path2, late2 = _three(tmp_path / "b") if (tmp_path / "b").mkdir() is None else None
+    c2 = job.nightly(api2, [late2, cand("IN")], ops(tmp_path / "b"), path2, now="2026-11-25T22:00:00+00:00", hist={})
+    assert c2["selector_review"] == 1 and lines(path2)[-1]["why"] == "no record shows its data was missing when the walk passed"
+
+
+def test_an_alert_row_recorded_after_the_walk_passed_is_late_source_delivery():
+    e = cand("EARLY", at="14:50:00")
+    e["received_at"] = pd.Timestamp("2026-11-25T03:00:00Z")                 # a recovered alert, written the next morning
+    out = job.walk.classify(e, f"{DAY}T22:00:00+00:00", {})
+    assert out["cause"] == "late source delivery" and out["why"] == "its alert row was recorded after the walk had passed"
+    assert job.walk.classify(e, None, {})["cause"] == "possible selector defect"     # unknown is not an excuse
+
+
+def test_the_nightly_record_of_what_was_visible_holds_no_outcome(tmp_path):
+    snap = job.walk.snapshot("2026-11-25T02:32:00+00:00", DAY, [cand("IN")], {f"X {DAY}": "no_bars"}, [f"Y {DAY}"])
+    assert set(snap) == {"at", "through_session", "candidates", "not_ok", "no_receipt"} and snap["candidates"] == [f"IN {DAY}"]
+    path = tmp_path / "candidates.jsonl"
+    job.remember(snap, path)
+    job.remember(snap, path)
+    assert path.stat().st_mode & 0o777 == 0o600 and len(job.seen_lines(path)) == 2
+    hist = job.walk.history(job.seen_lines(path) + [{"junk": 1}, "text"])
+    assert hist[f"X {DAY}"][0][1] == "not usable: no_bars" and hist[f"Y {DAY}"][0][1] == "not usable: no receipt recorded"
+    assert not any(k in path.read_text() for k in ("bar_priced_net", "weight", "fill", "gross"))

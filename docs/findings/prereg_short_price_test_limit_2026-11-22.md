@@ -277,6 +277,21 @@ per-event lower bound above 0 with an unfilled event at 0; under AS WRITTEN and 
 The walk stops at the registered boundary: once 30 events are in the sample nothing further is fetched or written,
 on that night or any later one.
 
+**Late delivery is not allowed to hide a missed event** (owner, 2026-11-30, after the merge: "the new 'arrived late,
+not in sample' rule must not conceal an event that was available before selection but missed by the code"). Every
+night the step appends to `reports/ssr_limit/candidates.jsonl` what it could see: which events were candidates, and
+which events of the cohort it could not use yet and why (the forward record's own status: no bars, no entry bar; or
+no stored receipt). Symbols, sessions, times and data states only: no price, fill or result. A late arrival is then
+classed from that record, written at the time:
+
+| Class | When | What happens |
+|---|---|---|
+| late source delivery | an earlier night's record shows the event was not usable then, or its alert row was written after the walk had passed | recorded with that evidence; not in the sample |
+| possible selector defect | an earlier night's record shows it WAS a candidate and the walk did not write it; or nothing shows its data was missing although its alert row existed before the walk passed; or when the walk passed is not known | recorded with the evidence, counted in the step's public line as needing review, the step exits as failed (the existing failure text), and it is named separately at the read |
+
+In neither case is a sample member replaced or the order changed: a defect is reported and reviewed, not repaired
+by rewriting the sample.
+
 ### 5. Which prints count, per tape (`print-eligibility-v1 2026-11-30`, `sgt.fast.print_rules`)
 The two plans that publish the tape define their own sale-condition tables. "B" is an Average Price Trade on tapes A
 and B (CTA) and an ordinary Bunched Trade on tape C (UTP), whose average-price code is "W". Sources read 2026-11-30:
@@ -326,7 +341,8 @@ has not been measured. A correction to that model would be its own versioned cha
   exit or a result from them. They appear in the pull request, which the owner and the assistant session that wrote
   it can read; the raw file stays under `reports/` (not in the repository, not on the site).
 - **The forward cohort.** The nightly step writes one line per event to its own file on the runner
-  (`reports/ssr_limit/sealed.jsonl`, readable by its own user only). Its log line states processing and data-quality
+  (`reports/ssr_limit/sealed.jsonl`, readable by its own user only; beside it `candidates.jsonl`, the nightly record
+  of what was visible, same access, holding no outcome). Its log line states processing and data-quality
   counts only: how many events are in the sample so far, how many were measured tonight, how many are "not measured
   (data)". No price, fill, count of fills, share of events with an order, result, or any other figure that depends on
   what the market did is printed, texted, summarized or shown on the site. An error is logged by its type only, never
