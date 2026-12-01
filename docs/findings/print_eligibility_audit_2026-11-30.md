@@ -129,8 +129,19 @@ recomputation equals the line the ledger stored; if it does not, the tape or the
 it, and the comparison of the two cleanings is still like for like.
 
 Its log line states counts only: settled trades covered, how many in tape A/B stocks (identical / different / not
-computed), how many in tape C stocks, how many to be tried again. A record that cannot be computed makes the step exit
-as failed, so the existing failure text and the nightly digest show it.
+computed), how many in tape C stocks, how many to be tried again. A record that is to be tried again (tape unread,
+data unread or cut at its page bound, an error) makes the step exit as failed, so the existing failure text and the
+nightly digest show it; a tape C record is final and does not.
+
+Two cases a reader might otherwise misread (independent review, 2026-12-01):
+- **An incomplete tape is never "identical".** A window cut at its page bound, or a failed request, fails the frozen
+  side too (both read the same fetched rows): the record is "not computed" and is tried again.
+- **A tape the cleaning empties is "different".** If the frozen side has a result and the parallel side has no data,
+  the cleaning removed the prints the model needed; that is recorded as a difference with both outputs.
+
+Timing against the ledger (measured on the runner, 2026-12-01): the ledger's 21:25 job made 30 to 47 vendor requests on
+each of the last five sessions, 10 to 15 seconds at its own pace, so the 21:29 start does not overlap it. Were it ever
+to, a refused request becomes "no data" on either side and is tried again the next night; no figure can be wrong.
 
 What it is not: it is not the authoritative figure for any registered review; it does not correct "G", "T" or any
 letter but the average-price code; and a count of "identical" lines is evidence about those records only.

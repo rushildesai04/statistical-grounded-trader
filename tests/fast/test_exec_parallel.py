@@ -211,3 +211,50 @@ def test_the_job_is_scheduled_once_after_the_ledger_in_its_own_folder_and_its_fa
     sys.path.insert(0, str(root / "scripts"))
     import ops_notify
     assert "untouched" in ops_notify.JOBS["execparallel"][1]
+
+
+def test_a_window_cut_at_its_page_bound_is_never_called_identical(tmp_path):
+    """Owner 2026-12-01: an incomplete tape must not produce a false "identical". The fetch raises at the page bound;
+    the record is "not computed" and is tried again."""
+    class Cut(Base):
+        def raw_trades(self, symbol, start, end):
+            raise em.NoData("trades: more than the page bound in one span")
+    c, path = run(tmp_path, Cut())
+    (r,) = lines(path)
+    assert r["status"] == "not computed" and r["retry"] is True and "page bound" in r["why"] and "frozen_recomputed" not in r
+    assert c["identical"] == 0 and c["ab_not_computed"] == 1 and c["to_retry"] == 1
+
+
+def test_a_tape_the_cleaning_empties_is_a_difference_not_a_missing_comparison(tmp_path):
+    """Review 2026-12-01: if every print the model needs is an average-price print, the parallel side has no data while
+    the frozen side has a result. That is the cleaning at work: recorded as different, with both outputs."""
+    class OnlyAverage(Base):
+        def __init__(self):
+            super().__init__()
+            self.rows = [{**r, "c": ["B"]} for r in self.rows]
+    c, path = run(tmp_path, OnlyAverage())
+    (r,) = lines(path)
+    assert r["status"] == "different" and "status" in r["fields_that_differ"] and r["retry"] is False
+    assert r["frozen_recomputed"]["model"]["status"] == "ok" and r["parallel"]["model"]["status"] != "ok"
+
+
+def test_the_two_calculations_differ_in_the_cleaning_and_in_nothing_else():
+    """Same record, same sizing, same quotes, same bars, same prior closes, same model code: only ``trades`` differs."""
+    base = Base()
+    src = job.Source(base)
+    a, b = src.view(job.clean_trades), src.view(job.pr.clean_trades_average_price_per_tape)
+    for name in ("quote", "day", "prior"):
+        assert getattr(a, name) == getattr(b, name), name                      # the very same callables
+    ta, tb = a.tape("AAA", DAY), b.tape("AAA", DAY)
+    assert ta.close == tb.close and ta.bars.equals(tb.bars) and ta.quote == tb.quote
+    row = short()
+    seen = []
+    orig = job.el.short_row
+    try:
+        job.el.short_row = lambda api, r: (seen.append((dict(r), r is row)), orig(api, r))[1]
+        job.record(base, "short", row, "A", None)
+    finally:
+        job.el.short_row = orig
+    assert len(seen) == 2 and seen[0][0] == seen[1][0] == row and not seen[0][1] and not seen[1][1]   # equal inputs, each a copy
+    clean = [r for r in base.rows]
+    assert job.clean_trades(clean).tolist() == job.pr.clean_trades_average_price_per_tape(clean).tolist()   # no B print: same tape

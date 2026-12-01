@@ -121,10 +121,12 @@ def record(base, book: str, row: dict, tape: str | None, stored: dict | None) ->
         src = Source(base)
         fn = el.short_row if book == "short" else el.long_row
         frozen, parallel = fn(src.view(clean_trades), dict(row)), fn(src.view(pr.clean_trades_average_price_per_tape), dict(row))
-        bad = [n for n, r in (("frozen", frozen), ("parallel", parallel)) if (r.get("model") or {}).get("status") in ("no_data", "error")]
-        if bad:
-            return {**out, "status": NOT_COMPUTED, "retry": True,
-                    "why": f"the official data could not be read for the {' and the '.join(bad)} calculation"}
+        # A data gap shows on the FROZEN side (both sides read the same fetched rows, so a failed request fails both).
+        # If only the parallel side has no data, the cleaning emptied its tape: that is a real difference, recorded as
+        # one, never filed as "not computed" (review 2026-12-01).
+        if (frozen.get("model") or {}).get("status") in ("no_data", "error"):
+            return {**out, "status": NOT_COMPUTED, "retry": True, "why": "the official data could not be read (or was cut at "
+                    "its page bound): no comparison is made on an incomplete tape"}
         status, diff = compare(frozen, parallel)
         same_as_ledger = None if stored is None else _key(stored.get("model") or {}) == _key(frozen.get("model") or {})
         return {**out, "status": status, "retry": False, "fields_that_differ": diff,
