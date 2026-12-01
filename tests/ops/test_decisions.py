@@ -309,3 +309,46 @@ def test_recording_the_inputs_changes_no_decision_weight_or_row(tmp_path, monkey
     without = run("b.db")
     assert with_record == without
     assert with_record[0][0]["weight"] == 0.05 and with_record[0][0]["status"] == "open" and with_record[0][0]["est_entry"] == 4.0
+
+
+def test_a_long_or_garbage_setting_never_breaks_the_line_and_is_read_as_the_book_reads_it(db, caplog, monkeypatch):
+    """Review 2026-12-01: the raw setting text was stored unbounded; 2,000 characters of it cut the line's JSON in half
+    and the nightly health check could not read the session. It is stored cut, and parsed exactly as the book parses it."""
+    from sgt.learning import live_monitor
+    db.set_flag(fade.SIZE_FLAG, "x" * 1600)
+    db.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, "y" * 400)
+    with caplog.at_level(logging.ERROR):
+        fade.on_alert(db, alert("TAKE"), now=T10)
+    row, f = _first(db, "TAKE")
+    s = f["sizing"]                                                              # json.loads worked: the line is whole
+    assert len(row["facts"]) < 1500 and len(s["dollar_setting_raw"]) == 40 and len(s["drift_scale_raw"]) == 40
+    assert s["dollar_setting_usd"] is None and s["base_weight"] == 0.05         # an invalid setting: the 5% default, as the book
+    assert s["drift_scale"] == live_monitor.MIN_SCALE == live_monitor.scale(db, fade.BOOK)   # an invalid scale: the floor, as the book
+    assert s["weight"] == pytest.approx(f["weight"]) == pytest.approx(0.05 * live_monitor.MIN_SCALE)
+    with_record = sum("fade size flag" in r.message or "drift scale flag" in r.message for r in caplog.records)
+    caplog.clear()
+    other = OpsStore(db.path.parent / "other.db")
+    other.set_flag(fade.SIZE_FLAG, "x" * 1600)
+    other.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, "y" * 400)
+    monkeypatch.setattr(fade, "sizing_inputs", lambda *_: {})
+    with caplog.at_level(logging.ERROR):
+        fade.on_alert(other, alert("TAKE"), now=T10)
+    without = sum("fade size flag" in r.message or "drift scale flag" in r.message for r in caplog.records)
+    assert with_record - 1 == without                                            # the record itself logs nothing (the 1: this test's own scale() call)
+    today = datetime.now(timezone.utc).date().isoformat()                        # lines are stamped with the real clock
+    assert decision_health.health(db, today)["lines"] >= 1                       # the nightly check reads the day's lines, facts parsed
+
+
+@pytest.mark.parametrize("raw", [None, "", "2500", "499", "0", "-5", "inf", "nan", "abc", "1e9", " 2500 "])
+def test_the_quiet_reading_of_the_dollar_setting_equals_the_books(db, raw):
+    if raw is not None:
+        db.set_flag(fade.SIZE_FLAG, raw)
+    assert fade._usd_of(raw) == fade.trade_usd(db)
+
+
+@pytest.mark.parametrize("raw", [None, "1", "0.25", "0", "0.5", "1.5", "-0.1", "nan", "abc", ""])
+def test_the_quiet_reading_of_the_drift_scale_equals_the_books(db, raw):
+    from sgt.learning import live_monitor
+    if raw is not None:
+        db.set_flag(live_monitor.SCALE_FLAG + fade.BOOK, raw)
+    assert fade._scale_of(raw) == live_monitor.scale(db, fade.BOOK)

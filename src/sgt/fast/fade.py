@@ -1016,10 +1016,40 @@ def book_value_now(db: OpsStore) -> tuple[float, int, str | None]:
     return v, len(rows), max((r["settled_at"] for r in rows if r["settled_at"]), default=None)
 
 
+RAW_MAX = 40          # a setting's raw text is stored cut to this: a decision line's facts must stay valid JSON (review 2026-12-01)
+
+
+def _usd_of(raw: str | None) -> float | None:
+    """``trade_usd``'s reading of the dollar setting, without its log line (the book has already read and logged it)."""
+    if not raw:
+        return None
+    try:
+        usd = float(raw)
+    except ValueError:
+        return None
+    return usd if usd >= MIN_TRADE_USD and usd != float("inf") else None
+
+
+def _scale_of(raw: str | None) -> float:
+    """``live_monitor.scale``'s reading of the drift flag, without its log line: unset 1.0; not a number in [0, 1]
+    reads as the floor (it never raises size)."""
+    from sgt.learning import live_monitor
+
+    if raw is None:
+        return 1.0
+    try:
+        v = float(raw)
+    except ValueError:
+        return live_monitor.MIN_SCALE
+    return v if math.isfinite(v) and 0.0 <= v <= 1.0 else live_monitor.MIN_SCALE
+
+
 def sizing_inputs(db: OpsStore, now: datetime) -> dict:
     """The inputs of the short book's sizing rule AS THEY STAND NOW, for the decision record of one alert. Never raises:
     an input that cannot be read is None and its reason is in ``missing``; nothing is filled in from a default, from
-    another alert or from a later time."""
+    another alert or from a later time. Each setting is read ONCE here, a moment after the book read it for its own
+    weight: for a candidate the book's own figure is the line's top-level ``weight``; the two can differ only if a
+    setting or a settlement changed in between, and then both are on the line."""
     from sgt.learning import live_monitor
 
     out: dict = {"version": SIZING_VERSION, "at": iso(now), "default_weight": WEIGHT, "max_weight": MAX_WEIGHT}
@@ -1031,12 +1061,15 @@ def sizing_inputs(db: OpsStore, now: datetime) -> dict:
         except Exception as exc:  # noqa: BLE001 - a record of inputs must never stop the alert it describes
             missing[name] = f"not read ({type(exc).__name__})"
             return None
-    out["dollar_setting_raw"] = read("dollar_setting", lambda: db.flag(SIZE_FLAG))
-    usd = read("dollar_setting", lambda: trade_usd(db)) if "dollar_setting" not in missing else None
-    out["dollar_setting_usd"] = usd                    # None with nothing in ``missing``: unset, the 5% default applies
-    out["drift_scale_raw"] = read("drift_scale", lambda: db.flag(live_monitor.SCALE_FLAG + BOOK))
-    scale = read("drift_scale", lambda: drift_scale(db)) if "drift_scale" not in missing else None
-    out["drift_scale"] = scale
+
+    def cut(raw):
+        return None if raw is None else str(raw)[:RAW_MAX]
+    raw_usd = read("dollar_setting", lambda: db.flag(SIZE_FLAG))
+    usd = _usd_of(raw_usd) if "dollar_setting" not in missing else None
+    out["dollar_setting_raw"], out["dollar_setting_usd"] = cut(raw_usd), usd   # usd None, nothing missing: unset or invalid -> the 5% default
+    raw_scale = read("drift_scale", lambda: db.flag(live_monitor.SCALE_FLAG + BOOK))
+    scale = _scale_of(raw_scale) if "drift_scale" not in missing else None
+    out["drift_scale_raw"], out["drift_scale"] = cut(raw_scale), scale
     book = read("book_value", lambda: book_value_now(db))
     value, n, last = book if book is not None else (None, None, None)
     out.update(book_value=value, book_value_settled_trades=n, book_value_last_settled_at=last)
