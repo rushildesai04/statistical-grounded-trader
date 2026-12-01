@@ -534,6 +534,51 @@ positive in both samples; least bad $5-10 stocks (-0.31% / -0.42%) and 11:00-13:
 Correction: SKYA was first described to the owner as a "late, at the high" alert from a rough reading; the
 official label is middle, at the high (61% above the day's low; the late band starts at 63.1%).
 
+### 2026-11-30 (Mon): two losing longs (GLXG, WFF) and two skipped shorts (DDC, APUS)
+Day: shorts 0 entered (36 alert rows: 33 filtered, 3 skipped); longs 3 bought, all base breaks at test size. Three
+records per trade, never mixed: live paper path / settled replay / execution model. None is a broker fill.
+
+| Trade | Live paper path | Settled replay (official candles) | Execution model (official quotes, 1 s) |
+|---|---|---|---|
+| GLXG long | 2.215 at 10:59:05 ET, out 1.975 at 11:03:33: -10.84% gross | 2.2099, out 2.02 at the stop inside the entry minute: -8.59% gross, -9.33% net | 2.20 at 10:59:06.5, out 2.01 at 10:59:56.0: -8.64% (5 s latency: -6.91%) |
+| WFF long | 1.38 at 13:55:04, out 1.33 at 14:01:12.8: -3.62% gross | 1.3801, out 1.33 in the 14:00 candle: -3.63% gross, -4.36% net | 1.38 at 13:55:05.6, out 1.33 at 14:00:03.9: -3.62% (5 s latency: -4.32%) |
+| SMMT long | 20.155 at 11:47, time exit 20.40: about +1.2% | +1.24% gross, +0.82% net | modeled, not reviewed here |
+
+**Verified mechanics.**
+- GLXG: the setup is confirmed on the tape (base 2.01 to 2.09, 3.98% wide; break candle closed 2.2001 on 221,536
+  shares). The tape first traded at the 2.02 stop at 10:59:54.99 ET, 49 s after the booking. The free feed first showed
+  a print under the stop at 11:03:33.7 (3 min 39 s later); the between-candle look acted 8 s after that print. Booked
+  2.215 against an official offer of 2.20 (4,900 shares). Official bid at the live detection: 1.97.
+- WFF: the official record says feed-only: on the tape the ten minutes before the break spanned 5.34% (1.31 to 1.38;
+  limit 4%), so no base break existed there. The offer showed 100 shares against a 268-share order. Tape first traded
+  at the 1.33 stop at 14:00:02.87; the free feed's first print there was 14:01:12.76 (100 shares, verified against the
+  feed's own trade list); the between-candle look acted at 14:01:23.83: **11.1 s after its source print, 81 s after
+  the tape.** Official quote at that moment 1.32 x 1.33.
+- DDC short (skipped): the free feed had no print from 09:48 to 10:12 ET while the tape traded 1.74 million shares in
+  the registered entry minute. APUS short (skipped): halted 09:40:49 to 09:45:49 per the alert service; the tape's gap
+  agrees. WFF short (skipped): no free-feed print inside its registered entry minute.
+
+**Uncertain attribution.**
+- GLXG's loss is not a data loss. The failed price move is about -8.6% on every record, perfect data included. The
+  live path's additional -2.2 points split into -0.6 (entry reference above the official offer) and -1.6 (the later
+  exit). One trade; a later sighting of a stop can fall either way (between the two times the tape traded back to 2.08).
+- WFF's three records agree at about -3.6% gross. The 11 s is the monitoring path's own lag; the 70 s before it is
+  the feed's coverage. The between-candle look fired; that is not stop protection.
+- Hypothetical, outside every total and never orders: DDC would-have +26.4%, WFF short would-have +5.1% (bar-priced).
+  They describe data and eligibility, not profitability.
+
+**Exploratory hypotheses.** None put forward; no rule search was opened from these losses. Checked against prior
+work rather than treated as new: the 7.09% stop-distance cutoff is candidate W of `prereg_long_risk_2026-11-12`, FAILED
+on training (p 0.033 against 0.0125), never a gate, and was tested on the old one-minute-setup book, not the base
+break; the adopted risk sizing was applied to GLXG (30.4% of test size for an 8.8% stop distance) and the red-candle
+exit is not part of the base break by its 2026-11-19 specification. "Skip breaks bought far above the base top" is
+UNTESTED as a hypothesis: the one look that exists (`prereg_long_cost_cap_2026-11-20.md`, one of nine disclosed
+exploratory looks on training alerts: bought 3%+ above the base top +1.09% on 57 trades against -0.62%) has no
+interval, no later-period run and no fixed threshold; it neither supports nor rejects the idea. Buying at the base
+top instead of the candle close was tested and is worse (-0.48% against -0.21%, `long_entry_timing_2026-11-20.md`).
+Classification of both losses: failed price move, with a data/timing component on the live path that is the known
+one-exchange limitation (owner, 2026-11-30: "confirmed examples of the existing market-data limitation").
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
@@ -1330,3 +1375,33 @@ night it cannot finish is texted and caught up on the next run.
   feed failure an open paper position is marked unmonitored and its live estimate outcome uncertain: no other feed
   is read and nothing is called protection. Recommendation: do not buy yet; read Stage 0 for five sessions first.
   Not claimed: that a better feed improves returns; nor that the feed leaves live outcomes untouched.
+- **2026-11-30 / 12-01: decisions, milestones and the recorder's first full session.**
+  Owner decisions: option A continues unchanged to the Fri 2026-12-18 review (longs frozen paper measurement; shorts
+  the sealed test plus the registered reviews; no new strategy search). The sealed variant `short-ssr-limit-v1` is
+  built, validated on mechanics only (23 pre-cohort events, four checks and five hand checks pass, no outcome
+  computed) and runs nightly at 21:32 ET from 2026-12-01 (#236, #237); its Amendment 3 was approved on the basis that a
+  missing operational size is NOT ASSESSABLE, the population is unchanged, the fixed-size arm cannot satisfy the
+  two-arm follow-up criterion alone, and no trading, sizing or live-readiness conclusion follows. A draft, not
+  running, of a prospective operational-size measurement: `draft_prereg_operational_size_2026-12-01.md`.
+  Milestones closed: the decision record was "complete" on five sessions in a row (11-23, 11-24, 11-25, 11-27, 11-30);
+  database lock waits near or above 1 s occurred three times, all outside session hours with nothing open (Tue 11-24
+  08:00 ET 1.3 s, since fixed; Tue 11-24 19:19 ET 0.98 s; Wed 11-25 23:10 ET 1.7 s during a restart).
+  Condition codes (`print_eligibility_audit_2026-11-30.md`): the frozen execution model reads "B" the same way on every
+  tape; on tapes A and B it is an average-price trade. 0 of 67 stored ledger records were affected; a parallel,
+  diagnostic calculation with the per-tape reading runs beside the ledger for sessions from 2026-12-03 (the frozen
+  figure stays authoritative). "G" (tape C) was verified and never occurs in the model's data.
+  Daily books, the three items left unverified on 11-22 (`daily_books_three_checks_2026-12-01.md`): the day's
+  one-minute bars are one exchange on a live-decided day and the full tape in the test and the catch-up, a difference
+  the registration declares (daily bars, cutoff and code are the same; how often it changed a decision is not
+  measured); the ETF forward test's weights have no look-ahead; a partial first month or a missed month-end changes
+  nothing, the forward result being the test's own calculation.
+  **Feed recorder, first full session (2026-11-30): one figure outside its frozen tolerance; the recorder switched
+  itself off.** Longest pass of the long book's loop 0.6 s against a 0.5 s limit; the other timing figures inside
+  (1,523 of 1,523 passes on time, 0 late, 90th percentile 0.1 s); integrity inside (3,733 looks offered and written, 0
+  dropped, 0 failed writes). The nightly check created the OFF file at 21:40:05 ET and the running recorder confirmed
+  off 2.5 s later; it stays off until the owner explicitly authorizes re-enabling it. What the records separate: the
+  three slowest periods each contain a long being closed (with its text sent in the same second); candle requests,
+  the part the recorder taps, took 115, 18 and 60 ms in those passes; no database wait; no slow-offer trip. The same
+  kind of pass was already the slowest without the recorder (0.3 to 0.4 s on 11-24 and 11-25). Not established: why
+  the 2026-11-30 passes were 0.1 to 0.3 s longer (the recorder's writer thread, or ordinary variation in exit
+  handling); three exits on each side at 0.1 s resolution cannot tell. No threshold was changed.
