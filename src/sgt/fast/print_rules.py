@@ -89,8 +89,8 @@ def official(tape: str, conds: tuple[str, ...]) -> bool:
 # --- the official record's cleaning with ONE verified correction (average-price prints, per tape): PROPOSED ----------------
 # Scope, by name (owner 2026-12-01): this corrects the reading of the average-price code and nothing else. It is NOT a
 # claim that every other condition letter is read correctly. Noticed and deliberately left as the frozen list has them:
-# "G" (tape C, Bunched Sold Trade; verified against the UTP specification; 0 occurrences in 1,315,978 tape C prints
-# inside the windows of the 60 tape C ledger records, 2026-12-01) and "T" (extended hours; 20 occurrences there).
+# "G" (tape C, Bunched Sold Trade; verified against the UTP specification; 0 occurrences in over 1.35 million tape C
+# prints inside the windows of all 60 tape C ledger records, 2026-12-01) and "T" (extended hours; 20 occurrences there).
 # docs/findings/print_eligibility_audit_2026-11-30.md. The frozen execution model (exec_model v1) reads its trades through
 # ``sgt.decision.intrabar.clean_trades``, whose single list reads every letter the same way on every tape; its own
 # specification says "price-setting conditions only". This function is that cleaning with the one per-tape correction

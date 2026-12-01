@@ -77,7 +77,7 @@ correction."
 |---|---|---|
 | What is it? | Bunched Sold Trade: tape C only (CTA has no "G"). In the UTP matrix it updates the consolidated high and low and updates the last sale only when it is the first or only eligible trade of the day: the same row as "Z", Sold (out of sequence) | UTP Data Feed Services Specification 4.1, sections 3.14.1 and 3.14.2 |
 | How does the frozen list read it? | It is not in the list, so such a print is kept as price-setting. ("Z", its out-of-sequence sibling, is in the list and is dropped.) | `intrabar.EXCLUDED_CONDITIONS` |
-| Does the model actually meet it? | **No occurrence.** Every print inside the model's window was read for all 60 ledger records in tape C stocks (read-only, counts only): 1,315,978 tape C prints, 0 carrying "G". One window (FCUV 2026-11-13) exceeded the page bound and was not read to its end | runner, 2026-12-01 |
+| Does the model actually meet it? | **No occurrence.** Every print inside the model's window was read for all 60 ledger records in tape C stocks (read-only, counts only): over 1.35 million tape C prints, 0 carrying "G". The one window that first exceeded the page bound (FCUV short, 2026-11-13) was then read to its end in ten-minute pieces: 159,452 prints, 0 carrying "G". All 60 windows are complete | runner, 2026-12-01 |
 | Is it relevant? | Not on the evidence: it has never been in the data the model read. It is documented here, pinned by a test as untouched, and NOT part of the correction | `tests/fast/test_print_rules.py` |
 
 Seen in the same count and equally outside this correction: "T" (extended hours) on 20 tape C prints inside those
@@ -109,3 +109,39 @@ nothing.
 
 Recommendation as put to him: A. It costs one extra computation on lines that are rare (1 of 67 so far, and that one would have been
 identical), it never alters a registered figure, and it turns a latent difference into a recorded one.
+
+## 6. The wiring of option A (2026-12-01): a parallel calculation, beside the ledger
+
+Its own change (`scripts/exec_parallel.py`, job `execparallel`, 21:29 ET on weekdays, after the ledger's 21:25 run).
+What the owner asked of it, and how each point is met:
+
+| Requirement | How |
+|---|---|
+| "Name the effective session before it begins" | `EFFECTIVE_FROM = "2026-12-03"`, written on 2026-12-01. Settled trades of earlier sessions are never touched (test). If the deploy were to slip past that session's open, the date is moved forward in a new commit before deploying; it is never set to a session that has begun |
+| "Preserve both cleaning-version identifiers and outputs" | every line carries `cleaning_frozen` ("exec_model v1 + intrabar.clean_trades (frozen; the authoritative figure)") and `cleaning_parallel` ("exec_model v1 + average-price-per-tape-v1 2026-12-01 (diagnostic only)"), with the whole model result under each |
+| "Compute the parallel result for eligible tape A/B records even when no relevant print occurs" | every settled trade in a tape A or B stock is computed twice, whether or not an average-price print was read; the line says how many such prints the calculations read |
+| "Distinguish identical, different, and not computed, with reasons" | `identical`; `different` with the fields that differ; `not computed` with why (tape C stock: not an eligible record; the tape could not be read; the official data could not be read; an error, by its type). The last three are tried again on a later night |
+| "Do not change sample membership, trading behavior, historical records, or registered decisions" | the step opens the ops database read-only, reads the ledger, and writes one file in its own folder (`reports/exec_parallel/`). The ledger script, the frozen model, the review code, the live loop and the nightly summary do not reference it (test) |
+
+Both results of a record are computed on the SAME night from the SAME fetched quotes and prints (fetched once, cleaned
+twice), so a difference between them can only come from the cleaning. The line also says whether tonight's frozen
+recomputation equals the line the ledger stored; if it does not, the tape or the row changed after the ledger wrote
+it, and the comparison of the two cleanings is still like for like.
+
+Its log line states counts only: settled trades covered, how many in tape A/B stocks (identical / different / not
+computed), how many in tape C stocks, how many to be tried again. A record that is to be tried again (tape unread,
+data unread or cut at its page bound, an error) makes the step exit as failed, so the existing failure text and the
+nightly digest show it; a tape C record is final and does not.
+
+Two cases a reader might otherwise misread (independent review, 2026-12-01):
+- **An incomplete tape is never "identical".** A window cut at its page bound, or a failed request, fails the frozen
+  side too (both read the same fetched rows): the record is "not computed" and is tried again.
+- **A tape the cleaning empties is "different".** If the frozen side has a result and the parallel side has no data,
+  the cleaning removed the prints the model needed; that is recorded as a difference with both outputs.
+
+Timing against the ledger (measured on the runner, 2026-12-01): the ledger's 21:25 job made 30 to 47 vendor requests on
+each of the last five sessions, 10 to 15 seconds at its own pace, so the 21:29 start does not overlap it. Were it ever
+to, a refused request becomes "no data" on either side and is tried again the next night; no figure can be wrong.
+
+What it is not: it is not the authoritative figure for any registered review; it does not correct "G", "T" or any
+letter but the average-price code; and a count of "identical" lines is evidence about those records only.
