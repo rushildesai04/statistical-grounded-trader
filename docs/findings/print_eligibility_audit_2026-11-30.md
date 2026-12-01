@@ -77,7 +77,7 @@ correction."
 |---|---|---|
 | What is it? | Bunched Sold Trade: tape C only (CTA has no "G"). In the UTP matrix it updates the consolidated high and low and updates the last sale only when it is the first or only eligible trade of the day: the same row as "Z", Sold (out of sequence) | UTP Data Feed Services Specification 4.1, sections 3.14.1 and 3.14.2 |
 | How does the frozen list read it? | It is not in the list, so such a print is kept as price-setting. ("Z", its out-of-sequence sibling, is in the list and is dropped.) | `intrabar.EXCLUDED_CONDITIONS` |
-| Does the model actually meet it? | **No occurrence.** Every print inside the model's window was read for all 60 ledger records in tape C stocks (read-only, counts only): 1,315,978 tape C prints, 0 carrying "G". One window (FCUV 2026-11-13) exceeded the page bound and was not read to its end | runner, 2026-12-01 |
+| Does the model actually meet it? | **No occurrence.** Every print inside the model's window was read for all 60 ledger records in tape C stocks (read-only, counts only): over 1.35 million tape C prints, 0 carrying "G". The one window that first exceeded the page bound (FCUV short, 2026-11-13) was then read to its end in ten-minute pieces: 159,452 prints, 0 carrying "G". All 60 windows are complete | runner, 2026-12-01 |
 | Is it relevant? | Not on the evidence: it has never been in the data the model read. It is documented here, pinned by a test as untouched, and NOT part of the correction | `tests/fast/test_print_rules.py` |
 
 Seen in the same count and equally outside this correction: "T" (extended hours) on 20 tape C prints inside those
