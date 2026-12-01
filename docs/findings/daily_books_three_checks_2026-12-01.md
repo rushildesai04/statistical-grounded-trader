@@ -56,7 +56,7 @@ is charged).
 |---|---|---|
 | The first, partial month | the book starts in cash and earns 0 until its first execution; the curve begins at that execution | `src/sgt/allocation/backtest.py:37-43`; `scripts/forward_paper.py:153-154` |
 | Which month-ends count | every month-end close on or after the first signal whose month is complete (a later trading day in another month exists), taken from the price data | `scripts/forward_paper.py:112-115` |
-| The job misses a month-end session | nothing is lost: month-ends come from the prices, not from when the job ran; the stored snapshots are append-only and are only CHECKED against the recomputation | `scripts/forward_paper.py:134-145` |
+| The job misses a month-end session | nothing is lost: month-ends come from the prices, not from when the job ran; the stored snapshots are append-only and are only CHECKED against the recomputation | `scripts/forward_paper.py:136-145` |
 
 Registration: "First signal 2026-10-30; first execution 2026-11-02; the forward window starts at that execution"
 (`prereg_forward_paper_2026-10-29.md:25`). Pinned by `tests/allocation/test_forward_paper.py:33` (the current month is
