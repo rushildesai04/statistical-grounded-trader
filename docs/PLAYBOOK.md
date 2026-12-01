@@ -1390,6 +1390,11 @@ night it cannot finish is texted and caught up on the next run.
   tape; on tapes A and B it is an average-price trade. 0 of 67 stored ledger records were affected; a parallel,
   diagnostic calculation with the per-tape reading runs beside the ledger for sessions from 2026-12-03 (the frozen
   figure stays authoritative). "G" (tape C) was verified and never occurs in the model's data.
+  Daily books, the three items left unverified on 11-22 (`daily_books_three_checks_2026-12-01.md`): the day's
+  one-minute bars are one exchange on a live-decided day and the full tape in the test and the catch-up, a difference
+  the registration declares (daily bars, cutoff and code are the same; how often it changed a decision is not
+  measured); the ETF forward test's weights have no look-ahead; a partial first month or a missed month-end changes
+  nothing, the forward result being the test's own calculation.
   **Feed recorder, first full session (2026-11-30): one figure outside its frozen tolerance; the recorder switched
   itself off.** Longest pass of the long book's loop 0.6 s against a 0.5 s limit; the other timing figures inside
   (1,523 of 1,523 passes on time, 0 late, 90th percentile 0.1 s); integrity inside (3,733 looks offered and written, 0
