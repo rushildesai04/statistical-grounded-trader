@@ -534,7 +534,7 @@ def test_the_entry_text_says_what_the_sources_said_at_the_alert(db):
         c.execute("UPDATE fade_trades SET ctx_news_own=0, ctx_news_earn=0, news_kind='NONE', st_n60=12 WHERE id=?", (fid,))
     sent = []
     assert lb.tick(db, feed(DAY), sent.append, now=at(14)) == 1
-    assert sent[0].endswith("\n\U0001F4F0 At the alert: no company news · StockTwits 12/hr\n"      # the link stays last
+    assert sent[0].endswith("\n\U0001F4F0 At the alert: no news in our feed · StockTwits 12/hr\n"      # the link stays last
                             "🔗 https://www.tradingview.com/chart/?symbol=ABCD")
     other = alert_row(db, "BARE")
     assert lb.tick(db, feed(DAY), sent.append, now=at(14, 15)) == 1 and other

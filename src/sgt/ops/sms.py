@@ -15,9 +15,15 @@ from email.utils import parsedate_to_datetime
 import httpx
 
 from sgt.core.secrets import get_secret
+from sgt.ops.sms_style import parts, units
 
 log = logging.getLogger(__name__)
-SMS_MAX = 1500
+TWILIO_UNITS = 1600                                # Twilio refuses a longer body (error 21617), counted in UTF-16 units
+BODY_UNITS = 1580                                  # what one message may hold before its (i/n) mark: close under the
+#                                                    limit, so a text that went as one message before still does; a
+#                                                    digest part with its mark (1,496 at most) is never split again
+MAX_PARTS = 4                                      # one text is never more than this many messages (bounded)
+CUT_NOTE = "\n… cut here: the rest is on the site"
 BODY_MAX = 200
 TIMEOUT_S = 10.0
 
@@ -29,6 +35,14 @@ class Inbound:
     sent_at: datetime
 
 
+class SmsError(RuntimeError):
+    """Twilio refused a message. ``status``: its HTTP status; ``sent``: parts of this text already delivered."""
+
+    def __init__(self, status: int, sent: int = 0) -> None:
+        super().__init__(f"twilio send HTTP {status}")
+        self.status, self.sent = int(status), int(sent)
+
+
 class Sms:
     def __init__(self, client: httpx.Client | None = None) -> None:
         sid = get_secret("twilio_account_sid")
@@ -38,9 +52,31 @@ class Sms:
                                          auth=(sid, get_secret("twilio_auth_token")), timeout=TIMEOUT_S)
 
     def send(self, text: str) -> None:
-        r = self._c.post("/Messages.json", data={"From": self.from_number, "To": self.owner, "Body": text[:SMS_MAX]})
-        if r.status_code >= 400:
-            raise RuntimeError(f"twilio send HTTP {r.status_code}")
+        """Send one text, in as many messages as its length needs (at most ``MAX_PARTS``).
+
+        2026-12-01: the body used to be cut at 1,500 CHARACTERS. Twilio counts UTF-16 units (a styled letter or an
+        emoji is two), so a long styled trade text was still over its 1,600 limit and was refused whole: four FADE
+        IN texts never arrived (three on 2026-11-27, BIAF on 2026-12-01; every delivered one was shorter). The
+        text is now split at line breaks by units, as the digest has been since 2026-11-09; nothing is dropped
+        below ``MAX_PARTS`` messages. Raises ``SmsError`` with the status and how many parts had gone out."""
+        chunks = parts(text, BODY_UNITS) or [text]       # an empty text is still posted (and refused), as before
+        if len(chunks) > MAX_PARTS:
+            log.warning("sms text of %d parts cut to %d", len(chunks), MAX_PARTS)
+            chunks = chunks[:MAX_PARTS]
+            last = chunks[-1]
+            while units(last + CUT_NOTE) > TWILIO_UNITS:
+                last = last[:-1]
+            chunks[-1] = last + CUT_NOTE
+        for k, body in enumerate(chunks):
+            try:
+                r = self._c.post("/Messages.json", data={"From": self.from_number, "To": self.owner, "Body": body})
+            except httpx.HTTPError as exc:
+                if k == 0:                         # nothing is out: the caller may try the whole text again
+                    raise
+                raise SmsError(0, sent=k) from exc  # review 2026-12-01: a network error after a delivered part must
+                #                                     say so too, or the retry texts that part twice (status 0 = none)
+            if r.status_code >= 400:
+                raise SmsError(r.status_code, sent=k)
 
     def inbound(self, since: datetime) -> list[Inbound]:
         """Owner -> runner messages dated on/after ``since``'s UTC day, oldest first."""

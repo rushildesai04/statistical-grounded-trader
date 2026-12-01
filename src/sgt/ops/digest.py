@@ -12,7 +12,7 @@ import pandas as pd
 from sgt.fast import fade, realism
 from sgt.ops import approvals
 from sgt.ops.book import fmt_targets
-from sgt.ops.sms_style import bold, italic
+from sgt.ops.sms_style import bold, italic, parts, units  # noqa: F401 - parts/units are used by callers of this module
 from sgt.ops.store import OpsStore
 
 # Audit 2026-11-15: the 15-name set's 15:50 decision crashed on 11-13 and the night's digest did not list it (its log
@@ -121,9 +121,7 @@ def clean(text: str) -> str:
     return text.translate(_CTRL)
 
 
-def units(text: str) -> int:
-    """SMS length as carriers count it in UCS-2: UTF-16 code units (emoji and styled letters are 2)."""
-    return len(text.encode("utf-16-le")) // 2
+# units() and parts() moved to sgt.ops.sms_style 2026-12-01 (every sender splits the same way); imported above.
 
 
 def dot(x: float) -> str:
@@ -649,31 +647,3 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     if broker:
         lines += ["", f"\U0001F3E6 {broker}"]
     return clean("\n".join(lines))
-
-
-def parts(text: str, limit: int = 1490) -> list[str]:
-    """Split at line breaks into parts of at most ``limit`` UTF-16 units, marked (i/n). Nothing is dropped (Sms.send
-    truncates at SMS_MAX, which cut the 11-09 digest); an over-long line is hard-wrapped. NEEDS YOU is in part 1."""
-    chunks: list[str] = []
-    cur = ""
-    for ln in text.split("\n"):
-        while units(ln) > limit:
-            if cur:
-                chunks.append(cur)
-                cur = ""
-            cut = limit
-            while units(ln[:cut]) > limit:               # styled letters / emoji are 2 units each
-                cut -= 1
-            chunks.append(ln[:cut])
-            ln = ln[cut:]
-        cand = f"{cur}\n{ln}" if cur else ln
-        if units(cand) > limit and cur:
-            chunks.append(cur)
-            cur = ln
-        else:
-            cur = cand
-    if cur:
-        chunks.append(cur)
-    if len(chunks) <= 1:
-        return chunks
-    return [f"({i}/{len(chunks)}) {c}" for i, c in enumerate(chunks, 1)]

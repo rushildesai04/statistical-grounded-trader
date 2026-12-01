@@ -579,6 +579,74 @@ top instead of the candle close was tested and is worse (-0.48% against -0.21%, 
 Classification of both losses: failed price move, with a data/timing component on the live path that is the known
 one-exchange limitation (owner, 2026-11-30: "confirmed examples of the existing market-data limitation").
 
+### 2026-12-01 (Tue): BIAF short, stopped (live estimate -21.1% before costs)
+
+A focused reconstruction (owner, 2026-12-01), from the alert rows, the decision record and the official tape
+(43,084 prints and 13,819 quotes, 10:00 to 10:32 ET, read whole). Times ET.
+
+| Step | Time | What |
+|---|---|---|
+| Alert (momentum) posted | 10:00:05 | received 10:00:16.5 (11.5 s; the channel's push) |
+| Sources read | 10:00:21 to 10:00:23 | vendor news feed: nothing; EDGAR: S-1/A 5.7 days old, 8-K today; a broker's stock-loan list: 150,000 shares, 90.9% a year (a list, not a locate); the other broker: not shortable |
+| Channel's own NEWS alert for the stock | 10:00:26 | its row refused (news rule); it does not touch the first alert's row, by design (below) |
+| Entry, inside the registered entry minute | 10:01:02.87 | estimate 2.04 = the one-exchange print of 10:01:01.4. Tape then: bid 2.00 x 100, ask 2.06; one second later bid 2.00 x 100, ask 2.01 x 900. 613 shares ($1,250) |
+| Path | | 2.31 at 10:02; 1.60 at 10:04 (the short +21.6% ahead); a 5-minute trading pause 10:05:07 to 10:10:07; about 1.80 until 10:22; 2.51 at 10:30 |
+| First official print at the stop (2.448) | 10:30:28.200 | 2.45, 300 shares; first on the one-exchange feed 10:30:28.336 |
+| Detected | 10:30:31.105 | 2.9 s after the first official crossing, on the feed's 2.47 print of 10:30:30.92. Ask then 2.49 x 500 |
+
+**The loss in parts (unrounded: entry 2.04, stop 2.448, estimated exit 2.47).** Movement to the stop -20.000%.
+Beyond the stop -1.078% (2.448 to 2.47: the market kept rising for the 2.9 s; average traded price in each second from
+10:30:28 to 10:30:32: 2.44, 2.47, 2.48, 2.47, 2.49). Together -21.078%, the price result. Costs, a MODEL and not an observation: 1.750% =
+modeled round-trip spread 1.250% + ASSUMED locate 0.5%. After costs -22.83% (about -$285). No double count: both
+prices are trade prints, and the modeled spread is the allowance for selling at the bid and buying at the ask. What
+the quotes showed: the bid was 0.5% to 2.0% under the entry print and the ask 1.0% over the exit print, 1.5% to 2.9%
+for the two sides, so the modeled 1.25% is at or below what this trade's quotes showed, not above it. The locate was
+never quoted; the list's indicated rate for one day (of 360) would be 0.25%.
+
+**Did the prices support the size?** Not at the displayed quote: 613 shares against 100 shown at the bid at the
+entry and 400 to 500 at the ask at the exit. The tape traded 224,000 shares in the entry minute and about 28,000 a
+second at 2.45 to 2.50 at the stop, so the size is small against trading, large against the top of the book. The
+execution model prices exactly this each night from the quotes.
+
+**The filing.** The flag "S-1/A" is a form type on file within 30 days; the bot does not read the filing. Read now:
+Amendment No. 1 (accepted 2026-11-25 16:00:59 ET) to the S-1 of 2026-11-20, file 333-300194: a RESALE registration.
+Selling stockholders may resell up to 999,673 shares issuable on warrants from a private placement of 2026-10-08;
+"We are not selling any Common Stock under this prospectus". A notice of effectiveness was posted 2026-11-30. The
+bot knew the flag before the entry (it was 5.7 days old). It is not a company sale, it did not become available
+that morning, and nothing shows it caused the rise. The texts overstated it; corrected (below).
+
+**Entry hypothesis and the evidence at the decision.** The fade: a small stock spiking on an alert with no company
+news gives the spike back within the hour. For it: a tested alert kind, nothing in the vendor's news feed, shares on
+a loan list. Against it, and held by the bot at the time: an 8-K (press release) accepted at 08:30 that morning,
+catalyst posts from 08:02 (a patent allowance), and the channel's news alert 36 s before the entry. The vendor's
+feed held no article for this company in 14 days, so "no news" was a blank in the feed, not a fact about the company.
+
+**Is that a recurring mechanism, and has it been tested?** Yes, three times, each on the relevant population:
+
+| Evidence the news rule does not use | Test | Result |
+|---|---|---|
+| The channel's own news alert before the entry | `prereg_fade_channel_news_2026-11-20`, one held-out run | FAIL as a gate: those fades made +3.27% (n 36); the code stays |
+| An 8-K since the previous close | `prereg_fade_filings_2026-11-05` | both gates FAIL: +0.79% (n 401) against +0.95% without; display only |
+| Catalyst posts while the feed is blank (AMIX 2026-11-10) | `prereg_fade_x_2026-11-08`, recorded forward | undecided: decides once at 60 per group; not read early |
+
+No new rule is proposed: the one untested route is already registered and running, and BIAF is one row in it.
+
+**Classification: strategy loss (a stop) with no eligibility, arithmetic or stop-detection defect.** It is a short
+of the registered cohort (from 2026-11-23; early look at 25 priced trades); the nightly ledger decides whether it is
+priced or carries an exclusion flag. Two REPORTING defects were found and fixed:
+
+- **The entry text never reached the phone.** `Sms.send` cut a body at 1,500 characters; the carrier limit of 1,600
+  counts a styled letter or an emoji as two. The four longest entry texts ever attempted were refused whole: NCPL,
+  XLAB and KIDZ on 2026-11-27, BIAF today. Each was listed in that night's digest as not delivered and was not acted
+  on. A text is now sent whole, in parts, and a refusal is recorded with its status.
+- **Wording.** The exit text appended "an offering was filed (S-1/A) in the last 30 days" to its "Why" line; the
+  entry text said "offering filed ... company selling shares"; both texts said "no company news". The price move
+  describes the result; a flag known at the entry does not explain it (owner: "a filing flag alone does not establish
+  causation"). The flag is now its own line, named for what it is, and the news label says "no news in our feed".
+
+The settled replay (20:40 ET) and the execution model (21:25 ET) write their own rows for this trade; they are in the
+midnight summary and are not restated here.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

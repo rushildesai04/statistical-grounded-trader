@@ -420,7 +420,7 @@ def test_approval_text_has_confidence_reason_tape_risk_payoff_record_and_borrow(
         "🔗 https://www.tradingview.com/chart/?symbol=XYZ"]
     quiet = {"news_any": False, "news_own": False, "news_earn": False, "news_n": 0, "headline": None}
     clean = fade.ask_text("XYZ", "resumed", 4.2, 5000.0, {"news": quiet}, "")
-    assert f"🎲 Past win rate {bold('58%')} · no company news" in clean and "📰" not in clean
+    assert f"🎲 Past win rate {bold('58%')} · no news in our feed" in clean and "📰" not in clean
     assert "sure" not in clean and "sure" not in body          # owner 2026-11-10: no "X% sure" in trade texts
     bare = fade.ask_text("XYZ", "news", None, 5000.0, {}, "")
     assert "📣 news\n" in bare and "🏦 borrow unknown" in bare and "stop +20%" in bare
@@ -561,9 +561,9 @@ def test_live_bars_feed_the_chart_read_and_tolerate_junk():
 def test_time_of_day_history_line_by_entry_window():
     ctx = {"news": {"news_any": 0, "news_own": 0, "news_earn": 0}}
     t = fade.ask_text("ABCD", "volume_spike", 4.0, 5000, ctx, "", at=datetime(2026, 11, 5, 15, 30, tzinfo=timezone.utc))
-    assert f"🎲 Past win rate {bold('57%')} · no company news, before 11:00 ET" in t  # v2 (A2)
+    assert f"🎲 Past win rate {bold('57%')} · no news in our feed, before 11:00 ET" in t  # v2 (A2)
     t = fade.ask_text("ABCD", "volume_spike", 4.0, 5000, ctx, "", at=datetime(2026, 11, 5, 19, 30, tzinfo=timezone.utc))
-    assert f"🎲 Past win rate {bold('65%')} · no company news, after 14:00 ET" in t
+    assert f"🎲 Past win rate {bold('65%')} · no news in our feed, after 14:00 ET" in t
     raya = {"news": {"news_any": 1, "news_own": 1, "news_earn": 0}}                  # RAYA / STAK / SERV 2026-11-06
     t = fade.ask_text("RAYA", "news", 1.52, 5000, raya, "", at=datetime(2026, 11, 6, 14, 39, tzinfo=timezone.utc))
     assert f"🎲 Past win rate {bold('53%')} · company news today, before 11:00 ET" in t
