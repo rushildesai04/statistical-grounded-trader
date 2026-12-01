@@ -27,6 +27,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sgt.fast import ssr_limit as sl  # noqa: E402
+from sgt.fast import ssr_limit_walk as walk  # noqa: E402
 
 MAX_BYTES = 200_000_000                      # the raw file, bounded
 FIXED_USD = 5_000.0                          # Amendment 3: the fixed research size, dollars per event
@@ -165,7 +166,7 @@ OPS_DB = "reports/ops/ops.db"
 LOCATE_NOTE = "locate assumed 0.5%, applied at the read (Amendment 2); every figure here is gross"
 
 
-def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
+def candidates(ev: pd.DataFrame, got: pd.DataFrame, why: dict | None = None) -> list[dict]:
     """The forward record's events from COHORT_FROM that have a stored receipt time, in the order they were decided
     (the later of the receipt and the tested minute's start), each once per stock and session. Events received more
     than five minutes after posting are not events at that timing (the baseline's rule)."""
@@ -176,11 +177,15 @@ def candidates(ev: pd.DataFrame, got: pd.DataFrame) -> list[dict]:
     got = got.sort_values("created_at").drop_duplicates(["symbol", "posted_at"])
     ev = ev.merge(got, on=["symbol", "posted_at"], how="left")
     out = []
+    why = {} if why is None else why          # for every usable event that is NOT a candidate: the rule that left it out
+    for r in ev[ev.created_at.isna()].itertuples(index=False):
+        why[walk.key(r.symbol, str(r.session))] = walk.NO_RECEIPT
     for r in ev[ev.created_at.notna()].itertuples(index=False):
         posted = pd.Timestamp(r.posted_at)
         received = pd.to_datetime(r.created_at, utc=True)
         decided = max(received, pd.Timestamp(fade.entry_start(posted.to_pydatetime())))
         if decided - posted > pd.Timedelta(fade.MAX_ENTRY_DELAY):
+            why[walk.key(r.symbol, str(r.session))] = walk.RECEIVED_LATE
             continue
         w = getattr(r, "weight", None)
         out.append({"symbol": r.symbol, "session": str(r.session), "alert_type": r.alert_type, "posted_at": posted,
@@ -318,24 +323,26 @@ def sealed_rows(path: Path = SEALED) -> dict[tuple[str, str], dict]:
     for ln in path.read_text().splitlines():
         try:
             r = json.loads(ln)
-            out[(r["symbol"], r["session"])] = {"status": r["status"], "decided_at": r.get("decided_at")}
+            out[(r["symbol"], r["session"])] = {"status": r["status"], "decided_at": r.get("decided_at"),
+                                                "written_at": r.get("written_at")}
         except (ValueError, KeyError, TypeError):
             continue
     return out
 
 
-def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = None) -> dict:
+def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = None, hist: dict | None = None) -> dict:
     """Walk the candidates in order; the first SAMPLE_N members are the sample. An event is written once it is
     measured; one that is "not measured (data)" is written as such and tried again on a later night. The walk stops
     at an event whose membership cannot be decided tonight: the order of the sample is never guessed."""
-    have, n, counts = sealed_rows(path), 0, {"written": 0, "not_measured": 0, "arrived_late": 0, "undetermined": None}
+    have, n, counts = sealed_rows(path), 0, {"written": 0, "not_measured": 0, "arrived_late": 0, "selector_review": 0,
+                                             "undetermined": None}
     # Where the walk has already been: the latest (decision time, symbol) it has written a line for. An event that
     # turns up among the candidates LATER with an earlier place (its bars or its receipt were stored after the walk
     # passed) is never slipped into the sample: it is recorded once as "arrived late", named at the read, and the
     # sample stays the events the walk met in order (owner 2026-11-30: no silent reordering, and no event admitted
     # on information that became available afterwards).
-    passed = [(pd.to_datetime(v["decided_at"], utc=True), k[0]) for k, v in have.items() if v.get("decided_at")]
-    frontier = max(passed) if passed else None
+    passed = [(pd.to_datetime(v["decided_at"], utc=True), k[0], v.get("written_at") or "") for k, v in have.items() if v.get("decided_at")]
+    frontier = max(passed)[:2] if passed else None
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = now or pd.Timestamp.now(tz="UTC").isoformat()
 
@@ -351,9 +358,13 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
         if was in (NOT_IN_SAMPLE, LATE):              # decided on an earlier night, from that night's finished data
             continue
         if was is None and frontier is not None and (e["decided_at"], e["symbol"]) < frontier:
+            # When did the walk first write a line beyond this event's place? Then: why was the event not there?
+            beyond = sorted(w for d, sym, w in passed if w and (d, sym) > (e["decided_at"], e["symbol"]))
+            cause = walk.classify(e, beyond[0] if beyond else None, hist or {})
             write({"variant": sl.VARIANT, "symbol": e["symbol"], "session": e["session"], "decided_at": e["decided_at"],
-                   "status": LATE, "why": "not among the candidates when the walk passed its place"})
+                   "status": LATE, **cause})
             counts["arrived_late"] += 1
+            counts["selector_review"] += cause["cause"] == walk.DEFECT
             continue
         why: dict = {}
         if was != "measured":
@@ -375,10 +386,35 @@ def nightly(api, cands: list[dict], ops, path: Path = SEALED, now: str | None = 
     return counts
 
 
+SEEN = Path("reports/ssr_limit/candidates.jsonl")     # what each night's step could see: keys and data states, no outcome
+
+
+def seen_lines(path: Path = SEEN) -> list:
+    if not path.exists() or path.stat().st_size > SEALED_MAX_BYTES:
+        return []
+    out = []
+    for ln in path.read_text().splitlines():
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return out
+
+
+def remember(snap: dict, path: Path = SEEN) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a") as fh:
+        fh.write(json.dumps(snap, default=_plain) + "\n")
+
+
 def line(c: dict) -> str:
     """The step's whole public output: counts. No symbol's price, no fill, no count of fills, no result."""
     wait = f"; stopped at {c['undetermined']}: its place in the sample could not be decided tonight (data)" if c["undetermined"] else ""
     late = f"; {c['arrived_late']} arrived after the walk had passed their place (recorded, not in the sample)" if c.get("arrived_late") else ""
+    if c.get("selector_review"):
+        late += (f"; ⚠️ {c['selector_review']} of them may have been MISSED BY THE SELECTOR (nothing shows the data was late): "
+                 "needs review; the sample was not changed")
     return (f"sealed variant {sl.VARIANT}: {c['in_sample_so_far']} of {SAMPLE_N} events in the sample so far; "
             f"{c['written']} measured tonight, {c['not_measured']} not measured (data){late}{wait}. Sealed until the "
             f"{SAMPLE_N}th event or 2027-02-26.")
@@ -423,20 +459,29 @@ def run_nightly() -> int:
     ops = sqlite3.connect(f"file:{OPS_DB}?mode=ro", uri=True)
     store = ParquetBarStore("data/alpaca")
     with contextlib.redirect_stdout(sys.stderr):                     # the research loaders print their own counts
-        ev = forward_events(load_alerts(DB, CHANNEL), store, last_complete_session(datetime.now(ZoneInfo("America/New_York"))),
-                            fill_bars=False)
-        ev = ev[ev.status == "ok"].reset_index(drop=True)
+        through = last_complete_session(datetime.now(ZoneInfo("America/New_York")))
+        ev_all = forward_events(load_alerts(DB, CHANNEL), store, through, fill_bars=False)
+        ev = ev_all[ev_all.status == "ok"].reset_index(drop=True)
         ev = ev.assign(tested_net=score(ev, store).net.to_numpy())
     # The weight, with the time the decision record wrote it (its "pending" line): a fact recorded at the time. A row
     # whose weight has no such line keeps the weight and no stamp, and is then not confirmed as recorded in time.
+    cohort = ev_all[ev_all.session.astype(str) >= COHORT_FROM]
+    not_ok = {walk.key(r.symbol, str(r.session)): str(r.status) for r in cohort[cohort.status != "ok"].itertuples(index=False)}
     got = pd.read_sql("SELECT f.symbol, f.posted_at, f.created_at, f.ib_avail, f.weight, "
                       "(SELECT MIN(d.at) FROM decisions d WHERE d.book='short' AND d.ref=f.id AND d.state_to='pending' "
                       " AND d.facts LIKE '%\"weight\"%') AS weight_at FROM fade_trades f", ops)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
+    excluded: dict = {}
+    cands = candidates(ev, got, excluded)
+    is_cand = {walk.key(e["symbol"], e["session"]) for e in cands}
+    for r in cohort[cohort.status == "ok"].itertuples(index=False):        # usable, not a candidate, and no rule said why
+        excluded.setdefault(walk.key(r.symbol, str(r.session)), walk.UNEXPLAINED) if walk.key(r.symbol, str(r.session)) not in is_cand else None
+    stamp = pd.Timestamp.now(tz="UTC").isoformat()
     with httpx.Client(base_url=el.BASE, headers=h, timeout=el.TIMEOUT) as client:
-        c = nightly(Api(client), candidates(ev, got), ops)
+        c = nightly(Api(client), cands, ops, now=stamp, hist=walk.history(seen_lines()))
+    remember(walk.snapshot(stamp, str(through), cands, not_ok, excluded))       # after the walk: tonight is not its own evidence
     print(line(c))
-    return 1 if c["not_measured"] or c["undetermined"] else 0
+    return 1 if c["not_measured"] or c["undetermined"] or c["selector_review"] else 0
 
 
 def main(argv: list[str] | None = None) -> int:
