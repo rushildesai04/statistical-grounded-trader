@@ -83,6 +83,8 @@ def test_today_lines_dollars_and_header_total(db):
     nav_row(db, "megacap", "2026-11-09", 101_000, 0.01, {"META": -.25, "MSFT": -.25})
     live_decision("megacap_forward", "2026-11-06", {"META": -1})          # both days decided live: a backed book
     live_decision("megacap_forward", "2026-11-09", {"META": -1, "MSFT": -1})
+    for session in ("2026-11-06", "2026-11-09"):                          # ... and applied (the book step's mark)
+        db.set_flag(f"done:megacap:{session}", "1")
     nav_row(db, "etf:B_6040", "2026-11-09", 100_500, 0.005, {"SPY": .6, "IEF": .4})
     nav_row(db, "etf:F2_6040_trend", "2026-11-06", 99_000, -0.01, {"SPY": .6, "SHY": .4})
     text = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])

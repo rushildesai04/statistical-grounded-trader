@@ -6,13 +6,24 @@ Usage:
     python scripts/forward_paper.py refresh     # download prices + Alpaca cross-check
     python scripts/forward_paper.py snapshot    # record this month's target weights (append-only)
     python scripts/forward_paper.py evaluate    # NAV / return / drawdown vs B, decision status
+
+Data gate (2026-12-02, owner): ``refresh`` records whether tonight's prices passed (downloaded whole, cross-check run,
+no symbol halted) in reports/forward/data_status.json. While they have not, ``snapshot`` evaluates NO new signal and
+``evaluate`` reports nothing (the prereg: a failed cross-check "halts evaluation until resolved"). That is all the
+gate does: it never writes a weight, so it neither flattens a sleeve nor renews one. The sleeves keep the weights
+they hold (the registered mechanics between rebalances), the month's rebalance is recorded as PENDING with the reason
+and the first night it was refused (reports/forward/pending.json; the nightly report counts the sessions), and every
+night's job tries again. On 2026-12-01 the December snapshot was written minutes after SHY failed its cross-check.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -32,6 +43,9 @@ NAV0 = 100_000.0
 MIN_CORR = 0.99
 PRICES = Path("data/etf_yf/adj_close_forward.parquet")
 OUT = Path("reports/forward")
+STATUS_NAME = "data_status.json"       # in OUT: tonight's data gate, written by every refresh (also a failed one)
+PENDING_NAME = "pending.json"          # in OUT: a month's rebalance that is due and has no snapshot, with the reason
+DOWNLOAD_TRIES, DOWNLOAD_WAIT = 3, 20.0
 SLEEVES = {  # name -> (universe incl. cash, strategy)
     "F1_dual_momentum": (SYMBOLS, dual_momentum_top3),
     "F2_6040_trend": (["SPY", "IEF", CASH], sixty_forty_trend),
@@ -45,19 +59,71 @@ def load_prices() -> pd.DataFrame:
     return pd.read_parquet(PRICES)
 
 
-def refresh() -> int:
+def _write(path: Path, rec: dict) -> None:
+    """Whole or not at all: a reader never sees half a status file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(rec, indent=2))
+    os.replace(tmp, path)
+
+
+def write_status(ok: bool, reason: str, halted: list[str], through: str | None) -> None:
+    _write(OUT / STATUS_NAME, {"ok": ok, "reason": reason, "halted": halted, "prices_through": through,
+                    "checked_at": datetime.now(timezone.utc).isoformat()})
+
+
+def data_problem(px: pd.DataFrame | None = None) -> str | None:
+    """Why tonight's prices may not be used for a signal or an evaluation, or None when they passed. Fail closed:
+    no status on record, an unreadable one, a failed one, or one that describes other prices than the file holds."""
+    try:
+        st = json.loads((OUT / STATUS_NAME).read_text())
+    except (OSError, ValueError):
+        return "no data check on record"
+    if not st.get("ok"):
+        return str(st.get("reason") or "data check failed")
+    if px is not None and st.get("prices_through") != str(px.index[-1].date()):
+        return f"the data check covers prices through {st.get('prices_through')}, the file holds {px.index[-1].date()}"
+    return None
+
+
+def download(sleep=time.sleep) -> pd.DataFrame | None:
+    """The price download, tried DOWNLOAD_TRIES times. None when every try came back empty, partial or raised."""
     import yfinance as yf
 
-    raw = yf.download(SYMBOLS, start="2000-01-01", auto_adjust=True, progress=False, threads=False,
-                      timeout=30)["Close"]
-    if raw is None or raw.empty or set(SYMBOLS) - set(raw.columns):
+    for k in range(DOWNLOAD_TRIES):
+        try:
+            raw = yf.download(SYMBOLS, start="2000-01-01", auto_adjust=True, progress=False, threads=False,
+                              timeout=30)["Close"]
+            if raw is not None and not raw.empty and not set(SYMBOLS) - set(raw.columns):
+                return raw
+            print(f"price download try {k + 1}: no / partial data")
+        except Exception as exc:  # noqa: BLE001 - tried again, then reported and recorded as a failed data check
+            print(f"price download try {k + 1} failed: {type(exc).__name__}")
+        if k + 1 < DOWNLOAD_TRIES:
+            sleep(DOWNLOAD_WAIT)
+    return None
+
+
+def refresh() -> int:
+    raw = download()
+    if raw is None:
+        write_status(False, "price download returned no / partial data", [], None)
         raise SystemExit("yfinance returned no/partial data; prices NOT updated")
     raw.index = pd.to_datetime(raw.index).tz_localize(None)
     raw = raw[SYMBOLS].dropna(how="all")
+    through = str(raw.index[-1].date())
+    # Until the cross-check below has passed, these prices are not validated: a run killed after the write must not
+    # leave last night's "ok" standing over tonight's file.
+    write_status(False, "cross-check did not finish", [], through)
     PRICES.parent.mkdir(parents=True, exist_ok=True)
     raw.to_parquet(PRICES)
     print(f"prices: {raw.index[0].date()} .. {raw.index[-1].date()} -> {PRICES}")
-    bad = cross_check(raw)
+    try:
+        bad = cross_check(raw)
+    except Exception as exc:
+        write_status(False, f"cross-check could not run ({type(exc).__name__})", [], through)
+        raise
+    write_status(not bad, f"cross-check halted on {', '.join(bad)}" if bad else "ok", bad, through)
     return 1 if bad else 0
 
 
@@ -115,8 +181,45 @@ def completed_signals(px: pd.DataFrame) -> list[pd.Timestamp]:
     return [t for t in month_ends(idx) if t >= FIRST_SIGNAL and (idx > t).any() and idx[idx > t][0].month != t.month]
 
 
-def snapshot() -> int:
+def due_month(today: date) -> str | None:
+    """The month whose rebalance is due and has no snapshot: this month, once its first session has come (the prereg
+    executes at the first trading day's close). By the calendar, not by the price file: a failed download must not
+    hide a rebalance that is due. None before the first forward month."""
+    from sgt.intraday.calendar import default_calendar
+
+    cal = default_calendar()
+    first = next((date(today.year, today.month, k) for k in range(1, today.day + 1)
+                  if cal.is_session(date(today.year, today.month, k))), None)
+    month = f"{today:%Y-%m}"
+    if first is None or pd.Timestamp(today) <= FIRST_SIGNAL or (OUT / f"{month}.json").exists():
+        return None
+    return month
+
+
+def note_pending(today: date, why: str) -> None:
+    """Record (once: the first night stays) that the due month's rebalance has no snapshot, or clear the record."""
+    month = due_month(today)
+    if month is None:
+        (OUT / PENDING_NAME).unlink(missing_ok=True)
+        return
+    try:
+        old = json.loads((OUT / PENDING_NAME).read_text())
+    except (OSError, ValueError):
+        old = {}
+    since = old.get("since") if old.get("month") == month else str(today)
+    _write(OUT / PENDING_NAME, {"month": month, "since": since, "reason": why, "checked_at": datetime.now(timezone.utc).isoformat()})
+    print(f"REBALANCE PENDING for {month} since {since}: {why}. The sleeves keep the weights they hold; "
+          "tomorrow night's job tries again.")
+
+
+def snapshot(today: date | None = None) -> int:
+    today = today or datetime.now(ZoneInfo("America/New_York")).date()
     px = load_prices()
+    why = data_problem(px)
+    if why:
+        print(f"NO NEW SIGNAL: {why}. No snapshot is written from prices that did not pass the data check.")
+        note_pending(today, why)
+        return 0                      # the failed refresh was already logged and texted; this step did its job
     sigs = completed_signals(px)
     if not sigs:
         print("no completed month-end signal yet (first is 2026-10-30)")
@@ -128,8 +231,9 @@ def snapshot() -> int:
             continue  # append-only
         rec = {"signal_date": str(t.date()), "written_at": datetime.now(timezone.utc).isoformat(),
                "weights": target_weights(px, t)}
-        path.write_text(json.dumps(rec, indent=2))
+        _write(path, rec)
         print(f"wrote {path}: {rec['weights']}")
+    note_pending(today, "the month-end signal is not complete in the price file")
     return 0
 
 
@@ -173,6 +277,10 @@ def tom_forward(px: pd.DataFrame) -> pd.DataFrame:
 
 def evaluate() -> int:
     px = load_prices()
+    why = data_problem(px)
+    if why:        # prereg: a failed cross-check "halts evaluation until resolved (reported, never substituted)"
+        print(f"EVALUATION NOT REPORTED: {why}.")
+        return 0
     tom = tom_forward(px)
     print(f"turn-of-month forward (A3): {len(tom)} windows" +
           (f", mean net {tom.net.mean():+.3%}, cumulative {float((1 + tom.net).prod() - 1):+.2%}" if len(tom) else ""))

@@ -44,6 +44,11 @@ def decision(folder, d: date, positions, *, mode="realtime", at=(15, 50, 20), da
     return p / f"{d}.json"
 
 
+def applied(db, strategy, d: date):
+    """The book step's own mark that the decision of ``d`` was written to the book (sms_control.mark_done)."""
+    db.set_flag(f"done:{strategy}:{d}", "1")
+
+
 def test_the_void_minute_is_the_registered_one_everywhere():
     assert mb.VOID_AFTER == live.VOID_AFTER == sc.MODEL_VOID_AFTER
 
@@ -80,14 +85,19 @@ def test_2026_12_01_as_it_happened_the_15_name_and_long_call_books_are_named(db)
     nav(db, "megacap_ext", TUE, {"AMD": 0.0923, "JPM": 0.25, "LLY": 0.25, "WMT": -0.25})
     nav(db, "megacap_long", TUE, {"AMD": 0.0476, "JPM": 0.0476, "LLY": 0.0476, "MSFT": 0.0476})
     nav(db, "megacap_overlay", TUE, {"AAPL": 0.1667})                          # not a one-day call book: never flagged
+    assert mb.unbacked(db, "megacap", TUE) == "the 12-01 decision was valid but was not applied to the book " \
+                                               "(book step did not run)"         # 2026-12-02: no "done" mark yet
+    applied(db, "megacap", TUE)                                                # as the runner's 15:50 step marked it
     assert mb.unbacked(db, "megacap", TUE) is None
     assert mb.unbacked(db, "megacap_ext", TUE) == "no live decision 12-01"
     assert mb.unbacked(db, "megacap_long", TUE) == "no live decision 12-01"     # needs BOTH sets live
     assert mb.unbacked(db, "megacap_overlay", TUE) is None and mb.unbacked(db, "tom", TUE) is None
     lines = mb.open_problems(db, TUE)
-    assert len(lines) == 2 and lines[0].startswith("megacap_ext still holds AMD long 9%, JPM long 25%, LLY long 25%, "
-                                                    "WMT short 25%: no live decision 12-01; carried into the next")
-    assert all(x.endswith("not a model call") for x in lines)
+    assert len(lines) == 2 and lines[0].startswith("megacap_ext holds AMD long 9%, JPM long 25%, LLY long 25%, "
+                                                    "WMT short 25% after the 12-01 close: no live decision 12-01. "
+                                                    "Unintended exposure $59,230 long, $25,000 short (paper); "
+                                                    "nothing closes it before the book's next closing run")
+    assert all(x.endswith("its return is not a model call") for x in lines)
     # the return of the NEXT session is the one made on those calls
     assert mb.carried(db, "megacap_ext", WED) == "no live decision 12-01" and mb.carried(db, "megacap", WED) is None
     assert mb.carried(db, "megacap_ext", TUE) is None                          # 12-01 itself: the 11-30 calls' own day
@@ -107,6 +117,7 @@ def test_a_closing_order_written_at_1550_counts_before_the_evening_mark(db):
 def test_a_name_held_against_a_live_decision_is_named_and_a_rejected_name_is_not(db):
     decision("megacap_ext/decisions", TUE, {"AMD": 1, "JPM": 0, "WMT": 1, "LLY": -1, "COST": 1})
     nav(db, "megacap_ext", TUE, {"AMD": 0.1, "JPM": 0.25, "WMT": -0.25, "LLY": -0.2})   # COST called, not held: sizing
+    applied(db, "megacap_ext", TUE)
     assert mb.unbacked(db, "megacap_ext", TUE) == "JPM, WMT held against the 12-01 decision"
     nav(db, "megacap", TUE, {})
     assert mb.unbacked(db, "megacap", TUE) is None                              # holds nothing: nothing to back
@@ -120,6 +131,7 @@ def test_the_return_after_a_weekend_is_checked_against_fridays_decision(db):
 
 def test_the_digest_labels_the_return_and_names_the_book_and_the_summary_labels_it_too(db, monkeypatch):
     decision("megacap_forward/decisions", TUE, {"MSFT": 1})
+    applied(db, "megacap", TUE)
     nav(db, "megacap", TUE, {"MSFT": 0.25})
     nav(db, "megacap_ext", TUE, {"AMD": 0.1})
     nav(db, "megacap_long", TUE, {"AMD": 0.05, "MSFT": 0.05})
@@ -133,7 +145,7 @@ def test_the_digest_labels_the_return_and_names_the_book_and_the_summary_labels_
     assert total["long calls"] == pytest.approx(100_300 - 100_300 / 1.003)      # the book moved: its dollars stay counted
     # no decision on 12-02 either: after tonight's close the three books are named in the "needs you" block
     needs = digest.lifecycle_needs(db, WED, True)
-    assert [x.split(" still holds")[0] for x in needs] == ["megacap", "megacap_ext", "megacap_long"]
+    assert [x.split(" holds")[0] for x in needs] == ["megacap", "megacap_ext", "megacap_long"]
     assert digest.lifecycle_needs(db, WED, False) == []                         # a closed day: nothing to check
     monkeypatch.setattr(summary, "fade_day", lambda *_: {"n": 0, "usd": 0.0})
     monkeypatch.setattr(summary, "long_day", lambda *_: {"n": 0, "usd": 0.0})

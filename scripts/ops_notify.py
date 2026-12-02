@@ -59,10 +59,17 @@ JOBS = {
                        "at 08:15 tomorrow."),
     # 2026-12-02: the old second sentence said "positions stay as they were". They do not: a book with no live
     # decision today closes what it holds at today's close (owner 2026-11-16), and texts that separately.
-    "megacaplive": ("live model calls (15:50)", "Today's model trades did not go in. A model book with no decision "
-                                                "today closes what it holds at today's close."),
+    # 2026-12-02 (second change that day): a book step that raises is now retried until the close, so "did not go
+    # in" was too strong for a step of this job failing. What is left failing gets its own text with the names.
+    "megacaplive": ("live model calls (15:50)", "A step of today's model run failed. A model book with no decision "
+                                                "today closes what it holds at today's close; a valid decision whose "
+                                                "book step fails is retried until the close, and a separate text "
+                                                "names anything left undone."),
     "megacaphalf": ("half-day close of the model books (12:50)",
                     "On a half day the model books may still hold yesterday's calls; on a full day nothing is affected."),
+    "lifecycle": ("post-close check of the model books",
+                  "The check that every model book's holdings are backed by today's decision did not finish, or its "
+                  "text did not go out. Tonight's report repeats the check."),
     "execledger": ("execution model ledger",
                    "Today's trades were not re-priced at real quotes tonight; it tries again tomorrow. No trade is affected."),
     "execparallel": ("parallel average-price cleaning (a diagnostic beside the execution ledger)",
