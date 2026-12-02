@@ -8,7 +8,7 @@ if [ "$(id -u)" = "0" ]; then
   exec setpriv --reuid=sgt --regid=sgt --init-groups "$0" "$@"
 fi
 cd "${SGT_HOME:?}"
-mkdir -p reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
+mkdir -p reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
   log="$1"; shift
@@ -20,6 +20,11 @@ run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
       >> "$log" 2>&1 || echo "!!! alert failed" >> "$log"
   fi
   return "$rc"
+}
+
+optstep() {  # optstep <step>: one step of the options data recorder; logged like run(), never texted, never fails the job
+  { echo "=== $(date '+%F %T %Z') python /app/scripts/options_recorder.py $1"
+    python /app/scripts/options_recorder.py "$1" || echo "!!! exit $?"; } >> reports/options_recorder/run.log 2>&1
 }
 
 if [ "${1:-}" = "job" ]; then
@@ -63,6 +68,13 @@ if [ "${1:-}" = "job" ]; then
     # 2026-12-02: after the close (16:05; 13:05 on a half day), text once when a model book holds calls that no
     # applied live decision of the day backs, with the dollars held. Report only: it closes nothing.
     lifecycle) run reports/ops/run.log python /app/scripts/sms_control.py lifecycle ;;
+    # Options data recorder (2026-12-02; docs/findings/options_arm_plan_2026-12-02.md, Stage 2): feasibility and data
+    # quality only, GET requests, no order, no option price kept. Like the SMS poll it never texts: a failed step is
+    # logged ("!!! exit") and listed by the nightly report, which reads every reports/*/run.log. A file named OFF in
+    # reports/options_recorder stops it at the next run.
+    optprepare) optstep prepare ;;
+    optcapture) optstep capture ;;
+    optafter)   optstep after ;;
     megacapext) run reports/megacap_ext/run.log python /app/scripts/megacap_forward.py auto --set ext
                run reports/ops/run.log python /app/scripts/sms_control.py megacapext ;;
     etf)       run reports/forward/run.log python /app/scripts/forward_paper.py refresh || true

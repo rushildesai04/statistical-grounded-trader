@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ops_notify  # noqa: E402
 
-SILENT = {"sms"}        # the per-minute SMS poll never pages by design (entrypoint.sh comment); it logs to poll.log
+# Jobs that never page by design (entrypoint.sh comments): the per-minute SMS poll (poll.log), and the options data
+# recorder's three steps, whose failures are listed by the nightly report from reports/options_recorder/run.log.
+SILENT = {"sms", "optprepare", "optcapture", "optafter"}
 
 
 def cron_jobs() -> set[str]:
@@ -131,3 +133,36 @@ def test_the_training_failure_text_says_what_happens_to_the_books():
 
     what, effect = ops_notify.JOBS["megacapretrain"]
     assert "closes what it holds" in effect and "tried again" in effect and "may have no models" not in effect
+
+
+# --- 2026-12-02: the options data recorder ------------------------------------------------------------------------------
+
+def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(tmp_path):
+    import os
+    import subprocess
+
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    for when, job in (("40 15", "optprepare"), ("55 15", "optcapture"), ("20 16", "optafter"),
+                      ("40 12", "optprepare"), ("55 12", "optcapture"), ("20 13", "optafter")):
+        assert f"{when} * * 1-5  /app/deploy/entrypoint.sh job {job}" in cron
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *capture*) exit 3 ;; esac\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    for job in ("optprepare", "optcapture", "optafter"):
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", job], env=env, capture_output=True,
+                           text=True, timeout=30)
+        assert r.returncode == 0, r.stderr                                  # a failed step never fails or pages
+    assert calls.read_text().splitlines() == ["/app/scripts/options_recorder.py prepare",
+                                              "/app/scripts/options_recorder.py capture",
+                                              "/app/scripts/options_recorder.py after"]      # no ops_notify call
+    log = (home / "reports/options_recorder/run.log").read_text()
+    assert log.count("=== ") == 3 and log.count("!!! exit 3") == 1
+    from datetime import datetime
+
+    from sgt.ops import digest
+    fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
+    assert len(fails) == 1 and fails[0].startswith("options recorder ")     # the nightly report names it
