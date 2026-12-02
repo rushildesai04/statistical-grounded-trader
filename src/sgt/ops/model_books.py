@@ -5,9 +5,13 @@ A daily-model call is held close(t) -> close(t+1) and is not a position unless t
 checked it afterwards, so a path that skipped the step (11-13: a crashed decision; 12-01: a guard on the month's model
 file) left the book holding expired calls and the next session's return read like a model result.
 
-This module only READS and REPORTS: it writes no order and decides no liquidation. It answers, for a book and a
-session, "is what the book holds after that close backed by a valid live decision of that session?", so the nightly
-digest can name a book that carries expired calls, and both reports can label the return made on them.
+This module writes no order and decides no liquidation. It answers, for a book and a session, "is what the book holds
+after that close backed by a valid live decision of that session, and was that decision applied to the book?", so the
+reports can name a book that carries expired calls and label the return made on them.
+
+2026-12-02 (owner): a valid decision does not count as applied until its book orders are written. The book steps
+(scripts/sms_control.py) record what they did per book and session (``record``): applied, closed, or failed. A live
+decision with no "done" mark is reported as not applied, with the dollars held.
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sgt.intraday.calendar import default_calendar
-from sgt.ops.store import OpsStore
+from sgt.ops.store import OpsStore, utcnow
 
 ET = ZoneInfo("America/New_York")
 VOID_AFTER = (15, 55)       # = sgt.megacap.live.VOID_AFTER (a test pins the two together)
@@ -28,6 +32,26 @@ BOOKS: dict[str, tuple[str, ...]] = {
     "megacap_ext": ("megacap_ext/decisions",),
     "megacap_long": ("megacap_forward/decisions", "megacap_ext/decisions"),
 }
+
+
+APPLIED = "applied"              # a valid live decision and its book orders are written
+CLOSED = "closed"                # no valid live decision: what the book held is closed at that session's close
+FAILED = "book_step_failed"      # the book step raised on every try inside the live slot; the detail says what was done
+
+
+def record(db: OpsStore, strategy: str, session: date, state: str, detail: str = "") -> None:
+    """What the live-slot book step did for ``strategy`` on ``session`` (one flag per book and session, last word
+    wins: a later successful try replaces an earlier failure)."""
+    db.set_flag(f"lifecycle:{strategy}:{session}",
+                json.dumps({"state": state, "detail": detail[:400], "at": utcnow().isoformat()}))
+
+
+def state(db: OpsStore, strategy: str, session: date) -> dict | None:
+    raw = db.flag(f"lifecycle:{strategy}:{session}")
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
 
 
 def read_decision(path: Path) -> dict | None:
@@ -86,9 +110,11 @@ def held_after(db: OpsStore, strategy: str, session: date) -> dict[str, float]:
 
 def unbacked(db: OpsStore, strategy: str, session: date, root: Path = Path("reports")) -> str | None:
     """Why what ``strategy`` held after ``session``'s close is NOT backed by a live decision of that session, or None
-    when it is (or the book held nothing, or the book is not a daily model book). Two cases are named:
-    no valid live decision for the session in a folder the book needs, and a held name the decision called flat or
-    the other way. A name the decision called and the book does not hold is not flagged: sizing may reject it."""
+    when it is (or the book held nothing, or the book is not a daily model book). Three cases are named:
+    no valid live decision for the session in a folder the book needs; a valid decision whose book orders were never
+    written (no "done" mark: the decision is a valid signal that was not applied, which is a different failure from
+    having no decision); and a held name the decision called flat or the other way. A name the decision called and
+    the book does not hold is not flagged: sizing may reject it."""
     folders = BOOKS.get(strategy)
     if not folders:
         return None
@@ -101,6 +127,10 @@ def unbacked(db: OpsStore, strategy: str, session: date, root: Path = Path("repo
         if dec is None or not was_live(dec):
             return f"no live decision {session:%m-%d}"
         called.update({s: int(v["position"]) for s, v in dec["positions"].items()})
+    if db.flag(f"done:{strategy}:{session}") is None:
+        st = state(db, strategy, session) or {}
+        return (f"the {session:%m-%d} decision was valid but was not applied to the book"
+                + (" (book step failed)" if st.get("state") == FAILED else " (book step did not run)"))
     against = sorted(s for s, w in held.items() if called.get(s, 0) * w <= 0)
     if against:
         return f"{', '.join(against)} held against the {session:%m-%d} decision"
@@ -114,14 +144,28 @@ def carried(db: OpsStore, strategy: str, session: date, root: Path = Path("repor
     return unbacked(db, strategy, prev, root) if prev else None
 
 
+def exposure(db: OpsStore, strategy: str, session: date) -> tuple[dict[str, float], float]:
+    """(what the book holds after ``session``'s close, the book's value at its latest mark on or before it)."""
+    with db.tx() as c:
+        r = c.execute("SELECT nav FROM book_nav WHERE strategy=? AND session<=? ORDER BY session DESC LIMIT 1",
+                      (strategy, session.isoformat())).fetchone()
+    return held_after(db, strategy, session), float(r["nav"]) if r else 0.0
+
+
 def open_problems(db: OpsStore, session: date, root: Path = Path("reports")) -> list[str]:
-    """One line per model book that, after ``session``'s close, still holds calls with no live decision behind them."""
+    """One line per model book that, after ``session``'s close, holds calls no applied live decision of that session
+    backs. The line states the dollars held and that nothing closes them before the book's next closing run: this is
+    unintended exposure, reported and not managed (no rule for closing after the close is approved)."""
     from sgt.ops.book import fmt_targets
 
     out = []
     for strategy in BOOKS:
         why = unbacked(db, strategy, session, root)
         if why:
-            out.append(f"{strategy} still holds {fmt_targets(held_after(db, strategy, session))}: {why}; "
-                       f"carried into the next session, not a model call")
+            held, nav = exposure(db, strategy, session)
+            long_usd = sum(w for w in held.values() if w > 0) * nav
+            short_usd = -sum(w for w in held.values() if w < 0) * nav
+            out.append(f"{strategy} holds {fmt_targets(held)} after the {session:%m-%d} close: {why}. Unintended "
+                       f"exposure ${long_usd:,.0f} long, ${short_usd:,.0f} short (paper); nothing closes it before "
+                       f"the book's next closing run; its return is not a model call")
     return out

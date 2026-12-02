@@ -95,3 +95,7 @@
 # and nothing closed yesterday's one-day calls (audit 2026-11-21, D-2). This run does nothing on a full day (the book
 # steps act only in the last ten minutes of the session); on a half day it closes what the model books hold.
 50 12 * * 1-5  /app/deploy/entrypoint.sh job megacaphalf
+# Post-close check of the model books (2026-12-02): text any book holding calls no applied live decision backs.
+# 13:05 answers a half day (on a full day the session is still open and it prints one line); 16:05 a full day.
+5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
+5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle

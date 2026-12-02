@@ -4,6 +4,8 @@ Usage (cron on Fly; see deploy/fly/crontab):
     python scripts/sms_control.py poll       # every minute: expire, read owner texts, answer, run approved orders
     python scripts/sms_control.py digest     # after the close: settle the approved book, text the daily digest
     python scripts/sms_control.py megacap    # propose the latest megacap decision to the approved book
+    python scripts/sms_control.py modelbooks # the three model-book steps, retried inside the live slot, escalated
+    python scripts/sms_control.py lifecycle  # after the close: text any model book that holds unbacked calls
     python scripts/sms_control.py tom        # turn-of-month entry/exit sessions -> approved book (SPY)
     python scripts/sms_control.py etf        # new monthly ETF sleeve snapshots -> approved book
 
@@ -21,6 +23,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -30,7 +33,7 @@ import pandas as pd
 
 from sgt.fast import fade
 from sgt.intraday.calendar import default_calendar
-from sgt.ops import approvals, book, digest, model_books, summary
+from sgt.ops import approvals, book, digest, model_books, summary, text_guard
 from sgt.ops.sms import Sms
 from sgt.ops.store import OpsStore, iso
 from sgt.pilot import book_real
@@ -509,6 +512,7 @@ def cmd_megacap_long(db: OpsStore, now: datetime | None = None) -> int:
         res = book.propose(db, sms.send, strategy=LONG_BOOK, targets=targets, fill_session=fill,
                            deadline=deadline(fill), label=label, auto_all=True)
         mark_done(db, f"megacap_long:{fill}")
+        model_books.record(db, LONG_BOOK, fill, model_books.APPLIED, book.fmt_targets(res["auto"]) or "no change")
     finally:
         sms.close()
     print(f"megacap_long {fill}: {res}")
@@ -556,6 +560,8 @@ def flat_without_decision(db: OpsStore, strategy: str, name: str, now_et: dateti
         return False
     held = book.projected(db, strategy)                 # after orders already waiting: a second pass finds nothing
     if not held:
+        if (model_books.state(db, strategy, today) or {}).get("state") != model_books.CLOSED:
+            model_books.record(db, strategy, today, model_books.CLOSED, "no live decision; the book held nothing")
         return False
     sms = Sms()
     try:
@@ -564,6 +570,8 @@ def flat_without_decision(db: OpsStore, strategy: str, name: str, now_et: dateti
                            label=f"{name} {today:%m-%d} NO DECISION today, closing what it holds")
     finally:
         sms.close()
+    model_books.record(db, strategy, today, model_books.CLOSED,
+                       "no live decision; closed at the close: " + ", ".join(sorted(held)))
     print(f"{strategy} {today}: no live decision, flat at the close: {res}")
     return True
 
@@ -616,6 +624,7 @@ def cmd_megacap(db: OpsStore, now: datetime | None = None) -> int:
         over = book.propose(db, sms.send, strategy=OVERLAY, targets=overlay_targets(positions), fill_session=fill,
                             deadline=deadline(fill), label=f"overlay {d:%m-%d}", auto_all=True)
         mark_done(db, f"megacap:{d}")
+        model_books.record(db, "megacap", fill, model_books.APPLIED, book.fmt_targets(res["auto"]) or "no change")
     finally:
         sms.close()
     print(f"megacap {d}: {res}; overlay: {over}")
@@ -658,9 +667,171 @@ def cmd_megacap_ext(db: OpsStore, now: datetime | None = None) -> int:
         res = book.propose(db, sms.send, strategy="megacap_ext", targets=targets, fill_session=fill,
                            deadline=deadline(fill), label=f"megacap_ext {d:%m-%d}", auto_all=True)
         mark_done(db, f"megacap_ext:{d}")
+        model_books.record(db, "megacap_ext", fill, model_books.APPLIED, book.fmt_targets(res["auto"]) or "no change")
     finally:
         sms.close()
     print(f"megacap_ext {d}: {res}")
+    return 0
+
+
+# --- 2026-12-02 (owner): a valid decision is not applied until its book orders are written -----------------------------
+# Until now each book step ran once at 15:50. A step that raised (a failed price request behind the sizing, a locked
+# database) left the book holding yesterday's calls with a valid decision on file, and nothing tried again: the evening
+# and morning passes never trade (a decision fills only at its own session's close). The steps are idempotent (a "done"
+# mark is set only after the orders are written; a proposal equal to what is already scheduled writes nothing), so
+# they are retried inside the live slot, and what is left failing at the end is escalated, never marked done.
+BOOK_STEPS = (("megacap", "megacap", lambda db, now: cmd_megacap(db, now=now)),
+              ("megacap_ext", "megacap 15", lambda db, now: cmd_megacap_ext(db, now=now)),
+              (LONG_BOOK, "megacap long calls", lambda db, now: cmd_megacap_long(db, now=now)))
+RETRY_EVERY = 15.0                       # seconds between passes over the steps that raised
+RETRY_MARGIN = timedelta(seconds=25)     # the last retry starts at least this long before the close
+MAX_PASSES = 45                          # more than the ten-minute slot holds at RETRY_EVERY: the loop always ends
+STEP_TEXT_CAP = 3
+EXPOSURE_TEXT_CAP = 2                    # the post-close exposure text: one a session (13:05 or 16:05), its own limit
+
+
+def in_live_slot(now_et: datetime, margin: timedelta = timedelta(0)) -> bool:
+    cal = default_calendar()
+    if not cal.is_session(now_et.date()):
+        return False
+    close = cal.bounds(now_et.date()).rth_close
+    return close - LIVE_SLOT <= now_et < close - margin
+
+
+def live_calls(strategy: str, now_et: datetime) -> dict[str, int] | None:
+    """Today's valid live calls for ``strategy`` from every decision folder it needs, or None when any is missing,
+    unreadable, void or not today's (the test ``model_fill`` applies). Long calls only for the long-call book."""
+    calls: dict[str, int] = {}
+    for folder in model_books.BOOKS[strategy]:
+        dec, _bad = latest_decision(Path("reports") / folder)
+        if dec is None or model_fill(dec, now_et) is None:
+            return None
+        calls.update({s: int(v["position"]) for s, v in dec["positions"].items()})
+    return {s: (1 if p > 0 else 0) for s, p in calls.items()} if strategy == LONG_BOOK else calls
+
+
+def close_unrenewed(db: OpsStore, strategy: str, name: str, err: str, tries: int, now_et: datetime) -> str:
+    """Last resort for one book, at the end of the live slot's retries. Returns the line for the failure text.
+
+    Valid decision, failed book step: the decision is a valid signal and is not erased. What the book holds and the
+    decision does NOT renew (called flat, or the other way) is closed at today's close, the existing rule (owner
+    2026-11-16); a held name the decision renews is kept at the size it has (it could not be re-sized); a new call
+    could not be sized and is not opened. The session is recorded as failed, not done, and every part is named.
+    No valid decision and the closing step itself failed: nothing more can be written; recorded and named."""
+    today = now_et.date()
+    held = book.projected(db, strategy)
+    if not in_live_slot(now_et):       # the close passed while retrying: an order written now would be retrospective
+        detail = (f"book step failed after {tries} tries ({err}) and the session closed before it succeeded; "
+                  f"nothing more was written; still holds {book.fmt_targets(held) or 'nothing'}")
+        model_books.record(db, strategy, today, model_books.FAILED, detail)
+        return f"{name}: {detail}."
+    calls = live_calls(strategy, now_et)
+    if calls is None:
+        detail = (f"no live decision and the closing step failed after {tries} tries ({err}); still holds "
+                  f"{book.fmt_targets(held) or 'nothing'}")
+        model_books.record(db, strategy, today, model_books.FAILED, detail)
+        return f"{name}: {detail}."
+    drop = {s: 0.0 for s, w in held.items() if calls.get(s, 0) * w <= 0}
+    kept = sorted(set(held) - set(drop))
+    missed = sorted(s for s, p in calls.items() if p != 0 and s not in held)
+    try:
+        if drop:        # targets name the WHOLE book (a name left out is a target of zero): kept names at their size
+            book.propose(db, lambda _t: None, strategy=strategy,
+                         targets={s: (0.0 if s in drop else w) for s, w in held.items()}, fill_session=today,
+                         deadline=deadline(today), auto_all=True,
+                         label=f"{name} {today:%m-%d} book step failed, closing what today's decision does not renew")
+        closed = f"closed at the close (not renewed): {', '.join(sorted(drop)) or 'none'}"
+    except Exception as exc:  # noqa: BLE001 - recorded and texted below; nothing else can be written
+        log.exception("%s: closing the unrenewed calls failed", strategy)
+        closed = f"closing the unrenewed calls FAILED too ({type(exc).__name__}): still held {', '.join(sorted(drop))}"
+    detail = (f"decision valid, book step failed after {tries} tries ({err}); {closed}; kept at the size held "
+              f"(renewed): {', '.join(kept) or 'none'}; called but not opened: {', '.join(missed) or 'none'}")
+    model_books.record(db, strategy, today, model_books.FAILED, detail)
+    return f"{name}: {detail}."
+
+
+def cmd_model_books(db: OpsStore, now: datetime | None = None, *, only: tuple[str, ...] | None = None,
+                    final: bool = True, sleep=time.sleep, clock=None) -> int:
+    """Run the model-book steps; inside the live slot retry the ones that raise until they succeed or the slot ends.
+    ``final=False`` (the first pass of the 15:50 job, six-name book only): one try, a failure is printed and left to
+    the full pass that follows. Outside the live slot no step trades, so there is one pass and no last resort.
+    Returns non-zero when a step still fails at the end (the job is then logged and texted as failed) or a step
+    reported an unreadable decision."""
+    clock = clock or (lambda: now or datetime.now(ET))
+    started_in_slot = in_live_slot(clock())
+    pending = [st for st in BOOK_STEPS if only is None or st[0] in only]
+    errors: dict[str, str] = {}
+    rc = tries = 0
+    while pending:
+        tries += 1
+        failed = []
+        for strategy, name, fn in pending:
+            try:
+                rc = max(rc, fn(db, clock()))
+                errors.pop(strategy, None)
+            except Exception as exc:  # noqa: BLE001 - retried below; escalated if it never succeeds
+                log.exception("%s: book step failed (try %d)", strategy, tries)
+                errors[strategy] = f"{type(exc).__name__}: {exc}"[:160]
+                failed.append((strategy, name, fn))
+        pending = failed
+        if not pending or not final or tries >= MAX_PASSES or not in_live_slot(clock(), RETRY_MARGIN):
+            break
+        sleep(RETRY_EVERY)
+    if not pending:
+        return rc
+    if not final:
+        for strategy, _name, _fn in pending:
+            print(f"{strategy}: book step failed ({errors[strategy]}); the full pass of this job retries it")
+        return rc
+    if not started_in_slot:               # no step trades outside the live slot: said, failed, nothing to close
+        for strategy, _name, _fn in pending:
+            print(f"!!! {strategy}: book step failed outside the live slot ({errors[strategy]}); nothing trades there")
+        return 1
+    now_et = clock()
+    lines = [close_unrenewed(db, strategy, name, errors[strategy], tries, now_et) for strategy, name, _fn in pending]
+    for line in lines:
+        print("!!! " + line)
+    sms = Sms()
+    try:
+        text_guard.send_capped(db, sms.send, "model_book_step_text", STEP_TEXT_CAP,
+                               "[SGT] MODEL BOOK STEP FAILED. " + " ".join(lines)
+                               + " The book does not match today's decision; tonight's report names it.",
+                               "model-book failure")
+    finally:
+        sms.close()
+    return 1
+
+
+def cmd_lifecycle(db: OpsStore, now: datetime | None = None) -> int:
+    """After the close: any model book that holds calls no applied live decision of today backs is texted, once per
+    session, with the dollars held. Report only: nothing is closed here (no rule for closing after the close is
+    approved; proposal in docs/findings/model_book_recovery_proposal_2026-12-02.md). The nightly digest repeats it."""
+    now_et = now or datetime.now(ET)
+    today = now_et.date()
+    cal = default_calendar()
+    if not cal.is_session(today) or now_et < cal.bounds(today).rth_close:
+        print(f"lifecycle {today}: no closed session to check yet")
+        return 0
+    lines = model_books.open_problems(db, today)
+    if not lines:
+        print(f"lifecycle {today}: every model book's holdings are backed by today's applied live decision")
+        return 0
+    for line in lines:
+        print("!!! " + line)
+    if db.flag(f"lifecycle_text:{today}") is not None:
+        return 0
+    sms = Sms()
+    try:
+        # its own event and limit: three step-failure texts at 15:50 must not use up this one (review 2026-12-02)
+        got = text_guard.send_capped(db, sms.send, "model_book_exposure_text", EXPOSURE_TEXT_CAP,
+                                     "[SGT] MODEL BOOK HOLDS CALLS NOBODY RENEWED. " + " ".join(s + "." for s in lines)
+                                     + " Nothing was closed automatically: no rule for closing after the close is "
+                                       "approved.", "model-book failure")
+    finally:
+        sms.close()
+    if got != "sent":
+        return 1
+    db.set_flag(f"lifecycle_text:{today}", "1")
     return 0
 
 
@@ -721,6 +892,10 @@ def cmd_etf(db: OpsStore) -> int:
             print(f"etf {p.stem}: proposed {list(weights)} for {fill}")
     finally:
         sms.close()
+    # 2026-12-02: a month with no snapshot (the data gate refused the signal) changes nothing here: the sleeves keep
+    # what they hold. Said in this log every night, and in the nightly report's "needs" block (digest.etf_needs).
+    for line in digest.etf_needs(now.date()):
+        print("!!! " + line)
     return 0
 
 
@@ -762,14 +937,16 @@ def cmd_book_legs(db: OpsStore, closes=None) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["poll", "digest", "megacap", "megacapext", "megacaplong", "tom", "etf", "pilot",
-                                    "summary", "weekly", "booklegs"])
+                                    "summary", "weekly", "booklegs", "modelbooks", "modelbooksfirst", "lifecycle"])
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     db = OpsStore()
     return {"poll": cmd_poll, "digest": cmd_digest, "megacap": cmd_megacap, "megacapext": cmd_megacap_ext, "megacaplong": cmd_megacap_long,
             "tom": cmd_tom, "etf": cmd_etf, "pilot": cmd_pilot, "summary": cmd_summary,
-            "weekly": cmd_weekly, "booklegs": cmd_book_legs}[args.cmd](db)
+            "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books,
+            "modelbooksfirst": lambda d: cmd_model_books(d, only=("megacap",), final=False),
+            "lifecycle": cmd_lifecycle}[args.cmd](db)
 
 
 if __name__ == "__main__":

@@ -48,8 +48,10 @@ def test_a_failed_model_decision_never_skips_the_book_steps_that_close_stale_pos
     cmd = entry_cases()["megacaplive"]
     decides = [ln for ln in cmd.splitlines() if "megacap_forward.py decide" in ln]
     assert len(decides) == 2 and all(ln.rstrip().endswith("|| true") for ln in decides), decides
-    for book in ("megacap", "megacapext", "megacaplong"):
-        assert re.search(rf"sms_control\.py {book}\b", cmd), f"{book} book step missing from the live job"
+    # 2026-12-02: the three book steps are one command that retries inside the live slot (cmd_model_books)
+    assert cmd.rstrip().splitlines()[-1].strip().endswith("sms_control.py modelbooks"), cmd
+    import sms_control
+    assert [st[0] for st in sms_control.BOOK_STEPS] == ["megacap", "megacap_ext", "megacap_long"]
 
 
 def test_the_live_job_closes_the_books_even_when_the_months_model_is_missing():
@@ -63,8 +65,9 @@ def test_the_live_job_closes_the_books_even_when_the_months_model_is_missing():
     assert guards == [" -d reports/megacap_ext/models "], guards      # only: is the 15-name set installed at all
     lines = [ln.strip() for ln in cmd.splitlines() if "/app/scripts/" in ln]
     order = [re.search(r"scripts/(\w+\.py) (\w+)", ln).group(2) for ln in lines]
-    assert order == ["decide", "megacap", "decide", "megacapext", "megacaplong"], order
+    assert order == ["decide", "modelbooksfirst", "decide", "modelbooks"], order
     assert all(ln.endswith("|| true") for ln in lines[:-1]), "a failed step must not end the job before the book steps"
+    assert cmd.rindex("fi\n") < cmd.rindex("sms_control.py modelbooks"), "the book steps run outside the ext guard"
 
 
 def test_the_live_job_failure_text_does_not_say_positions_are_kept():
@@ -95,12 +98,14 @@ def _run_live_job(tmp_path: Path, *, models_dir: bool) -> list[str]:
 
 def test_live_job_run_for_real_with_no_model_for_the_month_still_runs_both_book_steps(tmp_path):
     calls = _run_live_job(tmp_path, models_dir=True)
-    assert calls == ["megacap_forward.py decide", "sms_control.py megacap", "megacap_forward.py decide --set",
-                     "ops_notify.py megacaplive --log", "sms_control.py megacapext", "sms_control.py megacaplong"], calls
+    assert calls == ["megacap_forward.py decide", "sms_control.py modelbooksfirst", "megacap_forward.py decide --set",
+                     "ops_notify.py megacaplive --log", "sms_control.py modelbooks"], calls
 
 
-def test_live_job_run_for_real_without_the_15_name_set_runs_only_the_six_name_steps(tmp_path):
-    assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py megacap"]
+def test_live_job_run_for_real_without_the_15_name_set_still_runs_the_book_steps(tmp_path):
+    """No 15-name decision is attempted; the book steps run all the same (the 15-name step prints one line)."""
+    assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py modelbooksfirst",
+                                                         "sms_control.py modelbooks"]
 
 
 # --- 2026-12-02: restart inside the live slot, and what the training failure text says --------------------------------
@@ -111,8 +116,14 @@ def test_boot_runs_the_three_book_steps_after_the_catch_up():
     a, b = boot.index('"$0" job megacap || true'), boot.index('"$0" job megacaphalf || true')
     assert a < b < boot.index("SGT_SECRET_TG_FADE_SESSION")                 # before the listener and cron start
     half = entry_cases()["megacaphalf"]
-    assert [s in half for s in ("sms_control.py megacap ", "sms_control.py megacapext", "sms_control.py megacaplong")] \
-        == [True, True, True] and "megacap_forward.py" not in half          # book steps only: it never decides
+    assert "sms_control.py modelbooks " in half and "megacap_forward.py" not in half   # book steps only: never decides
+
+
+def test_the_post_close_check_is_scheduled_after_both_closes_and_has_a_failure_text():
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    assert "5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle" in cron
+    assert "5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle" in cron
+    assert "sms_control.py lifecycle" in entry_cases()["lifecycle"] and "lifecycle" in ops_notify.JOBS
 
 
 def test_the_training_failure_text_says_what_happens_to_the_books():
