@@ -68,6 +68,13 @@ two reads 12 seconds apart. Vendor statements are from its documentation (source
 | Greeks, implied volatility | yes (vendor's model on the modified quotes) | shown, never used in a rule |
 | Underlying quote | one exchange, real time | IEX only: `bp ap bs as t`, 0.1 to 0.9 s old; widths seen 5 cents (MSFT), 7 cents (WMT), 74 cents (NVDA, 0.5%). The full-tape quote is refused for recent data ("subscription does not permit querying recent SIP data") |
 
+A second read at 15:05:38 ET, one batched request for all 21 names (the request the recorder makes): 14 of the 21
+one-exchange stock quotes met the usable-quote rule of Stage 1 and 7 did not (three were 6 to 10 s old: AAOI, AMD,
+LLY; three were 1.8% to 5.8% wide: MA, META, RDDT; COST was both). One moment, mid-afternoon; the recorder counts
+this every session at the capture second. It is the measured form of "the stock side is the weak side on one
+exchange". The same probe confirmed the other request shapes the recorder uses: a contract record by symbol (200,
+and 404 for a symbol that does not exist), and a batched trades request.
+
 Products, entitlements and fees, each on its own line because they are separate things:
 
 | Item | Status | Source |
@@ -154,9 +161,9 @@ stock, or an "edge", in the recorder, in any report line, or in any later readin
 | Per name, entry leg | underlying quote: bid, ask, sizes, feed, source time, our receipt time (the stock mid is what the selection rule consumed, so it is kept to make every selection checkable). The selected contract (symbol, expiration, strike, open interest and its date) or the reason none was selected. For the selected contract's option quote, **data-quality measures only**: present or not, two-sided, bid above zero, width as a share of its own mid, bid and ask sizes, exchange codes, age (our receipt time less the source time) |
 | Per name, exit leg | the contract selected at the previous session's capture, read again at this capture: still listed, same size, root, strike and symbol (else flagged adjusted), and the same data-quality measures of its quote |
 | After the close | for each selected contract: the number of trade prints the vendor serves for the last ten minutes of the session and the age of the newest one. Counts and ages, no print prices |
-| **Never stored** | an option's bid, ask, mid, last or print PRICE, on either leg. The decision needs none of them, and two stored prices of one contract a session apart are one subtraction away from a figure that would read as an option return. The restriction is in the file format, not only in this sentence: the writer takes a fixed list of fields and a test fails if a price field is added |
+| **Never stored** | an option's bid, ask, mid, last, close or print PRICE, on either leg or in the cached contract records. The decision needs none of them, and two stored prices of one contract a session apart are one subtraction away from a figure that would read as an option return. The restriction is in the file format, not only in this sentence: the writer takes a fixed list of fields and a test fails if a price field is added |
 | Storage | one file per run and session under `reports/options_recorder/`, written whole or not at all and never rewritten (a second run of the same step finds the file and stops); receipt time is ours, the source time is the vendor's, both kept |
-| Requests | GET only, existing keys, which share one rate limit with the trading loop. So: **3 requests inside the last ten minutes of the session** (one batched stock-quote request for the 21 names, one batched option-quote request for the day's selections, one for the previous session's), all at the capture second; the 21 contract-list requests go out at 15:40, before the 15:50 job, 0.5 s apart; the 21 exit-leg contract records and the print counts after the close. At most 60 requests a run. A refusal for rate (HTTP 429) ends that run at once and is recorded; nothing is retried |
+| Requests | GET only, existing keys, which share one rate limit with the trading loop. So: **2 requests inside the last ten minutes of the session** (one batched stock-quote request for the 21 names, then one batched option-quote request covering the day's selections and the previous session's), both at the capture second; the 21 contract-list requests go out at 15:40, before the 15:50 job, 0.5 s apart; the 21 exit-leg contract records and the print counts after the close. At most 60 requests a run. A refusal for rate (HTTP 429) ends that run at once and is recorded; nothing is retried |
 | Switch | a file `reports/options_recorder/OFF` stops it at the next run with no restart |
 | Isolation | own package (`src/sgt/options/`), own script, own folder; reads decision files only to label rows; imports no book, ledger or order module; the client it uses has no method that sends an order |
 | Reporting | one line in the nightly report: names captured of 21, contracts selected, exit legs found, failures by reason. No dollars |
@@ -238,7 +245,7 @@ pilot stops, and who can switch it on.
 
 | Priority | Task | Depends on | Effort | Status |
 |---|---|---|---|---|
-| 1 | Stage 1 specification and the recorder | owner's approval | 1 day (the scope shrank: no cost arithmetic) | approved 2026-12-02; built after the independent review of this text |
+| 1 | Stage 1 specification and the recorder | owner's approval | 1 day (the scope shrank: no cost arithmetic) | approved 2026-12-02; this text independently reviewed (two must-fix items applied: no option price stored; three requests inside the last ten minutes); recorder built in #249 and code-reviewed before merge |
 | 2 | 20 captured sessions; one read of the counts | 1 | elapsed (about four weeks) | - |
 | 3 | owner: the paid plan, the option-feed agreement, any exchange fees (decision 2) | the vendor's answers; 2 | a decision | open |
 | 4 | Stage 3 on exchange quotes; pre-registration before the first outcome | 3 | 2 days + 20 to 25 sessions | - |
