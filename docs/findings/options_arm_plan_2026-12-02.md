@@ -71,7 +71,7 @@ attributed to the guide.
 |---|---|
 | Universe | the 21 registered megacap names |
 | Event | a name called +1 by a valid live 15:50 decision on a day when both sets decided live: the events the paper book `megacap_long` trades. The registered ledger also counts batch-decided days; those have no live moment at which a quote could be taken and are excluded here, and said so in every table. No live decision, no event |
-| Contract | a standard call: style american, size 100, root equal to the underlying; anything else is refused and counted |
+| Contract | a standard call: style american, size 100, root equal to the underlying; anything else is refused and counted. A contract whose symbol, strike or size is not the same at the exit as at the entry was adjusted during the hold (a special dividend usually moves the strike and leaves the size at 100): the event is recorded as "adjusted during hold" and left out of the result, counted |
 | Expiration | the nearest listed expiration at least 7 calendar days after the decision day (never the expiration week) |
 | Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money). A moneyness rule, so no pricing model is needed to choose it. The underlying quote must be two-sided and at most 5 s old, else the event is "not opened: underlying quote" (counted). No listed strike at or below 97%: "not opened: no strike" (counted); no fallback strike |
 | Measurement time | 15:55:00 ET on the decision day (entry side) and 15:55:00 ET on the next session (exit side) |
