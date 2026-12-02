@@ -73,32 +73,46 @@ attributed to the guide.
 | Event | a name called +1 by a valid live 15:50 decision on a day when both sets decided live: the events the paper book `megacap_long` trades. The registered ledger also counts batch-decided days; those have no live moment at which a quote could be taken and are excluded here, and said so in every table. No live decision, no event |
 | Contract | a standard call: style american, size 100, root equal to the underlying; anything else is refused and counted |
 | Expiration | the nearest listed expiration at least 7 calendar days after the decision day (never the expiration week) |
-| Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money). A moneyness rule, so no pricing model is needed to choose it |
+| Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money). A moneyness rule, so no pricing model is needed to choose it. The underlying quote must be two-sided and at most 5 s old, else the event is "not opened: underlying quote" (counted). No listed strike at or below 97%: "not opened: no strike" (counted); no fallback strike |
 | Measurement time | 15:55:00 ET on the decision day (entry side) and 15:55:00 ET on the next session (exit side) |
 | Entry price | the ask; "not opened" (counted) when: quote older than 5 s, no bid, displayed ask size below the contracts, or spread above 5% of the mid |
 | Exit price | the bid at the next session's measurement time. A name called +1 again is still measured day by day (closed and reopened on paper), so each event stands alone and matches a ledger row; the saving from holding through is reported separately as a secondary figure |
 | Stops | none. Stop orders on options are simulated by brokers and can fill far from the stop on a wide quote |
-| Size | one contract per event for measurement; results also stated per dollar of premium and per dollar of delta-equivalent stock. A real size is a decision for Stage 5 |
+| Size | one contract per event for measurement. Results are stated in dollars per contract, per dollar of premium paid, and per dollar of underlying notional (100 shares at the underlying mid). No delta or other model value enters a result or a criterion; a delta may be shown beside a row as a labelled model figure only. A real size is a decision for Stage 5 |
 | Fees | per contract, as the broker lists them on the day (regulatory, clearing, activity fee on sells); no commission assumed only while the broker's schedule says so |
 | Earnings | no exclusion (the stock ledger has none); events whose holding night contains the company's earnings are flagged and reported with and without |
 | Expiration, exercise | never held within 2 sessions of expiration; long only, so no assignment |
 | Missing data | a missing or refused quote is a recorded status, never an inferred price |
 
-Comparison, per event, three rows: the stock (the registered ledger's row, and the same stock priced at the 15:55
-quotes for a like-for-like), the option, and no trade (zero). Reported: net return, dollars at risk, worst day and
-drawdown, capital used, share of events that could be opened, and the uncertainty (sessions resampled jointly).
+Comparison, per event, three rows, and which one decides:
+
+| Row | Prices | Role |
+|---|---|---|
+| **Stock at the same moments** | 100 shares bought at the 15:55:00 ask and sold at the next session's 15:55:00 bid, from the same quote snapshots | **the deciding baseline** for every criterion below: same window, same clock, same feed as the option |
+| Option | the Stage 1 contract, ask in, bid out, fees | the candidate |
+| No trade | zero | reference |
+| Registered ledger row (close to close) | as the ledger marks it | context only: it differs from the first row by the last five minutes of two sessions and by its cost model, so nothing is decided against it |
+
+Reported: net dollars per event, dollars at risk, worst day and drawdown, capital used, share of events that could be
+opened, and the uncertainty. The unit of uncertainty is the SESSION (about seven megacap calls a day move together):
+whole sessions are resampled; "150 events" is about 20 sessions of information, not 150.
 
 ### Stage 2: data and feasibility (1.5 days; no orders; no spending for step A)
 
 | Step | What | Cost | Acceptance |
 |---|---|---|---|
-| A. Recorder on the indicative feed | after the 15:50 job, for each +1 name: the chosen contract's quote and the underlying's quote at 15:55, and the same contract again at 15:55 next session. About 42 requests a day. Append-only file with receipt times, each line labelled "indicative, not an exchange quote" | none | 20 sessions with at least 95% of events recorded on both sides; request budget shared with the alert loop never exceeded |
+| A. Recorder on the indicative feed | after the 15:50 job, for each +1 name: the chosen contract's quote and the underlying's quote at 15:55, and the same contract again at 15:55 next session. About 42 requests a day (one snapshot request per name, spaced; the alert loop's request budget has priority and a refused request is a recorded status). Append-only file with receipt times, each line labelled "indicative, not an exchange quote" | none | 20 sessions with at least 95% of events recorded on both sides; request budget shared with the alert loop never exceeded. **This step measures the size of the cost only.** The quote-size and spread rules of Stage 1 and the "could be opened" share are not judged on this feed: whether its sizes and spreads are those of the exchanges is not established |
 | B. Coverage count for the fade | once: of the alerts that qualified for a short, how many had a listed put with a bid at the alert | none | a number; no further step is planned on it |
 | C. Exchange quotes | only if A does not already end the question: the vendor's paid plan with the options agreement, then the same recorder on the exchange feed | **owner decision: a subscription and an agreement.** Our READINESS file records $99 a month for the plan from earlier vendor reading; to be confirmed with the vendor before any purchase, together with the pending support questions | a probe from the runner returns exchange quotes for 21 of 21 names on 5 consecutive sessions |
 
 Decision value of step A before any purchase: the indicative record shows the size of the spread and of one night of
-decay against the ledger's average move. If the cost is clearly larger than what the signal earns, the candidate
-ends there and nothing is bought. Indicative quotes can support a stop; they cannot support a go.
+decay against what the stock row earns. **Early stop, after 5 full sessions and again at 10 and 20:** if the option's
+median round-trip quoted cost in dollars per contract (ask less bid at entry, plus fees) is more than TWICE the stock
+row's mean gross dollars per 100 shares over the same events, the candidate ends there and nothing is bought. The
+factor of two is the margin for a bias we cannot measure without exchange quotes: an indicative spread may be
+narrower or wider than the real one, and the direction is not established. Anything short of that margin is
+"inconclusive on this feed", which sends the question to decision 2, not to a go. Indicative quotes can support this
+one stop; they can never support a go.
 
 ### Stage 3: research and replay (2 days of work; elapsed time set by the sample)
 
@@ -111,10 +125,14 @@ ends there and nothing is bought. Indicative quotes can support a stop; they can
   full session), the read date, and the criteria below, in a dated pre-registration like the others.
 - **Read once, at the earlier of 150 recorded events or the ledger's own decision point (2027-04-30).** At the
   ledger's rate of about 7 calls a session, 150 events is roughly 20 to 25 sessions.
-- **End the candidate when any of:** (a) the median round-trip quoted cost of the option, per dollar of
-  delta-equivalent stock, exceeds half of the stock ledger's mean gross per call over the same events; (b) the
-  option row's net per dollar at risk is below the stock row's with a 90% interval that excludes zero; (c) fewer
-  than 80% of events could be opened under the quote rules; (d) the stock ledger reaches its own stop or a RETIRE.
+- **End the candidate when any of** (exchange quotes; the deciding baseline is the stock row at the same moments):
+  (a) the option's median round-trip quoted cost in dollars per contract exceeds half of the stock row's mean gross
+  dollars per 100 shares over the same events (when that mean is zero or negative the signal earned nothing in the
+  window and the candidate ends under (d)-like reasoning: nothing to wrap); (b) the option's mean net dollars per
+  contract is not above zero, or is under half of the stock row's mean net dollars per 100 shares (a call 3% in the
+  money that keeps less than half of the stock's dollar result is paying more for its cap than it returns);
+  (c) fewer than 80% of events could be opened under the quote rules; (d) the stock ledger reaches its own stop or a
+  RETIRE. Intervals, where shown, resample sessions; no criterion depends on an interval.
 - **Continue to Stage 4 only when** none of those holds on exchange quotes AND the stock ledger's registered read
   says keep. A favourable option record on an unproven signal is not a reason to trade.
 
@@ -134,9 +152,11 @@ Architecture, separate from every existing book:
 | `src/sgt/brokers/alpaca_options.py` | single-leg limit orders only; deterministic order ids; no market orders; no multi-leg |
 | Controls | a flag that stops the arm; premium-at-risk limits per name, per day, total; refusal inside 2 sessions of expiration; nightly reconciliation of broker-paper positions and activities against the arm's own ledger; any stock position appearing in the arm's account is an alert |
 
-Broker-paper test cases: accepted and rejected orders (insufficient buying power, untradable contract), partial
-fill then cancel, replace, a restart between order and fill (no duplicate), a contract that expires worthless on
-paper, reconciliation after a missed day.
+Broker-paper test cases: accepted and rejected orders (insufficient buying power, untradable contract), cancel,
+replace, a restart between order and fill (no duplicate), a contract that expires worthless on paper,
+reconciliation after a missed day. **What the paper venue cannot establish:** fill size and partial fills (a paper
+venue fills against simulated liquidity). Those are answered by the exchange-quote replay of Stage 3 and, later, by
+a separately authorized real order; a clean paper test is evidence about our order handling, not about fills.
 
 ### Stage 5: live readiness (not scheduled; a separate authorization)
 
@@ -157,6 +177,10 @@ pilot stops, and who can switch it on.
 | 5 | Stage 4 | 3 passed on exchange quotes; stock ledger keep; owner's word for paper orders | 4 days + 10 sessions |
 
 ## 4. Decisions that are the owner's
+
+Decisions 1 to 3 are about the options arm. Decisions 4 to 8 are about the current books; they come from the same
+day's audit (`day_audit_2026-12-01.md`) and are listed here so there is one list. None of 4 to 8 is implemented:
+#245 reports those cases and leaves the choice open.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
