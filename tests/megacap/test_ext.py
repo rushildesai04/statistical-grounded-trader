@@ -111,3 +111,38 @@ def test_retrain_refuses_a_thin_history():
     mf.check_history(Store(full), cfg, upto)                                   # complete: passes
     with pytest.raises(mf.LiveError, match="sessions stored"):
         mf.check_history(Store(full[::2]), cfg, upto)                          # half the sessions missing
+
+
+# --- 2026-12-02: the live decision stops waiting at the void minute ----------------------------------------------------
+
+def test_stop_at_raises_at_the_deadline_and_disarm_clears_it():
+    import signal
+    import time
+
+    if not hasattr(signal, "setitimer"):
+        pytest.skip("no interval timer on this platform")
+    now = datetime(2026, 12, 2, 15, 55, 59, 700000, tzinfo=ET)
+    assert mf.stop_at(now - timedelta(seconds=1), now) is False            # already past: no timer
+    assert mf.stop_at(now + timedelta(seconds=0.3), now) is True
+    with pytest.raises(live.LiveError, match="would be void"):
+        time.sleep(3)                                                      # a slow data request
+    assert mf.stop_at(now + timedelta(seconds=0.3), now) is True
+    mf.disarm()
+    time.sleep(0.6)                                                        # nothing fires after disarm
+
+
+def test_the_live_decision_is_bounded_by_the_void_minute_and_the_timer_is_always_cleared(monkeypatch):
+    seen = {}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 2, 15, 50, 20, tzinfo=ET)
+
+    monkeypatch.setattr(mf, "datetime", Clock)
+    monkeypatch.setattr(mf, "stop_at", lambda when, now: seen.update(when=when, now=now) or True)
+    monkeypatch.setattr(mf, "disarm", lambda: seen.update(disarmed=True))
+    monkeypatch.setattr(mf, "_decide_now", lambda cfg, today, now: (_ for _ in ()).throw(live.LiveError("slow")))
+    with pytest.raises(live.LiveError, match="slow"):
+        mf.do_decide(mf.SETS["ext"])
+    assert seen["when"] == datetime(2026, 12, 2, 15, 56, tzinfo=ET) and seen["disarmed"] is True

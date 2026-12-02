@@ -30,7 +30,7 @@ import pandas as pd
 
 from sgt.fast import fade
 from sgt.intraday.calendar import default_calendar
-from sgt.ops import approvals, book, digest, summary
+from sgt.ops import approvals, book, digest, model_books, summary
 from sgt.ops.sms import Sms
 from sgt.ops.store import OpsStore, iso
 from sgt.pilot import book_real
@@ -479,13 +479,13 @@ def cmd_megacap_long(db: OpsStore, now: datetime | None = None) -> int:
     positions: dict[str, int] = {}
     fill = None
     for folder in LONG_SETS:
-        files = sorted(Path(folder).glob("*.json"))
-        dec = json.loads(files[-1].read_text()) if files else None
+        dec, bad = latest_decision(folder)
         f = model_fill(dec, now_et) if dec else None
         if f is None or (fill is not None and f != fill):
-            print(f"megacap_long: no live decision for today in {folder} (book trades only when both sets are live)")
+            print(f"megacap_long: no live decision for today in {folder} (book trades only when both sets are live)"
+                  + (f": {bad}" if bad else ""))
             flat_without_decision(db, LONG_BOOK, "megacap long calls", now_et)   # no fresh call: nothing is held on
-            return 0
+            return 1 if bad else 0
         fill = f
         positions.update({s: (1 if int(v["position"]) > 0 else 0) for s, v in dec["positions"].items()})
     if done(db, f"megacap_long:{fill}"):
@@ -522,6 +522,19 @@ def done(db: OpsStore, key: str) -> bool:
 def mark_done(db: OpsStore, key: str) -> None:
     """Set only after a proposal succeeded, so a failed run is retried by the next cron pass."""
     db.set_flag(f"done:{key}", "1")
+
+
+def latest_decision(folder: str | Path) -> tuple[dict | None, str | None]:
+    """(the newest decision in ``folder``, None) or (None, why it cannot be read). 2026-12-02: the book steps used to
+    ``json.loads`` the newest file directly, so a file cut short by a killed write raised BEFORE
+    ``flat_without_decision`` could run: the step whose job is to close an expired call depended on a readable new
+    one. An unreadable file is no decision: the caller closes what the book holds (inside the live slot) and returns
+    non-zero, so the job log and the failure text name it. No decision file at all is (None, None), as before."""
+    files = sorted(Path(folder).glob("*.json"))
+    if not files:
+        return None, None
+    dec = model_books.read_decision(files[-1])
+    return (dec, None) if dec is not None else (None, f"{files[-1]} cannot be read as a decision")
 
 
 LIVE_SLOT = timedelta(minutes=10)                # the live decision run: the last ten minutes of the session (15:50)
@@ -577,13 +590,16 @@ def model_fill(dec: dict, now_et: datetime) -> date | None:
 
 
 def cmd_megacap(db: OpsStore, now: datetime | None = None) -> int:
-    files = sorted((Path("reports/megacap_forward/decisions")).glob("*.json"))
-    if not files:
-        print("no megacap decisions")
-        return 0
-    dec = json.loads(files[-1].read_text())
-    d = date.fromisoformat(dec["date"])
     now_et = now or datetime.now(ET)
+    dec, bad = latest_decision("reports/megacap_forward/decisions")
+    if dec is None:
+        if not bad:
+            print("no megacap decisions")
+            return 0
+        print(f"megacap: {bad}: no decision; the book closes what it holds in the live slot")
+        flat_without_decision(db, "megacap", "megacap", now_et)
+        return 1
+    d = date.fromisoformat(dec["date"])
     fill = model_fill(dec, now_et)
     if fill is None or done(db, f"megacap:{d}"):
         print(f"megacap {d}: already proposed, or not a live decision before today's close (book trades live only)")
@@ -619,13 +635,16 @@ def cmd_megacap_ext(db: OpsStore, now: datetime | None = None) -> int:
     """Extended daily-model forward test (prereg_megacap_ext_forward_2026-11-09): the other 15 names as the
     approved book strategy 'megacap_ext'. Identical to cmd_megacap (auto_all, same MEGACAP_SIZING caps via
     megacap_targets); no timing overlay (that stays specific to the six-name overlay prereg)."""
-    files = sorted((Path("reports/megacap_ext/decisions")).glob("*.json"))
-    if not files:
-        print("no megacap_ext decisions")
-        return 0
-    dec = json.loads(files[-1].read_text())
-    d = date.fromisoformat(dec["date"])
     now_et = now or datetime.now(ET)
+    dec, bad = latest_decision("reports/megacap_ext/decisions")
+    if dec is None:
+        if not bad:
+            print("no megacap_ext decisions")
+            return 0
+        print(f"megacap_ext: {bad}: no decision; the book closes what it holds in the live slot")
+        flat_without_decision(db, "megacap_ext", "megacap 15", now_et)
+        return 1
+    d = date.fromisoformat(dec["date"])
     fill = model_fill(dec, now_et)
     if fill is None or done(db, f"megacap_ext:{d}"):
         print(f"megacap_ext {d}: already proposed, or not a live decision before today's close (book trades live only)")

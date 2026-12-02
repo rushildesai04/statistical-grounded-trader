@@ -685,3 +685,52 @@ def test_on_a_half_day_the_1250_run_closes_the_model_books_and_on_a_full_day_it_
     assert _orders(db) == {("megacap", "NVDA"): (0.0, half.isoformat()), (sc.LONG_BOOK, "JPM"): (0.0, half.isoformat())}
     assert len(sms.sent) == 2 and all("NO DECISION today" in t for t in sms.sent)
     assert prev < half
+
+
+# --- 2026-12-02: the closing step must not depend on a readable new decision ------------------------------------------
+
+@pytest.mark.parametrize("cmd, folder, book_, label", [
+    ("cmd_megacap", "reports/megacap_forward/decisions", "megacap", "megacap"),
+    ("cmd_megacap_ext", "reports/megacap_ext/decisions", "megacap_ext", "megacap 15"),
+])
+def test_a_decision_file_cut_short_is_no_decision_the_book_is_closed_and_the_step_fails_loudly(
+        db, monkeypatch, capsys, cmd, folder, book_, label):
+    """A decision killed mid-write left half a JSON file; the book step raised on it before flat_without_decision and
+    the book kept yesterday's calls. Now: no decision, closed inside the live slot, exit 1 (logged and texted)."""
+    sms = FakeSms()
+    monkeypatch.setattr(sc, "Sms", lambda: sms)
+    d = _full_session()
+    live_at = datetime(d.year, d.month, d.day, 15, 51, tzinfo=sc.ET)
+    Path(folder).mkdir(parents=True)
+    (Path(folder) / f"{d}.json").write_text('{"date": "%s", "mode": "realtime", "positions": {"AMD": {"posi' % d)
+    _holds(db, book_, {"AMD": 0.13, "TSLA": -0.21})
+    assert getattr(sc, cmd)(db, now=live_at.replace(hour=20, minute=30)) == 1     # evening pass: said, nothing written
+    assert _orders(db) == {} and sms.sent == []
+    assert getattr(sc, cmd)(db, now=live_at) == 1
+    assert "cannot be read as a decision" in capsys.readouterr().out
+    assert _orders(db) == {(book_, "AMD"): (0.0, d.isoformat()), (book_, "TSLA"): (0.0, d.isoformat())}
+    assert len(sms.sent) == 1 and label in sms.sent[0] and "NO DECISION today" in sms.sent[0]
+    assert getattr(sc, cmd)(db, now=live_at) == 1 and len(sms.sent) == 1          # a retry writes nothing twice
+
+
+def test_the_long_call_book_closes_on_a_half_written_file_in_either_set(db, monkeypatch):
+    import json
+
+    sms = FakeSms()
+    monkeypatch.setattr(sc, "Sms", lambda: sms)
+    d = _full_session()
+    live_at = datetime(d.year, d.month, d.day, 15, 51, tzinfo=sc.ET)
+    six, ext = (Path(f) for f in sc.LONG_SETS)
+    six.mkdir(parents=True), ext.mkdir(parents=True)
+    (six / f"{d}.json").write_text(json.dumps({"date": d.isoformat(), "mode": "realtime",
+                                               "written_at": live_at.replace(minute=50).isoformat(),
+                                               "positions": {"NVDA": {"position": 1}}}))
+    (ext / f"{d}.json").write_text('{"date": "')
+    _holds(db, "megacap_long", {"JPM": 0.0476})
+    assert sc.cmd_megacap_long(db, now=live_at) == 1
+    assert _orders(db) == {("megacap_long", "JPM"): (0.0, d.isoformat())} and "NO DECISION today" in sms.sent[0]
+
+
+def test_no_decision_file_at_all_is_still_a_quiet_zero(db):
+    assert sc.cmd_megacap(db) == 0 and sc.cmd_megacap_ext(db) == 0
+    assert sc.latest_decision("reports/megacap_ext/decisions") == (None, None)

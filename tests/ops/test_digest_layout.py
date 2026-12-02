@@ -46,6 +46,15 @@ def nav_row(db, strategy, session, nav, ret, holdings):
                   (strategy, session, nav, ret, json.dumps(holdings)))
 
 
+def live_decision(folder, session, positions):
+    """A valid live 15:50 decision file (2026-12-02: a book holding calls with no such file is labelled 'carried')."""
+    p = Path("reports") / folder / "decisions"
+    p.mkdir(parents=True, exist_ok=True)
+    (p / f"{session}.json").write_text(json.dumps({
+        "date": session, "mode": "realtime", "written_at": f"{session}T15:50:20-05:00",
+        "positions": {s: {"position": v} for s, v in positions.items()}}))
+
+
 def test_holdings_and_dollars():
     assert digest.holdings({"META": -.25, "MSFT": -.25, "NVDA": -.2}) == "short META+MSFT 25%, NVDA 20%"
     assert digest.holdings({"SPY": .6, "IEF": .4, "TLT": -.1}) == "long SPY 60%, IEF 40%; short TLT 10%"
@@ -72,6 +81,8 @@ def test_today_lines_dollars_and_header_total(db):
     fade_row(db, "LATE", "2026-11-09", "est_closed")
     nav_row(db, "megacap", "2026-11-06", 100_000, 0.0, {"META": -.25})
     nav_row(db, "megacap", "2026-11-09", 101_000, 0.01, {"META": -.25, "MSFT": -.25})
+    live_decision("megacap_forward", "2026-11-06", {"META": -1})          # both days decided live: a backed book
+    live_decision("megacap_forward", "2026-11-09", {"META": -1, "MSFT": -1})
     nav_row(db, "etf:B_6040", "2026-11-09", 100_500, 0.005, {"SPY": .6, "IEF": .4})
     nav_row(db, "etf:F2_6040_trend", "2026-11-06", 99_000, -0.01, {"SPY": .6, "SHY": .4})
     text = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])

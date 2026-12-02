@@ -129,6 +129,10 @@ fi
 
 # Boot: catch up anything missed while the machine was down, then hand over to cron.
 "$0" job megacap || true
+# 2026-12-02: the three book steps too. A restart inside the last ten minutes of a session (the 15:50 job killed, or
+# missed because the machine was down at 15:50) used to leave the 15-name and long-call books untouched: only the
+# six-name step runs above. Outside the live slot each step prints one line and writes nothing.
+"$0" job megacaphalf || true
 # Fast alert-fade listener (2026-11-03): only with its own Telegram session secret; restarted on exit.
 # Health shows in the digest (heartbeat), not pages, so a Telegram outage cannot flood SMS.
 if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then

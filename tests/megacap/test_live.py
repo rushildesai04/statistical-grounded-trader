@@ -164,3 +164,31 @@ def test_research_floor_is_unchanged():
     day = date(2026, 3, 18)
     thin = _bars(day, np.linspace(0, 379, 186).astype(int))
     assert day not in to_grid(thin) and day in to_grid(thin, live.LIVE_MIN_BARS)
+
+
+# --- 2026-12-02: a decision file appears whole or not at all -----------------------------------------------------------
+
+def test_a_decision_killed_while_writing_leaves_no_file_under_the_decision_name(root, monkeypatch):
+    live.train_month("2026-03", {s: _features() for s in live.TICKERS})
+    row = _features(1).iloc[0]
+    monkeypatch.setattr(live, "today_row", lambda *a, **k: row)
+    from pathlib import Path
+
+    t = date(2026, 3, 18)
+    real = Path.write_text
+
+    def killed(self, data, *a, **k):                       # half the bytes reach the disk, then the process dies
+        if self.parent.name == "decisions":
+            real(self, data[: len(data) // 2])
+            raise KeyboardInterrupt
+        return real(self, data, *a, **k)
+
+    monkeypatch.setattr(Path, "write_text", killed)
+    with pytest.raises(KeyboardInterrupt):
+        live.decide(t, datetime(2026, 3, 18, 15, 50, tzinfo=ET), {}, {})
+    assert not (root / "decisions" / f"{t}.json").exists()               # nothing a reader could take for a decision
+    assert list((root / "decisions").glob("*.json")) == []               # the leftover is not matched by any reader
+    monkeypatch.setattr(Path, "write_text", real)
+    p = live.decide(t, datetime(2026, 3, 18, 15, 51, tzinfo=ET), {}, {})  # the day is not blocked: decided on a retry
+    assert json.loads(p.read_text())["date"] == str(t)
+    assert [x.name for x in (root / "decisions").iterdir()] == [f"{t}.json"]
