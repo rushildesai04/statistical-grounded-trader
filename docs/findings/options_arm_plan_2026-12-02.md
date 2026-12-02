@@ -22,9 +22,11 @@ nothing to do with call options. In this document an exchange-traded contract is
    hypothesis (section 2 gives the reasons), no comparable options study of ours or of a cited source supports or
    refutes it, and nothing here treats it as a result.
 3. **The fade cannot be moved into options**: 30 of the 38 stocks shorted since 2026-11-01 have no listed options.
-4. **Stock tape and option quotes are two entitlements, checked separately** (section 1a). The vendor's paid plan
-   lists both feeds, but the option exchange feed also needs its own signed agreement, and our own probe confirms the
-   agreement is what is missing today. Neither is bought or signed by this plan.
+4. **Stock tape and option quotes are two entitlements, checked separately** (section 1a). Each is refused to our
+   keys today, for its own stated reason. The vendor's plans page shows both feeds under one paid plan, and its
+   reference says the option exchange feed additionally needs a signed agreement; whether one purchase covers both
+   for this account, and with which agreements and fees, is not confirmed and is asked in the support message.
+   Neither is bought or signed by this plan.
 5. **What the free feed can and cannot do** (measured today, section 1a): its option quotes are "modified" by the
    vendor's own description, and in our probe one contract's quoted width went from 7% to 12% of its mid in twelve
    seconds. They cannot support an executable comparison. The recorder is therefore restricted to feasibility and data quality, and
@@ -70,8 +72,8 @@ Products, entitlements and fees, each on its own line because they are separate 
 
 | Item | Status | Source |
 |---|---|---|
-| Stock full tape, real time | not entitled. Listed in the vendor's paid plan ($99 a month on its plans page) | vendor market-data page; our 403 |
-| Option exchange feed (OPRA) | not entitled. Listed in the same paid plan, **and** served only when the account "has a real-time subscription and has signed the OPRA agreement": a second, separate step | vendor option-chain reference; our 403 names the agreement |
+| Stock full tape, real time | not entitled (refused: "subscription does not permit querying recent SIP data"). The vendor's plans page shows it under its paid plan at $99 a month; not confirmed for this account | vendor market-data page; our 403 |
+| Option exchange feed (OPRA) | not entitled (refused: "OPRA agreement is not signed"). The plans page shows it under the paid plan too; whether that is one purchase with the stock tape is not confirmed. Served only when the account "has a real-time subscription and has signed the OPRA agreement": a second, separate step | vendor option-chain reference; our 403 names the agreement |
 | Exchange or professional-status fees on top of the plan | not established from the documentation we could open | to ask (section 5 message) |
 | History | option trades and bars since February 2024; quote history not offered on any page we could open | vendor historical-option-data page |
 | Option trading fees at the paper broker | no commission on the trading API; regulatory and clearing fees passed through, amounts not readable from the page (the schedule is a PDF we could not open); index options $0.50 a contract | vendor support and blog pages |
@@ -110,23 +112,23 @@ attributed to the guide.
 | Universe | the 21 registered megacap names |
 | Event | a name called +1 by a valid live 15:50 decision on a day when both sets decided live: the events the paper book `megacap_long` trades. The registered ledger also counts batch-decided days; those have no live moment at which a quote could be taken and are excluded here, and said so in every table. No live decision, no event |
 | Contract | a standard call: style american, size 100, root equal to the underlying; anything else is refused and counted. A contract whose symbol, strike or size is not the same at the exit as at the entry was adjusted during the hold (a special dividend usually moves the strike and leaves the size at 100): the event is recorded as "adjusted during hold" and left out of the result, counted |
-| Expiration | the nearest listed expiration at least 7 calendar days after the decision day (never the expiration week) |
-| Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money). A moneyness rule, so no pricing model is needed to choose it. The underlying quote must be two-sided and at most 5 s old, else the event is "not opened: underlying quote" (counted). No listed strike at or below 97%: "not opened: no strike" (counted); no fallback strike |
-| Measurement time | 15:55:00 ET on the decision day (entry side) and 15:55:00 ET on the next session (exit side) |
+| Expiration | the nearest listed expiration date E with 7 <= E - D <= 21 calendar days, D being the capture day. Only listed dates can be chosen (a holiday is never listed). None in that window: not selected, reason "no expiration" (counted). At the exit, one session later, at least 2 calendar days remain |
+| Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money), whatever strike spacing the exchange lists. The rule runs on the WHOLE contract list for that expiration (every page read; a list that could not be read whole is "not selected: contract list incomplete"). A moneyness rule, so no pricing model is needed to choose it. The underlying quote must be usable: bid above zero, ask at or above the bid, width at most 1% of the mid, and at most 5 s old (the 1% is ours, fixed now, so a one-sided or very wide single-exchange quote cannot move the 97% line). On the free plan the mid is one exchange's; on the full tape it would be the national best bid and offer: the feed is stored with every row, and selections made on the two are not assumed equal, else the event is "not opened: underlying quote" (counted). No listed strike at or below 97%: "not opened: no strike" (counted); no fallback strike |
+| Measurement time | five minutes before the session's regular close: 15:55:00 ET, or 12:55:00 ET on an exchange early-close session (entry side); the same moment of the next session (exit side) |
 | Entry price (executable test only, exchange feed) | the ask; "not opened" (counted) when: quote older than 5 s, no bid, displayed ask size below the contracts, or spread above 5% of the mid. On the free feed no entry price exists: its quotes are stored as data-quality observations |
 | Exit price (executable test only, exchange feed) | the bid at the next session's measurement time. A name called +1 again is still measured day by day (closed and reopened on paper), so each event stands alone and matches a ledger row; the saving from holding through is reported separately as a secondary figure |
 | Stops | none. Stop orders on options are simulated by brokers and can fill far from the stop on a wide quote |
 | Size | one contract per event for measurement. Results are stated in dollars per contract, per dollar of premium paid, and per dollar of underlying notional (100 shares at the underlying mid). No delta or other model value enters a result or a criterion; a delta may be shown beside a row as a labelled model figure only. A real size is a decision for Stage 5 |
 | Fees | per contract, as the broker lists them on the day (regulatory, clearing, activity fee on sells); no commission assumed only while the broker's schedule says so |
 | Earnings | no exclusion (the stock ledger has none); events whose holding night contains the company's earnings are flagged and reported with and without |
-| Expiration, exercise | never held within 2 sessions of expiration; long only, so no assignment |
+| Expiration, exercise | by construction never held to expiration (rule above); long only, so no assignment; never exercised: the position is sold at the exit moment |
 | Missing data | a missing or refused quote is a recorded status, never an inferred price |
 
 Comparison, per event, three rows, and which one decides:
 
 | Row | Prices | Role |
 |---|---|---|
-| **Stock at the same moments** | 100 shares bought at the 15:55:00 ask and sold at the next session's 15:55:00 bid, from the same quote snapshots | **the deciding baseline** for every criterion below: same window, same clock, same feed as the option |
+| **Stock at the same moments** | 100 shares bought at the measurement-time ask and sold at the next session's measurement-time bid, from the same quote snapshots | **the deciding baseline** for every criterion below: same window, same clock, same feed as the option |
 | Option | the Stage 1 contract, ask in, bid out, fees | the candidate |
 | No trade | zero | reference |
 | Registered ledger row (close to close) | as the ledger marks it | context only: it differs from the first row by the last five minutes of two sessions and by its cost model, so nothing is decided against it |
@@ -147,13 +149,14 @@ stock, or an "edge", in the recorder, in any report line, or in any later readin
 
 | Item | Rule |
 |---|---|
-| When | once a session, starting 15:55:00 ET (five minutes before the close; 12:55:00 on a half day) |
+| When | three short runs a session, each checking the exchange calendar and doing nothing outside its minute: **prepare** 20 minutes before the close (15:40 ET; reads the contract lists, which do not change during the day), **capture** five minutes before the close (15:55:00 ET; 12:55:00 on an early close), **after** 20 minutes after the close |
 | Names | all 21, every session, whatever the model called (the +1 calls are joined afterwards from the decision files, read-only). This doubles as the "no trade" rows and removes any dependence on the live job's timing |
-| Per name, entry leg | underlying quote (fields, feed, source time, our receipt time); the contract list for the Stage 1 expiration; the selected contract or the reason none was selected; that contract's indicative quote, sizes, exchange codes, source time, receipt time; open interest and its date |
-| Per name, exit leg | the contract selected at the previous session's capture, read again: still listed, same size and root, its indicative quote and times |
-| After the close (about 16:20 ET) | the delayed trade prints of each selected contract between 15:50 and 16:00, as prints (a print is when a price occurred, not a price we could have had) |
-| Storage | one append-only file per session under `reports/options_recorder/`; a row is written once and never rewritten; receipt time is ours, the source time is the vendor's, both kept |
-| Requests | about 70 a session, spaced 0.3 s, GET only; a refused or late request is a recorded status and is not retried into the next minute |
+| Per name, entry leg | underlying quote: bid, ask, sizes, feed, source time, our receipt time (the stock mid is what the selection rule consumed, so it is kept to make every selection checkable). The selected contract (symbol, expiration, strike, open interest and its date) or the reason none was selected. For the selected contract's option quote, **data-quality measures only**: present or not, two-sided, bid above zero, width as a share of its own mid, bid and ask sizes, exchange codes, age (our receipt time less the source time) |
+| Per name, exit leg | the contract selected at the previous session's capture, read again at this capture: still listed, same size, root, strike and symbol (else flagged adjusted), and the same data-quality measures of its quote |
+| After the close | for each selected contract: the number of trade prints the vendor serves for the last ten minutes of the session and the age of the newest one. Counts and ages, no print prices |
+| **Never stored** | an option's bid, ask, mid, last or print PRICE, on either leg. The decision needs none of them, and two stored prices of one contract a session apart are one subtraction away from a figure that would read as an option return. The restriction is in the file format, not only in this sentence: the writer takes a fixed list of fields and a test fails if a price field is added |
+| Storage | one file per run and session under `reports/options_recorder/`, written whole or not at all and never rewritten (a second run of the same step finds the file and stops); receipt time is ours, the source time is the vendor's, both kept |
+| Requests | GET only, existing keys, which share one rate limit with the trading loop. So: **3 requests inside the last ten minutes of the session** (one batched stock-quote request for the 21 names, one batched option-quote request for the day's selections, one for the previous session's), all at the capture second; the 21 contract-list requests go out at 15:40, before the 15:50 job, 0.5 s apart; the 21 exit-leg contract records and the print counts after the close. At most 60 requests a run. A refusal for rate (HTTP 429) ends that run at once and is recorded; nothing is retried |
 | Switch | a file `reports/options_recorder/OFF` stops it at the next run with no restart |
 | Isolation | own package (`src/sgt/options/`), own script, own folder; reads decision files only to label rows; imports no book, ledger or order module; the client it uses has no method that sends an order |
 | Reporting | one line in the nightly report: names captured of 21, contracts selected, exit legs found, failures by reason. No dollars |
@@ -163,11 +166,11 @@ What is counted, and the acceptance fixed now (20 sessions, about 420 name-sessi
 | Count | Acceptance for "ready for an executable test" |
 |---|---|
 | Sessions captured within 10 s of the scheduled second | at least 19 of 20 |
-| Name-sessions with exactly one contract selected | at least 95%; every failure has one of the listed reasons |
+| Of the name-sessions whose underlying quote was usable: exactly one contract selected | at least 95%. "Not selected" for no expiration, no strike or an incomplete list counts against it; an unusable underlying quote is outside this row (next row), because it is the stock side's weakness on one exchange and not a fault of the rule |
 | Selected contracts found unchanged at the exit leg | at least 98% of those not flagged as adjusted |
-| Underlying quotes two-sided and at most 5 s old at capture | reported; this is the stock side's known weakness on one exchange and is expected to be the binding one |
+| Name-sessions with a usable underlying quote at capture | reported, no threshold: expected to be the binding weakness on one exchange, and the number that says what the full tape would change |
 | Option quote source time within 5 s of capture | reported per name: tells which names would need a wider freshness rule on any feed |
-| Liquidity flags (two-sided, bid above zero, open interest at least 100) | reported as shares of name-sessions; the indicative width is stored and never thresholded, because it is not an exchange width |
+| Liquidity flags (two-sided, bid above zero, open interest at least 100) | reported as shares of name-sessions. The quote's relative width is stored as a data-quality measure of this feed and is never thresholded or converted to dollars: it is not an exchange width |
 
 Read once, after the 20th captured session. Outcome A (acceptances met): the rule and the capture are ready; the
 owner's decision 2 is then about money and an agreement only. Outcome B (not met): the failing rule is named and
