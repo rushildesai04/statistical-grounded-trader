@@ -50,3 +50,54 @@ def test_a_failed_model_decision_never_skips_the_book_steps_that_close_stale_pos
     assert len(decides) == 2 and all(ln.rstrip().endswith("|| true") for ln in decides), decides
     for book in ("megacap", "megacapext", "megacaplong"):
         assert re.search(rf"sms_control\.py {book}\b", cmd), f"{book} book step missing from the live job"
+
+
+def test_the_live_job_closes_the_books_even_when_the_months_model_is_missing():
+    """2026-12-01: the 15-name set's December retrain was killed for memory, so its model file did not exist at 15:50.
+    The live job guarded the decision AND the two book steps on that file, so neither book was closed and both kept
+    the calls of 11-30 with no decision for the day (owner 2026-11-16: a call that is not renewed is not a position).
+    The book steps must not depend on the month's model; a missing model is a failed decision, which they handle."""
+    cmd = entry_cases()["megacaplive"]
+    assert "meta.json" not in cmd and "date +%Y-%m" not in cmd, "the live job must not be gated on the month's model"
+    guards = re.findall(r"^\s*if \[(.*?)\]; then", cmd, flags=re.M)
+    assert guards == [" -d reports/megacap_ext/models "], guards      # only: is the 15-name set installed at all
+    lines = [ln.strip() for ln in cmd.splitlines() if "/app/scripts/" in ln]
+    order = [re.search(r"scripts/(\w+\.py) (\w+)", ln).group(2) for ln in lines]
+    assert order == ["decide", "megacap", "decide", "megacapext", "megacaplong"], order
+    assert all(ln.endswith("|| true") for ln in lines[:-1]), "a failed step must not end the job before the book steps"
+
+
+def test_the_live_job_failure_text_does_not_say_positions_are_kept():
+    what, effect = ops_notify.JOBS["megacaplive"]
+    assert "stay as they were" not in effect and "closes what it holds" in effect
+
+
+def _run_live_job(tmp_path: Path, *, models_dir: bool) -> list[str]:
+    """Run the real ``job megacaplive`` case with ``python`` replaced by a recorder. The 15-name decision exits 1
+    (what ``load_models`` does when the month's model is missing); every other step exits 0."""
+    import os
+    import subprocess
+
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    if models_dir:
+        (home / "reports/megacap_ext/models/2026-11").mkdir(parents=True)     # last month's model only
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *"decide --set ext"*) exit 1 ;; esac\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", "megacaplive"], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return [" ".join(c.split()[:3]).replace("/app/scripts/", "") for c in calls.read_text().splitlines()]
+
+
+def test_live_job_run_for_real_with_no_model_for_the_month_still_runs_both_book_steps(tmp_path):
+    calls = _run_live_job(tmp_path, models_dir=True)
+    assert calls == ["megacap_forward.py decide", "sms_control.py megacap", "megacap_forward.py decide --set",
+                     "ops_notify.py megacaplive --log", "sms_control.py megacapext", "sms_control.py megacaplong"], calls
+
+
+def test_live_job_run_for_real_without_the_15_name_set_runs_only_the_six_name_steps(tmp_path):
+    assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py megacap"]

@@ -52,7 +52,10 @@ JOBS = {
     "fadeconfsize": ("fade confidence-sizing shadow", "Nothing was traded; it catches up on the next run."),
     "fadepricesize": ("fade price-sizing shadow", "Nothing was traded; it catches up on the next run."),
     "megacapretrain": ("monthly model training", "Today's 15:50 model run may have no models; it retries tomorrow."),
-    "megacaplive": ("live model calls (15:50)", "Today's model trades did not go in; positions stay as they were."),
+    # 2026-12-02: the old second sentence said "positions stay as they were". They do not: a book with no live
+    # decision today closes what it holds at today's close (owner 2026-11-16), and texts that separately.
+    "megacaplive": ("live model calls (15:50)", "Today's model trades did not go in. A model book with no decision "
+                                                "today closes what it holds at today's close."),
     "megacaphalf": ("half-day close of the model books (12:50)",
                     "On a half day the model books may still hold yesterday's calls; on a full day nothing is affected."),
     "execledger": ("execution model ledger",
