@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import logging
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from sgt.intraday.calendar import default_calendar
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
 from sgt.megacap.daily import build_daily
+from sgt.megacap.features import to_grid
 from sgt.megacap.live import (VOID_AFTER, EXT_TICKERS, ROOT, ROOT_EXT, TICKERS, LiveError, alpaca_bars, decide, mark,
                               model_dir, to_daily, train_month)
 
@@ -113,12 +115,22 @@ def retrain(month: str, cfg: ForwardSet) -> int:
     print("1-minute refresh:", dict(stats))
     check_history(store, cfg, upto)
     daily = adjusted_daily(upto, cfg)
-    spy_b, qqq_b = (store.read_frame(s, HIST_START, upto) for s in CONTEXT)
+    # 2026-12-02: the two market-context frames (about 2.2 million one-minute rows each since 2016) used to stay in
+    # memory for the whole loop and build_daily turned each into its grid again for every name: 30 of the 45 grid
+    # builds of the 15-name set, two thirds of the run, and a peak of 2.0 GB on a 2 GB machine (killed three times
+    # on 12-01, then 67 minutes under swap). Each is now read, gridded once and dropped before the next is read. A
+    # grid is the same arrays whoever asks for it: feature files and models compared bit for bit, before and after.
+    grids = []
+    for ctx in CONTEXT:
+        grids.append(to_grid(store.read_frame(ctx, HIST_START, upto)))
+        gc.collect()
+    spy_g, qqq_g = grids
     feats = {}
     for s in cfg.tickers:
-        feats[s] = build_daily(store.read_frame(s, HIST_START, upto), daily[s], spy_b, daily["SPY"], qqq_b,
-                               daily["QQQ"])
+        feats[s] = build_daily(store.read_frame(s, HIST_START, upto), daily[s], None, daily["SPY"], None,
+                               daily["QQQ"], spy_grid=spy_g, qqq_grid=qqq_g)
         feats[s].to_parquet(cfg.root / f"features_{s}_{month}.parquet")
+        gc.collect()
     meta = train_month(month, feats, root=cfg.root)
     print(json.dumps({s: {k: v for k, v in m.items() if k in ("rows", "last_session")} for s, m in meta["tickers"].items()}))
     return 0
