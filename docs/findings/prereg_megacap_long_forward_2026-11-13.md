@@ -86,3 +86,30 @@ Batch-decided days (owner, the same day: "Keep future batch-decided days counted
 labels. Do not remove observations retrospectively"): a session whose decision in either set was written after the
 close stays in the ledger exactly as the Ledger section defines, and the nightly line names it. The paper book
 never trades such a day. None has occurred from 2026-11-16 to 2026-11-23: every decision of both sets was live.
+
+## Note N2 (2026-12-02): the paper book was not closed on 2026-12-01. No rule, threshold or record changes
+What happened, read from the runner on 2026-12-02 (run logs, `book_orders`, `book_nav`, the decision files):
+
+| Step | Fact |
+|---|---|
+| 2026-12-01 08:18 ET | the 15-name set's monthly retrain was killed for memory (exit 137); again at 20:35 and 22:35 ET inside the evening update. The machine has 2 GB and had no swap; the retrain peaks near 1.9 GB (measured on a copy, 2026-12-01) |
+| 15:50 ET | no model file for 2026-12, so the 15-name set made no live decision. The 15:50 job guarded its whole 15-name block on that file: the decision AND the two book steps (`megacap_ext`, `megacap_long`) were skipped, with no line in any log |
+| Result | neither book wrote an order with fill session 2026-12-01. `megacap_long` kept AMD, JPM, LLY and MSFT at 0.0476 each and `megacap_ext` kept AMD 0.0923, JPM 0.25, LLY 0.25, WMT -0.25: the calls filled at the close of 2026-11-30 |
+| Rule that was not applied | the no-decision rule (owner 2026-11-16: a one-day call that is not renewed is not a position; the book is closed at that day's close). The same outcome as 2026-11-13, by another path |
+| 2026-12-02 00:41 ET | after swap was added, the retrain completed (67 minutes) and the catch-up recorded 2026-12-01 for the 15-name set as a batch day (`"mode": "batch"`, model month 2026-12) |
+
+What this does and does not touch:
+
+- **The ledger (decides) is unchanged.** It reads the two mark files, not the book. 2026-12-01 is a batch day in the
+  15-name set and is counted and labelled as every batch day is (owner 2026-11-24).
+- **The paper book (shown) carries one session it should not.** Both books hold the 2026-11-30 calls through the
+  session of 2026-12-02, until that day's close, when the 15:50 run writes orders. Under the rule both would have been
+  flat for that session. Nothing is booked or removed retrospectively: the session stays in the book's record, and
+  its return is the result of a missed close, not of a model call. The session of 2026-12-01 itself is the normal
+  holding day of the 2026-11-30 calls.
+
+Fixed on 2026-12-02: the 15:50 job's guard is now only "the 15-name set is installed"; with no model the decision
+fails loudly (logged and texted) and both book steps still run and close what is held
+(`tests/test_deploy_jobs.py` runs the job itself with a missing model). Swap (2 GB, the machine's own disk) was added
+the night before so the retrain completes. The job's failure text used to say "positions stay as they were"; it now
+says what happens.

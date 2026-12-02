@@ -37,7 +37,13 @@ if [ "${1:-}" = "job" ]; then
     # logs and texts every failure, so continue to the independent ext decision.
     megacaplive) run reports/megacap_forward/run.log python /app/scripts/megacap_forward.py decide || true
                run reports/ops/run.log python /app/scripts/sms_control.py megacap || true
-               if [ -f "reports/megacap_ext/models/$(date +%Y-%m)/meta.json" ]; then
+               # 2026-12-02: this block used to be guarded by the MONTH's model file. On 2026-12-01 that file was missing
+               # (the monthly retrain had been killed for memory), so the whole block was skipped, the two book steps
+               # with it: both books kept the calls of 11-30 through the close with no decision for the day, the
+               # failure of 11-13 by another path. The guard is now only "the 15-name set is installed" (the same
+               # test megacapretrain uses). With no model the decision fails loudly (logged, texted) and the book
+               # steps still run and close what is held.
+               if [ -d reports/megacap_ext/models ]; then
                  # Audit 2026-11-21 (D-3): under set -e a failed ext decision ended the job here, so the two book steps
                  # below never ran, and they are the steps that CLOSE what the book holds when today has no live
                  # decision (owner 2026-11-16, after exactly this on 11-13). run() has already logged and texted
