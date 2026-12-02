@@ -750,6 +750,28 @@ The three differ by where the entry is read (a print 1.5 to 4 s old, the entry c
 after the decision) and by the costs each carries (modeled spread plus assumed locate in the first two; the quotes
 themselves plus the assumed locate in the third).
 
+### 2026-12-01 (Tue): the whole day, every trade and model-book decision
+
+The owner asked for the day audited whole (winners, refused and missed setups, model books), not only its losses.
+The audit is `docs/findings/day_audit_2026-12-01.md`; what it adds to the two reviews above:
+
+- **Reconciled:** 94 alerts, 66 rows, 3 shorts (BIAF stop, ELPW +10.74% settled, AMBR -3.81%), 1 long (LAES +1.05%
+  settled), 1 long qualified and not opened under the cost cap (GLAS), 1 skip (HXHX: a real pause inside the alert
+  minute and a reopening the one-exchange feed did not show). Every table adds to its population.
+- **The winner is a row like the others.** ELPW: the fade developed inside the entry minute and held to the clock;
+  the hour's low was not an exit the rule could know.
+- **Borrow:** none of the day's three shorts, and none of the 15 shorts of the registered cohort so far, was
+  shortable at the paper broker; the other broker's list showed shares for all 15. Flags only. Unresolved, and the
+  reason an order test at the paper broker would only exercise rejects.
+- **Model books:** the returns of 12-01 belong to the calls of 11-30. What the missed close cost is the 12-02
+  session: two books carried those calls with no decision behind them. A carried return is labelled in the reports
+  from #245; it is never a model call.
+- **Lesson (process):** a failure that recurs by a new path is a class. After 11-13 and 12-01 the whole path from
+  "decision" to "close" was read and four more ways to the same state were closed before they happened (a half
+  written decision file, an unreadable one, a request hanging past the close, a restart in the last ten minutes).
+- **No new rule.** BIAF's pattern (the channel's own news alert before the entry) is the population the held-out
+  test of 2026-11-20 already answered (FAIL as a gate).
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
