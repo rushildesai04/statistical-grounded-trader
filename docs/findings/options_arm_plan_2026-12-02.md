@@ -1,7 +1,9 @@
 # Options arm: feasibility in our environment and one staged plan
 
-Written 2026-12-02, after the review of the owner's guide (`options_source_review_2026-12-02.md`). Nothing in this
-document is built. No options trading logic, order code or purchase exists or is authorized by it.
+Written 2026-12-02, after the review of the owner's guide (`options_source_review_2026-12-02.md`); revised the
+same day after the owner approved the specification and an isolated no-cost recorder ("No options orders are
+authorized"). No options trading logic or order code exists or is authorized by this document. The recorder of
+section 3 (Stage 2) is the only thing to be built, after an independent review of this specification.
 
 **Names, kept apart.** "megacap long calls" in this repository means the LONG CALLS OF THE DAILY MODEL: stock
 positions (a +1 decision held close to close) in the paper book `megacap_long` and its registered ledger. It has
@@ -13,14 +15,20 @@ nothing to do with call options. In this document an exchange-traded contract is
 1. **No options strategy deserves trading code today.** The guide supplies no rule; an option adds spread, time decay
    and volatility exposure on top of a signal, and none of our signals has yet shown a positive result after costs on
    a record that could have been traded (`docs/READINESS.md` blocker 1).
-2. **One candidate is worth specifying and measuring at no cost**: a call option in place of the stock for the
-   registered megacap long-call signal ("call substitute"). It is the only place where we have a registered signal on
-   liquid, optionable names, a registered stock ledger to compare against, and one-leg execution with a capped loss.
-   The honest prior is that the stock version is the better expression for a one-day signal; the plan is built so the
-   first two stages cost nothing and can end it.
+2. **One candidate is specified**: a call option in place of the stock for the registered megacap long-call signal
+   ("call substitute"). It is the only place where we have a registered signal on liquid, optionable names, a
+   registered stock ledger to compare against, and one-leg execution with a capped loss. Whether the option or the
+   stock is the better expression of a one-day signal is **not known**: "the stock version wins" is our prior
+   hypothesis (section 2 gives the reasons), no comparable options study of ours or of a cited source supports or
+   refutes it, and nothing here treats it as a result.
 3. **The fade cannot be moved into options**: 30 of the 38 stocks shorted since 2026-11-01 have no listed options.
-4. The same vendor subscription the owner is already weighing for the real-time stock tape is what the options quote
-   feed needs. One decision covers both.
+4. **Stock tape and option quotes are two entitlements, checked separately** (section 1a). The vendor's paid plan
+   lists both feeds, but the option exchange feed also needs its own signed agreement, and our own probe confirms the
+   agreement is what is missing today. Neither is bought or signed by this plan.
+5. **What the free feed can and cannot do** (measured today, section 1a): its option quotes are "modified" by the
+   vendor's own description, and in our probe one contract's quoted width went from 7% to 12% of its mid in twelve
+   seconds. They cannot support an executable comparison. The recorder is therefore restricted to feasibility and data quality, and
+   computes no option profit, cost or "edge".
 
 ## 1. What we have and what is missing
 
@@ -40,6 +48,35 @@ Read from the runner with the existing paper keys on 2026-12-02 (GET requests on
 | Exercise and assignment | none | a long-only arm never has assignment; it must still never hold a contract into its expiration day (the broker closes at-risk positions from about 15:30 ET, best efforts) |
 | Portfolio exposure and buying power | per-book paper values | a premium-at-risk limit per name, per day and for the arm; a switch to stop it |
 
+## 1a. What the existing keys can actually read (probe of 2026-12-02, 14:26 to 14:28 ET, market open)
+
+GET requests only, from the runner, with the existing paper keys; three names (MSFT, NVDA, WMT), two strikes each,
+two reads 12 seconds apart. Vendor statements are from its documentation (sources at the end).
+
+| Field the specification needs | Readable today | What was observed |
+|---|---|---|
+| Contract identity | yes | 21-character symbol, name, id; root and underlying symbol; type; style `american`; `size` and `multiplier` 100; status; tradable. 0 non-standard among the 1,047 call contracts listed for the three names at 7 to 21 days |
+| Expiration, strike | yes | MSFT and NVDA list Mon/Wed/Fri expirations; WMT weekly Fridays. 61 to 101 strikes per expiration |
+| Open interest | partly | present with its date on some contracts (the one printed was dated 2026-11-30, two days before the probe), `null` on others |
+| Option bid, ask, sizes, exchange codes, quote time | yes, **indicative feed only** | fields `bp ap bs as bx ax c t`. Quote times were 0.1 to 4.5 s before the request on five of six contracts; the sixth (WMT 123 call) was 59 s old and unchanged 12 s later |
+| Is the option quote an exchange quote | **no** | vendor: the free feed's "quotes are modified" and "not actual OPRA quotes". Observed: MSFT 9-Dec 460 call 18.05 / 19.31, twelve seconds later 17.41 / 19.58, about a second after that 17.73 / 19.25: a quoted width of 7% to 12% of the mid on three consecutive reads (the stock was not read over the same seconds, so this is an observation about the feed, not a measured error) |
+| Option exchange feed | **refused** | HTTP 403 "OPRA agreement is not signed" |
+| Option trades | yes, about 15 minutes late | prints with price, size, exchange, condition; the newest print served on any of the six contracts was 15.4 minutes before the request |
+| Historical option quotes | **no endpoint** | `GET /v1beta1/options/quotes` answers 404; the vendor's overview lists historical trades and bars, and latest quotes only. Whether the paid plan adds quote history is not established |
+| Greeks, implied volatility | yes (vendor's model on the modified quotes) | shown, never used in a rule |
+| Underlying quote | one exchange, real time | IEX only: `bp ap bs as t`, 0.1 to 0.9 s old; widths seen 5 cents (MSFT), 7 cents (WMT), 74 cents (NVDA, 0.5%). The full-tape quote is refused for recent data ("subscription does not permit querying recent SIP data") |
+
+Products, entitlements and fees, each on its own line because they are separate things:
+
+| Item | Status | Source |
+|---|---|---|
+| Stock full tape, real time | not entitled. Listed in the vendor's paid plan ($99 a month on its plans page) | vendor market-data page; our 403 |
+| Option exchange feed (OPRA) | not entitled. Listed in the same paid plan, **and** served only when the account "has a real-time subscription and has signed the OPRA agreement": a second, separate step | vendor option-chain reference; our 403 names the agreement |
+| Exchange or professional-status fees on top of the plan | not established from the documentation we could open | to ask (section 5 message) |
+| History | option trades and bars since February 2024; quote history not offered on any page we could open | vendor historical-option-data page |
+| Option trading fees at the paper broker | no commission on the trading API; regulatory and clearing fees passed through, amounts not readable from the page (the schedule is a PDF we could not open); index options $0.50 a contract | vendor support and blog pages |
+| A second vendor for option quote history | not examined; no account, no terms accepted | - |
+
 ## 2. Why the call substitute, and why not the others
 
 | Candidate | Data we can get | Execution | Risk | Research cost | Testable | Verdict |
@@ -50,12 +87,13 @@ Read from the runner with the existing paper keys on 2026-12-02 (GET requests on
 | Hedge overlay | index products liquid | one leg | steady cost | medium | no need shown | no |
 | Credit spreads, condors, straddles | needs volatility history | two to four legs, assignment | short-option tails | high | no signal of ours | no |
 
-What the option adds to the stock version, per call, and why the prior is unfavourable: the signal is a one-day
-close-to-close call. Its ledger so far reads +1.37% over 10 sessions (75 calls, 38 winners; holding the 21 names made
--0.62% over the same sessions): **10 sessions decide nothing**, and the registered decision point is 2027-04-30. A
-call option keeps only its delta's share of the move, pays the option's spread twice and one night of time decay,
-and carries implied-volatility risk over earnings nights. Its advantages are a capped loss and less capital. Whether
-those outweigh the costs is an empirical question that can be answered without placing an order.
+What the option adds to the stock version, per call: the signal is a one-day close-to-close call. Its ledger so far
+reads +1.37% over 10 sessions (75 calls, 38 winners; holding the 21 names made -0.62% over the same sessions): **10
+sessions decide nothing**, and the registered decision point is 2027-04-30. A call option keeps only its delta's
+share of the move, pays the option's spread twice and one night of time decay, and carries implied-volatility risk
+over earnings nights; it caps the loss at the premium and uses less capital. **Prior hypothesis, not a finding:** for
+a one-day hold the costs outweigh the cap. We hold no option quotes from which to test it, and the guide offers no
+measured result. It can be answered only on executable quotes, without placing an order.
 
 ## 3. Staged plan
 
@@ -75,8 +113,8 @@ attributed to the guide.
 | Expiration | the nearest listed expiration at least 7 calendar days after the decision day (never the expiration week) |
 | Strike | the highest listed strike at or below 97% of the underlying's quote mid at the measurement time (about 3% in the money). A moneyness rule, so no pricing model is needed to choose it. The underlying quote must be two-sided and at most 5 s old, else the event is "not opened: underlying quote" (counted). No listed strike at or below 97%: "not opened: no strike" (counted); no fallback strike |
 | Measurement time | 15:55:00 ET on the decision day (entry side) and 15:55:00 ET on the next session (exit side) |
-| Entry price | the ask; "not opened" (counted) when: quote older than 5 s, no bid, displayed ask size below the contracts, or spread above 5% of the mid |
-| Exit price | the bid at the next session's measurement time. A name called +1 again is still measured day by day (closed and reopened on paper), so each event stands alone and matches a ledger row; the saving from holding through is reported separately as a secondary figure |
+| Entry price (executable test only, exchange feed) | the ask; "not opened" (counted) when: quote older than 5 s, no bid, displayed ask size below the contracts, or spread above 5% of the mid. On the free feed no entry price exists: its quotes are stored as data-quality observations |
+| Exit price (executable test only, exchange feed) | the bid at the next session's measurement time. A name called +1 again is still measured day by day (closed and reopened on paper), so each event stands alone and matches a ledger row; the saving from holding through is reported separately as a secondary figure |
 | Stops | none. Stop orders on options are simulated by brokers and can fill far from the stop on a wide quote |
 | Size | one contract per event for measurement. Results are stated in dollars per contract, per dollar of premium paid, and per dollar of underlying notional (100 shares at the underlying mid). No delta or other model value enters a result or a criterion; a delta may be shown beside a row as a labelled model figure only. A real size is a decision for Stage 5 |
 | Fees | per contract, as the broker lists them on the day (regulatory, clearing, activity fee on sells); no commission assumed only while the broker's schedule says so |
@@ -97,26 +135,53 @@ Reported: net dollars per event, dollars at risk, worst day and drawdown, capita
 opened, and the uncertainty. The unit of uncertainty is the SESSION (about seven megacap calls a day move together):
 whole sessions are resampled; "150 events" is about 20 sessions of information, not 150.
 
-### Stage 2: data and feasibility (1.5 days; no orders; no spending for step A)
+### Stage 2: the recorder (approved 2026-12-02; no orders; no spending)
 
-| Step | What | Cost | Acceptance |
-|---|---|---|---|
-| A. Recorder on the indicative feed | after the 15:50 job, for each +1 name: the chosen contract's quote and the underlying's quote at 15:55, and the same contract again at 15:55 next session. About 42 requests a day (one snapshot request per name, spaced; the alert loop's request budget has priority and a refused request is a recorded status). Append-only file with receipt times, each line labelled "indicative, not an exchange quote" | none | 20 sessions with at least 95% of events recorded on both sides; request budget shared with the alert loop never exceeded. **This step measures the size of the cost only.** The quote-size and spread rules of Stage 1 and the "could be opened" share are not judged on this feed: whether its sizes and spreads are those of the exchanges is not established |
-| B. Coverage count for the fade | once: of the alerts that qualified for a short, how many had a listed put with a bid at the alert | none | a number; no further step is planned on it |
-| C. Exchange quotes | only if A does not already end the question: the vendor's paid plan with the options agreement, then the same recorder on the exchange feed | **owner decision: a subscription and an agreement.** Our READINESS file records $99 a month for the plan from earlier vendor reading; to be confirmed with the vendor before any purchase, together with the pending support questions | a probe from the runner returns exchange quotes for 21 of 21 names on 5 consecutive sessions |
+**The decision it answers.** One question, for the owner's later choice about paying for and signing the option
+exchange feed: *is the Stage 1 selection rule operable on every name every session, and is our capture reliable
+enough that the first paid month would produce a valid executable comparison from its first day?* It answers with
+counts. It does **not** answer whether the option beats the stock, what an option round trip costs, or anything
+about profit: the free feed's quotes are modified and the stock quote is one exchange, so neither side of the
+comparison is executable on this data. No option price is turned into a return, a cost in dollars against the
+stock, or an "edge", in the recorder, in any report line, or in any later reading of its files.
 
-Decision value of step A before any purchase: the indicative record shows the size of the spread and of one night of
-decay against what the stock row earns. **Early stop, after 5 full sessions and again at 10 and 20:** if the option's
-median round-trip quoted cost in dollars per contract (ask less bid at entry, plus fees) is more than TWICE the stock
-row's mean gross dollars per 100 shares over the same events, the candidate ends there and nothing is bought. The
-factor of two is the margin for a bias we cannot measure without exchange quotes: an indicative spread may be
-narrower or wider than the real one, and the direction is not established. Anything short of that margin is
-"inconclusive on this feed", which sends the question to decision 2, not to a go. Indicative quotes can support this
-one stop; they can never support a go.
+| Item | Rule |
+|---|---|
+| When | once a session, starting 15:55:00 ET (five minutes before the close; 12:55:00 on a half day) |
+| Names | all 21, every session, whatever the model called (the +1 calls are joined afterwards from the decision files, read-only). This doubles as the "no trade" rows and removes any dependence on the live job's timing |
+| Per name, entry leg | underlying quote (fields, feed, source time, our receipt time); the contract list for the Stage 1 expiration; the selected contract or the reason none was selected; that contract's indicative quote, sizes, exchange codes, source time, receipt time; open interest and its date |
+| Per name, exit leg | the contract selected at the previous session's capture, read again: still listed, same size and root, its indicative quote and times |
+| After the close (about 16:20 ET) | the delayed trade prints of each selected contract between 15:50 and 16:00, as prints (a print is when a price occurred, not a price we could have had) |
+| Storage | one append-only file per session under `reports/options_recorder/`; a row is written once and never rewritten; receipt time is ours, the source time is the vendor's, both kept |
+| Requests | about 70 a session, spaced 0.3 s, GET only; a refused or late request is a recorded status and is not retried into the next minute |
+| Switch | a file `reports/options_recorder/OFF` stops it at the next run with no restart |
+| Isolation | own package (`src/sgt/options/`), own script, own folder; reads decision files only to label rows; imports no book, ledger or order module; the client it uses has no method that sends an order |
+| Reporting | one line in the nightly report: names captured of 21, contracts selected, exit legs found, failures by reason. No dollars |
+
+What is counted, and the acceptance fixed now (20 sessions, about 420 name-sessions):
+
+| Count | Acceptance for "ready for an executable test" |
+|---|---|
+| Sessions captured within 10 s of the scheduled second | at least 19 of 20 |
+| Name-sessions with exactly one contract selected | at least 95%; every failure has one of the listed reasons |
+| Selected contracts found unchanged at the exit leg | at least 98% of those not flagged as adjusted |
+| Underlying quotes two-sided and at most 5 s old at capture | reported; this is the stock side's known weakness on one exchange and is expected to be the binding one |
+| Option quote source time within 5 s of capture | reported per name: tells which names would need a wider freshness rule on any feed |
+| Liquidity flags (two-sided, bid above zero, open interest at least 100) | reported as shares of name-sessions; the indicative width is stored and never thresholded, because it is not an exchange width |
+
+Read once, after the 20th captured session. Outcome A (acceptances met): the rule and the capture are ready; the
+owner's decision 2 is then about money and an agreement only. Outcome B (not met): the failing rule is named and
+fixed in a dated revision before any purchase. Either way no claim about option returns is made.
+
+Also in Stage 2, once: the coverage count for the fade (of the alerts that qualified for a short, how many had a
+listed put with a bid at the alert). A number; no further step is planned on it.
+
+Stage 2 on exchange quotes (the executable comparison of Stage 3) starts only after the owner's decision 2.
 
 ### Stage 3: research and replay (2 days of work; elapsed time set by the sample)
 
-- **Dataset:** prospective only, from the recorder. No historical backtest: we have no historical option quotes, and
+- **Dataset:** prospective only, from the recorder running on the exchange feed and the full stock tape (both
+  entitlements of decision 2). Rows recorded on the free feed are never part of it. No historical backtest: we have no historical option quotes, and
   option prices will not be inferred from stock returns. Theoretical values may be shown as scenarios, labelled as a
   model.
 - **Fill model:** buy at the ask, sell at the bid, at the recorded size; fees per contract; an event that fails a
@@ -168,27 +233,38 @@ pilot stops, and who can switch it on.
 
 ### Order of work
 
-| Priority | Task | Depends on | Effort |
-|---|---|---|---|
-| 1 | owner: yes or no to Stage 1 as written and to the Stage 2 recorder (A) and count (B) | nothing | a reply |
-| 2 | recorder, count, pre-registration | 1 | 2 days |
-| 3 | 20 to 25 sessions of recording; one read | 2 | elapsed |
-| 4 | owner: subscription and options agreement (C) | support answers; 3 not ended | a decision |
-| 5 | Stage 4 | 3 passed on exchange quotes; stock ledger keep; owner's word for paper orders | 4 days + 10 sessions |
+| Priority | Task | Depends on | Effort | Status |
+|---|---|---|---|---|
+| 1 | Stage 1 specification and the recorder | owner's approval | 1 day (the scope shrank: no cost arithmetic) | approved 2026-12-02; built after the independent review of this text |
+| 2 | 20 captured sessions; one read of the counts | 1 | elapsed (about four weeks) | - |
+| 3 | owner: the paid plan, the option-feed agreement, any exchange fees (decision 2) | the vendor's answers; 2 | a decision | open |
+| 4 | Stage 3 on exchange quotes; pre-registration before the first outcome | 3 | 2 days + 20 to 25 sessions | - |
+| 5 | Stage 4 | 4 passed; the stock ledger's keep; the owner's word for paper orders | 4 days + 10 sessions | - |
 
 ## 4. Decisions that are the owner's
 
-Decisions 1 to 3 are about the options arm. Decisions 4 to 8 are about the current books; they come from the same
-day's audit (`day_audit_2026-12-01.md`) and are listed here so there is one list. None of 4 to 8 is implemented:
-#245 reports those cases and leaves the choice open.
+Decisions 1 to 3 are about the options arm. Decisions 4 to 8 came from the same day's audit
+(`day_audit_2026-12-01.md`); the owner answered them on 2026-12-02 and the last column says what was done.
 
-| # | Decision | Options | Recommendation |
+| # | Decision | Owner's answer (2026-12-02) | State |
 |---|---|---|---|
-| 1 | Options arm: approve the Stage 1 specification and the no-cost Stage 2 recorder | yes / no / change a rule before it is frozen | yes: two days of work, no orders, no spending, and it can end the question |
-| 2 | Vendor plan and options data agreement (also the real-time stock tape of READINESS blocker 2) | buy one month / wait / use Schwab's data instead | wait for the support answers already drafted; decide once for both uses |
-| 3 | Paper option orders at the paper venue (Stage 4) | yes / no, later | not needed before Stage 3 is read |
-| 4 | A live decision exists but the book step fails after it (model books) | keep yesterday's calls and text the failure (today) / close the book | close: it is the same principle as the 2026-11-16 rule; needs the owner's word because it writes orders the rule does not name |
-| 5 | A stale model book found after the close | report and let the next 15:50 run resolve it (today) / close at the next open | keep today's behaviour |
-| 6 | Borrow: none of the 15 cohort shorts was shortable at the paper broker | open a locate-capable account sooner / keep the order | move it ahead of the paper order-lifecycle test, which would only exercise rejects |
-| 7 | ETF forward job: skip the evaluation after a data-check halt | yes / no | yes |
-| 8 | The support message to the data vendor | send | send |
+| 1 | Options arm: Stage 1 specification and the no-cost recorder | approved; no options orders; recorder only after independent review; no "edge" from non-executable quotes | specification above; recorder built after review |
+| 2 | Paid data plan, the option-feed agreement, exchange fees | open; stock tape and option feed to be verified as separate entitlements | not bought, not signed; questions in the support message (decision 8) |
+| 3 | Paper option orders at the paper venue (Stage 4) | not authorized | nothing built |
+| 4 | A valid decision exists but the book step fails after it | not "close everything": retry idempotently, escalate, never mark the day complete; close what the rule requires (the calls the decision does not renew); do not erase the valid signal | implemented (`sms_control.cmd_model_books`) |
+| 5 | A stale model book found after the close | report only until a recovery policy is approved; name the exposure at once; prepare a next-open proposal | 16:05 ET text and nightly line implemented; proposal in `model_book_recovery_proposal_2026-12-02.md`, awaiting the owner |
+| 6 | Borrow: none of the 16 cohort shorts through 12-02 (13 through 12-01) was shortable at the paper broker | prepare the locate-capable broker path now; open nothing | path in `day_audit_2026-12-01.md` section "Locate-capable broker path" |
+| 7 | ETF forward job after a data-check halt | skip the signal evaluation; never skip position management | implemented (`scripts/forward_paper.py` data gate; pending rebalance reported nightly) |
+| 8 | The support message to the data vendor | prepare recipient and final text for approval; no assumptions about account status | draft in `day_audit_2026-12-01.md` section "Vendor message"; not sent |
+
+## Sources (vendor documentation, opened 2026-12-02)
+
+- Market data plans and feeds: https://docs.alpaca.markets/docs/about-market-data-api
+- Option chain reference (indicative feed definition; exchange feed needs the signed agreement): https://docs.alpaca.markets/us/reference/optionchain
+- Historical option data: https://docs.alpaca.markets/us/docs/historical-option-data
+- Options trading overview (endpoints): https://docs.alpaca.markets/us/docs/options-trading-overview
+- Market data questions (15-minute rule for the full tape without a subscription): https://docs.alpaca.markets/us/docs/market-data-faq
+- Paper trading (how paper fills are simulated): https://docs.alpaca.markets/docs/paper-trading
+- Options trading (levels, exercise, expiration): https://docs.alpaca.markets/docs/options-trading
+- Option commissions: https://alpaca.markets/support/what-are-the-commission-fees-per-option-contract
+- Regulatory fees: https://docs.alpaca.markets/us/docs/regulatory-fees

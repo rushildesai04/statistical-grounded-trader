@@ -760,8 +760,9 @@ The audit is `docs/findings/day_audit_2026-12-01.md`; what it adds to the two re
   minute and a reopening the one-exchange feed did not show). Every table adds to its population.
 - **The winner is a row like the others.** ELPW: the fade developed inside the entry minute and held to the clock;
   the hour's low was not an exit the rule could know.
-- **Borrow:** none of the day's three shorts, and none of the 15 shorts of the registered cohort so far, was
-  shortable at the paper broker; the other broker's list showed shares for all 15. Flags only. Unresolved, and the
+- **Borrow:** none of the day's three shorts, and none of the 13 shorts of the registered cohort through 12-01 (16
+  with the three of 12-02), was shortable at the paper broker; the other broker's list showed shares for all of
+  them. Flags only. Unresolved, and the
   reason an order test at the paper broker would only exercise rejects.
 - **Model books:** the returns of 12-01 belong to the calls of 11-30. What the missed close cost is the 12-02
   session: two books carried those calls with no decision behind them. A carried return is labelled in the reports
