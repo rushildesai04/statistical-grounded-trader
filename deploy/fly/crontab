@@ -99,3 +99,13 @@
 # 13:05 answers a half day (on a full day the session is still open and it prints one line); 16:05 a full day.
 5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
 5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
+# Options data recorder (2026-12-02): three short read-only steps a session. Each checks the exchange calendar and does
+# nothing outside its own minute, so the 12:xx lines act only on a half day (13:00 close) and the 15:xx / 16:xx lines
+# only on a full day. prepare reads the contract lists BEFORE the 15:50 job; capture makes two requests at five
+# minutes before the close; after runs once the session is over.
+40 12 * * 1-5  /app/deploy/entrypoint.sh job optprepare
+55 12 * * 1-5  /app/deploy/entrypoint.sh job optcapture
+20 13 * * 1-5  /app/deploy/entrypoint.sh job optafter
+40 15 * * 1-5  /app/deploy/entrypoint.sh job optprepare
+55 15 * * 1-5  /app/deploy/entrypoint.sh job optcapture
+20 16 * * 1-5  /app/deploy/entrypoint.sh job optafter

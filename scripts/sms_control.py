@@ -385,6 +385,18 @@ def last_final_session(now_et: datetime) -> date:
     return d
 
 
+def options_line(day: date) -> str | None:
+    """The options data recorder's counts for the nightly report (data quality only: no dollars, no prices). A
+    measurement reaches the owner through an existing report (owner 2026-11-27); it never breaks that report."""
+    try:
+        from sgt.options import recorder
+
+        return recorder.report_line(day)
+    except Exception:  # noqa: BLE001 - logged; the report is sent without the line
+        log.exception("options recorder line unavailable")
+        return None
+
+
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now))
@@ -395,7 +407,8 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/fade_hold")),
                                   digest.challenger_research(Path("reports/fade_brain")),
                                   digest.challenger_research(Path("reports/fade_tod")),
-                                  digest.challenger_research(Path("reports/learning"))])
+                                  digest.challenger_research(Path("reports/learning")),
+                                  options_line(now.date())])
     sms = Sms()
     try:
         for part in digest.parts(text):             # 2026-11-09: one SMS cut the digest at SMS_MAX characters
