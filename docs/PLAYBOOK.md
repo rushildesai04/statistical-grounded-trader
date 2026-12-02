@@ -636,8 +636,9 @@ of the registered cohort (from 2026-11-23; early look at 25 priced trades); the 
 priced or carries an exclusion flag. Two REPORTING defects were found and fixed:
 
 - **The entry text never reached the phone.** `Sms.send` cut a body at 1,500 characters; the carrier limit of 1,600
-  counts a styled letter or an emoji as two. The four longest entry texts ever attempted were refused whole: NCPL,
-  XLAB and KIDZ on 2026-11-27, BIAF today. Each was listed in that night's digest as not delivered and was not acted
+  counts a styled letter or an emoji as two. The four longest entry texts attempted up to then were refused whole:
+  NCPL, XLAB and KIDZ on 2026-11-27, BIAF today (two more followed before the fix was running: the AMBR review
+  below). Each was listed in that night's digest as not delivered and was not acted
   on. A text is now sent whole, in parts, and a refusal is recorded with its status.
 - **Wording.** The exit text appended "an offering was filed (S-1/A) in the last 30 days" to its "Why" line; the
   entry text said "offering filed ... company selling shares"; both texts said "no company news". The price move
@@ -646,6 +647,108 @@ priced or carries an exclusion flag. Two REPORTING defects were found and fixed:
 
 The settled replay (20:40 ET) and the execution model (21:25 ET) write their own rows for this trade; they are in the
 midnight summary and are not restated here.
+
+### 2026-12-01 (Tue): AMBR short, 60-minute exit (live estimate -3.2% before costs, -4.5% after)
+
+Added to the same focused review on the owner's word (2026-12-01); not a second audit. From the alert rows, the
+decision record and the official tape (11,807 prints and 6,958 quotes, 12:55 to 14:02 ET, read whole). Times ET.
+
+| Step | Time | What |
+|---|---|---|
+| Earlier that day | 09:35 to 09:41 | three channel alerts, all refused: 0.82 and 0.89 (under the $1 floor) and the channel's own NEWS alert at 09:36:09. Previous close 0.64 |
+| Alert (new high) posted | 12:57:47 | received 12:57:52.0 (5.0 s; the channel's push) |
+| Sources read | by 12:57:55.7 | vendor news feed: nothing today; EDGAR: a 6-K accepted 07:40:47 that morning, no registration or prospectus form in 30 days; a broker's stock-loan list: 900,000 shares, 5.35% a year (list stamped 12:34:21, received 12:45:02; a list, not a locate); the other broker: not shortable; 19 catalyst posts in 24 hours (third-quarter results that morning) |
+| Entry, inside the registered entry minute | 12:58:05.02 | estimate 1.085 = the one-exchange print of 12:58:00.83 (4.2 s old). Tape at the decision: bid 1.09 x 9,000, ask 1.11 x 200, the same one second later. 1,152 shares ($1,250) |
+| Path | | 1.13 in the entry minute, 1.12 at 12:59; under the entry from 13:05; low 1.02 at 13:10:36 (the short +6.0% ahead); back to the entry at 13:16; 1.06 to 1.10 until 13:31; 1.145 at 13:32; high 1.20 at 13:37:43 (-10.6%); 1.18 again at 13:46; 1.10 to 1.13 from 13:49 |
+| 60 minutes after the entry | 13:58:05.02 | exit decided 13:58:10.15, on the loop's next pass 5.1 s later |
+| Exit estimate | | 1.12 = the one-exchange feed's last round-lot print, of 13:56:00.94 (129 s old, recorded as such). Tape at the decision: bid 1.11 x 2,100, ask 1.12 x 800, the same one second later; last official print 1.1187 at 13:58:08.58 |
+
+**The -4.5% reconciled (unrounded: entry 1.085, exit 1.12).** Price result -3.226%. Costs, a MODEL and not an
+observation: 1.234% = modeled round-trip spread 0.734% + ASSUMED locate 0.5%. After costs -4.460%, texted as -4.5%
+(about -$56). No stop was involved (it stood at 1.302). No double count: both prices are trade prints. What the
+quotes showed at the two decisions: a sale at the bid (1.09) and a cover at the ask (1.12) is -2.75% before any
+locate, against -3.96% in the live estimate before the locate: the entry print was 0.5% UNDER the bid by the time of
+the decision. That comparison is displayed quotes, not a fill, and for this stock on this day not even a permitted
+order: the short-sale restriction was in force (below), under which a short may not be sold at the bid. The locate was never quoted;
+the list's indicated rate for one day (of 360) would be 0.015%.
+
+**Entry eligibility, checked line by line: no defect.** A tested alert kind in regular hours; price inside $1 to
+$50 at the entry (it had crossed $1 within the half hour before); no article for the company in the vendor's feed
+since the previous close; beta 1.5; no alert on any of the seven prior days (rule F8); shares on the loan list. The
+three earlier alerts do not make this one a duplicate: the tested rule and the live book both take the first alert
+of the day that passes the price and hours checks (`telegram_alert_test.primary_events`, then the first per stock
+and day), so in the tested events too this alert is AMBR's event. **Quote freshness:** 4.2 s at the entry; 129 s
+at the exit, where the feed's last print equalled the official ask in force. **Size:** 1,152 shares against 9,000
+shown at the bid at the entry and 800 at the ask at the exit (352 shares beyond the displayed size); the tape traded
+256,000 shares in the entry minute and 12,000 in the exit minute. **Borrow evidence:** a list entry at one broker,
+13 minutes old by receipt; not a locate, and the other broker listed none. **The timer:** 60 minutes plus one loop
+pass; the exit text was delivered.
+
+**One thing the live paper book does not model: the short-sale restriction.** AMBR's low on 2026-11-30 (0.6298) was
+more than 10% under its previous close (0.7195), so the restriction carried into 2026-12-01: a short sale had to be
+priced above the best bid, so the sale at the bid that every record here assumes was not available. The nightly
+execution ledger marks exactly this (flag `ssr`, label UNRESOLVED) and leaves the trade out of the priced
+baseline; whether such an order would have filled is the registered question of variant `short-ssr-limit-v1`,
+whose results are sealed. Known, flagged every night, and not a new defect; no rule changes from this trade.
+
+**Did the fade develop?** Yes, then it failed. Of the 60 official minute closes in the hold, 17 were under the entry
+(between 13:05 and 13:17, and 13:24 to 13:29), 7 at least 2% in the short's favour, 4 at least 3%, one at 5.5%; one fifth of
+the hour's 3.9 million shares traded under the entry and the hour's average traded price was 1.122. At 15, 30 and
+45 minutes the minute close stood at +0.5%, +1.4% and -2.3% for the short.
+
+**Hindsight against what could be seen.** Hindsight: the low of 1.02 (one print, 12.5 minutes in), and the fact
+that 13:32 began a second leg up. Seen during the hold, by the book itself on its own feed: the same marks, among
+them 1.02 at 13:10:36. Nothing in the registered rule acts on a mark other than the 20% stop and the clock, and
+that is a tested choice, not an omission: 84% of tested fades show +3% at some point in the hour (section 3, 6);
+leaving a winning short once its low is 5 to 20 minutes old favours no cell of 12 (`prereg_timing_maps_2026-11-17`);
+a profit target, a trailing stop and a two-line exit all earn less than the hour (section 4). After the exit the
+stock went on to 1.32 by 15:00, above where the stop stood: on this trade the clock cost less than staying.
+
+**Would a shorter hold have helped?** On this trade a 30-minute exit shows +1.4% before costs. On the tested events
+the answer is already on record and goes the other way: 15 minutes +0.18%, 30 minutes +0.65%, 60 minutes +0.97%
+a trade (section 3, 3); leaving a short that is losing at half time is a wash (`prereg_fade_time_cut_2026-11-17`);
+two hours and to the close earn less than the hour (`prereg_fade_hold_2026-11-05`). One trade does not reopen it.
+
+**Against BIAF, without assuming one cause.**
+
+| | BIAF | AMBR |
+|---|---|---|
+| Alert, time | momentum, 10:00 | new high, 12:57 |
+| Stock on the day at the entry | about +38% | +69%, higher through the morning |
+| Best point for the short | +21.6% after 3 minutes | +6.0% after 12.5 minutes |
+| How it ended | one spike through the 20% stop at 29 minutes | a drift up, closed by the clock at -3.2% |
+| Registration or prospectus form in 30 days | yes (a resale S-1/A) | none |
+| Shared, and known to the bot at both entries | a company release that morning (8-K; 6-K), catalyst posts (16; 19) and the channel's own news alert, while the vendor's feed held nothing for that day | |
+
+What is shared is an input, not a demonstrated cause: two trades cannot show that the missed release made either
+loss, and the day's third short (ELPW, no catalyst posts, no 8-K) is one trade as well. The vendor's feed held one
+AMBR article in 14 days, the notice of the report date (2026-11-24); it has none for the results themselves.
+
+**Which research question this adds to.** One, already registered: `prereg_fade_x_2026-11-08`, amendment A2, fades
+our news filter calls no-news with at least 3 catalyst posts in 24 hours against those with none; forward only,
+decided once at 60 per group, not read early. AMBR (19) and BIAF (16) are rows of the first group, ELPW (0) of the
+second. Closed tests it does not reopen: an 8-K or 6-K since the previous close (`prereg_fade_filings_2026-11-05`,
+FAIL as a gate), the hold (above). `prereg_fade_channel_news_2026-11-20` is NOT its test: that population is a news
+alert after the fade's own alert, and AMBR's came 3 h 21 min before it. One feature has no test of its own: earlier
+alerts the same session that were refused on price. Such events are inside every tested average (they are the
+day's first eligible alert); the nearest closed test is alerts before the open (`prereg_fade_premarket_warm_2026-11-17`,
+p 0.24). It is recorded as an observation on one trade; no rule is proposed from it.
+
+**Classification: strategy loss (the clock) with no eligibility, quote, arithmetic or exit defect.** A short of the
+registered cohort, like BIAF. The reporting defect above recurred before its fix was running: the entry texts of
+ELPW (11:57) and AMBR (12:58) were refused like BIAF's, so none of the day's three entry texts arrived; the three
+exit texts did. Six entry texts in all (three on 2026-11-27, three today).
+
+**The three records, as written that night (none is a broker fill).**
+
+| | Live paper estimate (one-exchange prints) | Settled replay (official candles) | Execution model (official quotes, 1 s later) |
+|---|---|---|---|
+| BIAF | 2.04 to 2.47: -21.08%; after modeled costs -22.83% | 1.969 to the stop 2.3628: -20.00%; after modeled costs -21.75% | sale 2.00, stop 2.40 at 10:29:41: -20.00%; after the assumed locate -20.50%; with 5 s of delay -24.26%. Flags: quote smaller than the order, the two brokers disagree on borrow. Label MODELED (no exclusion flag): priced |
+| AMBR | 1.085 to 1.12: -3.23%; after modeled costs -4.46% | 1.0851 to 1.1131: -2.58%; after modeled costs -3.81% | sale 1.09, cover 1.12: -2.75%; after the assumed locate -3.25%. Flags: quote smaller than the order, the two brokers disagree on borrow, short-sale restriction. Label UNRESOLVED: not priced |
+
+The three differ by where the entry is read (a print 1.5 to 4 s old, the entry candle's open, the bid one second
+after the decision) and by the costs each carries (modeled spread plus assumed locate in the first two; the quotes
+themselves plus the assumed locate in the third).
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
