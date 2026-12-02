@@ -772,6 +772,17 @@ The audit is `docs/findings/day_audit_2026-12-01.md`; what it adds to the two re
   written decision file, an unreadable one, a request hanging past the close, a restart in the last ten minutes).
 - **No new rule.** BIAF's pattern (the channel's own news alert before the entry) is the population the held-out
   test of 2026-11-20 already answered (FAIL as a gate).
+- **Owner's answers, 2026-12-02 (built in #248, #249):** a model decision is applied only when its book orders are
+  written; a book step that raises is retried inside the last ten minutes of the session, and what still fails is
+  never marked done (with a valid decision the calls it does not renew are closed, the rest is named and texted).
+  After the close a book holding calls nobody renewed is texted with its dollars and nothing is closed: closing at
+  the next open is a proposal (`model_book_recovery_proposal_2026-12-02.md`). The ETF job writes no new signal from
+  prices that failed their check, flattens nothing, and reports a due rebalance as pending every night.
+- **Sizes are read, not solved back:** shorts 1.25% of $95,057.66 = $1,188.22 each (default 5% x drift scale 0.25);
+  the long $428.64. The sender fix was seen working on 12-02 (three entry texts of about 1,600 characters accepted).
+- **Options:** a call option in place of the stock on the megacap long-call signal is specified, not traded. The
+  free option feed's quotes are modified by the vendor, so the recorder that now runs keeps no option price and
+  answers only whether the selection rule and our capture work (`options_arm_plan_2026-12-02.md`).
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
