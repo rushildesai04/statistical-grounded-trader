@@ -30,7 +30,7 @@ from sgt.intraday.calendar import default_calendar
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
 from sgt.megacap.daily import build_daily
-from sgt.megacap.live import (EXT_TICKERS, ROOT, ROOT_EXT, TICKERS, LiveError, alpaca_bars, decide, mark,
+from sgt.megacap.live import (VOID_AFTER, EXT_TICKERS, ROOT, ROOT_EXT, TICKERS, LiveError, alpaca_bars, decide, mark,
                               model_dir, to_daily, train_month)
 
 ET = ZoneInfo("America/New_York")
@@ -124,6 +124,34 @@ def retrain(month: str, cfg: ForwardSet) -> int:
     return 0
 
 
+def stop_at(when: datetime, now: datetime) -> bool:
+    """Arm a one-shot timer that raises LiveError at ``when`` (2026-12-02). A live decision written after 15:55 ET is
+    void by the pre-registration, so nothing is gained by waiting on a slow data request past that minute, and in
+    the 15:50 job the steps AFTER the decision are the ones that close what a book holds: they act only before the
+    close. Without a bound, a request that hung to 16:00 left yesterday's calls in the book. False (no timer) when
+    ``when`` has passed or the platform has no interval timer. ``disarm()`` clears it."""
+    import signal
+
+    left = (when - now).total_seconds()
+    if left <= 0 or not hasattr(signal, "setitimer"):
+        return False
+
+    def late(signum, frame):
+        raise LiveError(f"no decision written by {when:%H:%M:%S} ET: it would be void; stopped so the book steps of "
+                        "this job run before the close")
+
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, left)
+    return True
+
+
+def disarm() -> None:
+    import signal
+
+    if hasattr(signal, "setitimer"):
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
 def do_decide(cfg: ForwardSet) -> int:
     import time
 
@@ -142,6 +170,15 @@ def do_decide(cfg: ForwardSet) -> int:
     if now >= close:     # adversarial pass 5 (P5-1): half days close 13:00; a 15:50 "live" call could not trade
         print(f"{today}: closed at {close.astimezone(ET):%H:%M} ET, no live decision (catchup records it as batch)")
         return 0
+    void = now.replace(hour=VOID_AFTER[0], minute=VOID_AFTER[1], second=0, microsecond=0) + timedelta(minutes=1)
+    stop_at(min(void, close), now)
+    try:
+        return _decide_now(cfg, today, now)
+    finally:
+        disarm()
+
+
+def _decide_now(cfg: ForwardSet, today: date, now: datetime) -> int:
     start = datetime.combine(today, datetime.min.time(), ET).replace(hour=9, minute=30)
     intraday = alpaca_bars(cfg.symbols, "1Min", start.isoformat(), None, feed="iex")
     cut = pd.Timestamp(datetime.combine(today, datetime.min.time(), ET).replace(hour=15, minute=50))

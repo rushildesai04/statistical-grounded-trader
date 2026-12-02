@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -211,7 +212,13 @@ def decide(today: date, now_et: datetime, intraday: dict, daily: dict, *, mode: 
         raise LiveError("clock must be timezone-aware")
     out["written_at"] = written.astimezone(timezone.utc).isoformat()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(out, indent=2))
+    # 2026-12-02: written whole or not at all. write_text straight to the final name could leave half a file when the
+    # process was killed (three jobs of this family were killed for memory on 12-01), and half a file is worse than
+    # none: the book step crashed on it before it could close the book, this function refused the day ("exists"),
+    # the catch-up skipped it and every later mark() failed. Same bytes, same name; the name appears only complete.
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(out, indent=2))
+    os.replace(tmp, path)
     return path
 
 

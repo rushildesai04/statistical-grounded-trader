@@ -101,3 +101,22 @@ def test_live_job_run_for_real_with_no_model_for_the_month_still_runs_both_book_
 
 def test_live_job_run_for_real_without_the_15_name_set_runs_only_the_six_name_steps(tmp_path):
     assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py megacap"]
+
+
+# --- 2026-12-02: restart inside the live slot, and what the training failure text says --------------------------------
+
+def test_boot_runs_the_three_book_steps_after_the_catch_up():
+    text = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    boot = text[text.index("# Boot:"):]
+    a, b = boot.index('"$0" job megacap || true'), boot.index('"$0" job megacaphalf || true')
+    assert a < b < boot.index("SGT_SECRET_TG_FADE_SESSION")                 # before the listener and cron start
+    half = entry_cases()["megacaphalf"]
+    assert [s in half for s in ("sms_control.py megacap ", "sms_control.py megacapext", "sms_control.py megacaplong")] \
+        == [True, True, True] and "megacap_forward.py" not in half          # book steps only: it never decides
+
+
+def test_the_training_failure_text_says_what_happens_to_the_books():
+    import ops_notify
+
+    what, effect = ops_notify.JOBS["megacapretrain"]
+    assert "closes what it holds" in effect and "tried again" in effect and "may have no models" not in effect

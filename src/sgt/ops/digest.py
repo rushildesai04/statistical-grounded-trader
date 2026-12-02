@@ -169,12 +169,42 @@ def group(strategy: str) -> str:
     return MEASURE if strategy.startswith("megacap") else "books"
 
 
+def _carried(db: OpsStore, strategy: str, day: date) -> str | None:
+    """Reason when the book's return on ``day`` came from calls with no live decision behind them (model_books
+    lifecycle check, 2026-12-02). The label is information: a failure to compute it never hides the book's line."""
+    try:
+        from sgt.ops import model_books as lifecycle
+
+        return lifecycle.carried(db, strategy, day)
+    except Exception:  # noqa: BLE001 - logged; the book line is still shown, without the label
+        logging.getLogger(__name__).exception("model-book lifecycle label unavailable for %s", strategy)
+        return None
+
+
+def lifecycle_needs(db: OpsStore, day: date, open_day: bool | None) -> list[str]:
+    """Lines for the "needs you" block: a model book that still holds expired calls after today's close."""
+    if open_day is False:
+        return []
+    try:
+        from sgt.ops import model_books as lifecycle
+
+        return lifecycle.open_problems(db, day)
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("model-book lifecycle check failed")
+        return ["model books: the check that each book's holdings are backed by today's decision could not run"]
+
+
 def model_books(db: OpsStore, day: date) -> tuple[list[str], dict[str, float]]:
     """One line per daily book (trading first, then measurement, then yardsticks, each of the last two under a label)
     and today's dollars per headline group."""
     out, total = [], {TRADING: 0.0, MEASURE: 0.0, YARD: 0.0}
     order = {MEASURE: 1, YARD: 2}
     seen: set[str] = set()
+    with db.tx() as c:
+        known = [r[0] for r in c.execute("SELECT DISTINCT strategy FROM book_nav")]
+    # 2026-12-02: asked BEFORE the transaction below. The check opens its own; inside this one it waited on the
+    # lock this function holds (BEGIN IMMEDIATE is not re-entrant) until the timeout.
+    why_by = {s: _carried(db, s, day) for s in known}
     with db.tx() as c:
         strategies = [r[0] for r in c.execute("SELECT DISTINCT strategy FROM book_nav ORDER BY strategy")]
         for s in sorted(strategies, key=lambda x: (order.get(group(x), 0), x)):
@@ -193,6 +223,9 @@ def model_books(db: OpsStore, day: date) -> tuple[list[str], dict[str, float]]:
                 today = last["nav"] - last["nav"] / (1 + last["ret"])
                 total[g] = total.get(g, 0.0) + today
                 head = f"{dot(today)} {bold(name(s))} {usd(today)} ({last['ret']:+.2%})"
+                why = why_by.get(s)                 # 2026-12-02: made on calls no live decision backed: say so
+                if why:
+                    head += f" {italic(f'carried ({why}): not a model call')}"
             elif not {k: w for k, w in h.items() if abs(w) > 1e-6} and not c.execute(
                     "SELECT 1 FROM book_orders WHERE strategy=? AND status='scheduled' AND fill_session<=?",
                     (s, day.isoformat())).fetchone():
@@ -467,6 +500,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     if open_day is None:
         needs.append("exchange calendar unavailable: this report cannot say whether today was a session")
     needs += [w.removeprefix("! ") for w in fade.digest_warnings(db, day, now_et, open_day is not False)]
+    needs += lifecycle_needs(db, day, open_day)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")
     stuck = approvals.attention(db, now_et - timedelta(hours=24))

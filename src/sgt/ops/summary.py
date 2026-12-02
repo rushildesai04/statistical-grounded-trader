@@ -169,13 +169,19 @@ def build(db: OpsStore, day: date) -> str:
     from sgt.ops.digest import NOT_COUNTED, group, name
 
     counted = [(s, v) for s, v in books if group(s) not in NOT_COUNTED]
+    from sgt.ops.digest import _carried
+
+    def tag(s: str) -> str:          # 2026-12-02: a return made on calls no live decision backed is labelled
+        why = _carried(db, s, day)
+        return f" (carried, {why}: not a model call)" if why else ""
+
     if counted:
-        lines.append("📦 Books (paper): " + " · ".join(f"{name(s)} {_usd(v)}" for s, v in counted))
+        lines.append("📦 Books (paper): " + " · ".join(f"{name(s)} {_usd(v)}{tag(s)}" for s, v in counted))
     for g, label in NOT_COUNTED.items():             # owner 2026-11-14: shown, not added to the total
         rows = [(s, v) for s, v in books if group(s) == g]
         if rows:
             lines.append(f"📐 {label.capitalize()} (not in the total): "
-                         + " · ".join(f"{name(s)} {_usd(v)}" for s, v in rows))
+                         + " · ".join(f"{name(s)} {_usd(v)}{tag(s)}" for s, v in rows))
     real = real_day(db, day)
     if real and real["orders"]:
         lines.append(f"💵 {bold('REAL')} (Schwab): {real['orders']} fills · ${real['traded']:,.0f} traded · "

@@ -51,7 +51,12 @@ JOBS = {
     "fadetod": ("fade time-of-day sizing shadow", "Nothing was traded; it catches up on the next run."),
     "fadeconfsize": ("fade confidence-sizing shadow", "Nothing was traded; it catches up on the next run."),
     "fadepricesize": ("fade price-sizing shadow", "Nothing was traded; it catches up on the next run."),
-    "megacapretrain": ("monthly model training", "Today's 15:50 model run may have no models; it retries tomorrow."),
+    # 2026-12-02: said "may have no models; it retries tomorrow". What follows is the part that matters to the
+    # owner: no model -> no 15:50 decision -> each model book closes what it holds; and the evening job retries too.
+    "megacapretrain": ("monthly model training",
+                       "With no model for the month the 15:50 run makes no decision, and a model book with no decision "
+                       "closes what it holds at today's close. Training is tried again by the evening model job and "
+                       "at 08:15 tomorrow."),
     # 2026-12-02: the old second sentence said "positions stay as they were". They do not: a book with no live
     # decision today closes what it holds at today's close (owner 2026-11-16), and texts that separately.
     "megacaplive": ("live model calls (15:50)", "Today's model trades did not go in. A model book with no decision "
