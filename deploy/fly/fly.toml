@@ -2,6 +2,12 @@
 app = "sgt-runner"
 primary_region = "iad"
 
+# 2026-12-01: the 15-name daily model's monthly retrain was killed for memory three times that day (exit 137; its
+# feature build peaks near 1.9 GB on full 1-minute history, the machine has 2 GB and had no swap), so that set and
+# the long-calls book made no decision. Swap is on the machine's own disk (7.5 GB free), no charge; it changes no
+# result. The retrain runs before the open and after the close, never in trading hours.
+swap_size_mb = 2048
+
 [build]
   dockerfile = "Dockerfile"
 

@@ -667,9 +667,9 @@ decision record and the official tape (11,807 prints and 6,958 quotes, 12:55 to 
 observation: 1.234% = modeled round-trip spread 0.734% + ASSUMED locate 0.5%. After costs -4.460%, texted as -4.5%
 (about -$56). No stop was involved (it stood at 1.302). No double count: both prices are trade prints. What the
 quotes showed at the two decisions: a sale at the bid (1.09) and a cover at the ask (1.12) is -2.75% before any
-locate (displayed quotes, not a fill; the execution model prices it tonight), against -3.96% in the live estimate
-before the locate; for this trade the estimate was the more severe of the two, because the entry print was 0.5%
-UNDER the bid by the time of the decision. The locate was never quoted;
+locate, against -3.96% in the live estimate before the locate: the entry print was 0.5% UNDER the bid by the time of
+the decision. That comparison is displayed quotes, not a fill, and for this stock on this day not even a permitted
+order: the short-sale restriction was in force (below), under which a short may not be sold at the bid. The locate was never quoted;
 the list's indicated rate for one day (of 360) would be 0.015%.
 
 **Entry eligibility, checked line by line: no defect.** A tested alert kind in regular hours; price inside $1 to
@@ -683,6 +683,13 @@ shown at the bid at the entry and 800 at the ask at the exit (352 shares beyond 
 256,000 shares in the entry minute and 12,000 in the exit minute. **Borrow evidence:** a list entry at one broker,
 13 minutes old by receipt; not a locate, and the other broker listed none. **The timer:** 60 minutes plus one loop
 pass; the exit text was delivered.
+
+**One thing the live paper book does not model: the short-sale restriction.** AMBR's low on 2026-11-30 (0.6298) was
+more than 10% under its previous close (0.7195), so the restriction carried into 2026-12-01: a short sale had to be
+priced above the best bid, so the sale at the bid that every record here assumes was not available. The nightly
+execution ledger marks exactly this (flag `ssr`, label UNRESOLVED) and leaves the trade out of the priced
+baseline; whether such an order would have filled is the registered question of variant `short-ssr-limit-v1`,
+whose results are sealed. Known, flagged every night, and not a new defect; no rule changes from this trade.
 
 **Did the fade develop?** Yes, then it failed. Of the 60 official minute closes in the hold, 17 were under the entry
 (between 13:05 and 13:17, and 13:24 to 13:29), 7 at least 2% in the short's favour, 4 at least 3%, one at 5.5%; one fifth of
@@ -730,8 +737,18 @@ p 0.24). It is recorded as an observation on one trade; no rule is proposed from
 **Classification: strategy loss (the clock) with no eligibility, quote, arithmetic or exit defect.** A short of the
 registered cohort, like BIAF. The reporting defect above recurred before its fix was running: the entry texts of
 ELPW (11:57) and AMBR (12:58) were refused like BIAF's, so none of the day's three entry texts arrived; the three
-exit texts did. Six entry texts in all (three on 2026-11-27, three today). The settled replay and the execution
-model write their own rows for this trade tonight.
+exit texts did. Six entry texts in all (three on 2026-11-27, three today).
+
+**The three records, as written that night (none is a broker fill).**
+
+| | Live paper estimate (one-exchange prints) | Settled replay (official candles) | Execution model (official quotes, 1 s later) |
+|---|---|---|---|
+| BIAF | 2.04 to 2.47: -21.08%; after modeled costs -22.83% | 1.969 to the stop 2.3628: -20.00%; after modeled costs -21.75% | sale 2.00, stop 2.40 at 10:29:41: -20.00%; after the assumed locate -20.50%; with 5 s of delay -24.26%. Flags: quote smaller than the order, the two brokers disagree on borrow. Label MODELED (no exclusion flag): priced |
+| AMBR | 1.085 to 1.12: -3.23%; after modeled costs -4.46% | 1.0851 to 1.1131: -2.58%; after modeled costs -3.81% | sale 1.09, cover 1.12: -2.75%; after the assumed locate -3.25%. Flags: quote smaller than the order, the two brokers disagree on borrow, short-sale restriction. Label UNRESOLVED: not priced |
+
+The three differ by where the entry is read (a print 1.5 to 4 s old, the entry candle's open, the bid one second
+after the decision) and by the costs each carries (modeled spread plus assumed locate in the first two; the quotes
+themselves plus the assumed locate in the third).
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
