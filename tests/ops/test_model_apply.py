@@ -278,6 +278,16 @@ def test_the_post_close_check_texts_the_dollars_once_and_closes_nothing(db, sms,
     assert orders(db) == [] and "!!! megacap_ext holds" in capsys.readouterr().out
 
 
+def test_step_failure_texts_cannot_use_up_the_post_close_exposure_text(db, sms):
+    from sgt.ops.store import utcnow
+    for _ in range(sc.STEP_TEXT_CAP):                                                 # a bad 15:50: the limit is reached
+        db.audit("model_book_step_text", n=1)
+    holds(db, "megacap_ext", {"AMD": 0.1}, session=D)
+    after = datetime(D.year, D.month, D.day, 16, 5, tzinfo=sc.ET)
+    assert db.count_events("model_book_step_text", utcnow() - timedelta(hours=1)) == sc.STEP_TEXT_CAP
+    assert sc.cmd_lifecycle(db, now=after) == 0 and len(sms.sent) == 1 and "NOBODY RENEWED" in sms.sent[0]
+
+
 def test_the_post_close_check_is_quiet_when_every_book_is_backed_and_fails_when_its_text_does_not_go(db, monkeypatch):
     quiet = FakeSms()
     monkeypatch.setattr(sc, "Sms", lambda: quiet)

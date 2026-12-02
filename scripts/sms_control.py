@@ -687,6 +687,7 @@ RETRY_EVERY = 15.0                       # seconds between passes over the steps
 RETRY_MARGIN = timedelta(seconds=25)     # the last retry starts at least this long before the close
 MAX_PASSES = 45                          # more than the ten-minute slot holds at RETRY_EVERY: the loop always ends
 STEP_TEXT_CAP = 3
+EXPOSURE_TEXT_CAP = 2                    # the post-close exposure text: one a session (13:05 or 16:05), its own limit
 
 
 def in_live_slot(now_et: datetime, margin: timedelta = timedelta(0)) -> bool:
@@ -821,7 +822,8 @@ def cmd_lifecycle(db: OpsStore, now: datetime | None = None) -> int:
         return 0
     sms = Sms()
     try:
-        got = text_guard.send_capped(db, sms.send, "model_book_step_text", STEP_TEXT_CAP,
+        # its own event and limit: three step-failure texts at 15:50 must not use up this one (review 2026-12-02)
+        got = text_guard.send_capped(db, sms.send, "model_book_exposure_text", EXPOSURE_TEXT_CAP,
                                      "[SGT] MODEL BOOK HOLDS CALLS NOBODY RENEWED. " + " ".join(s + "." for s in lines)
                                      + " Nothing was closed automatically: no rule for closing after the close is "
                                        "approved.", "model-book failure")
