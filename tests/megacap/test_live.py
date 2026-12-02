@@ -192,3 +192,53 @@ def test_a_decision_killed_while_writing_leaves_no_file_under_the_decision_name(
     p = live.decide(t, datetime(2026, 3, 18, 15, 51, tzinfo=ET), {}, {})  # the day is not blocked: decided on a retry
     assert json.loads(p.read_text())["date"] == str(t)
     assert [x.name for x in (root / "decisions").iterdir()] == [f"{t}.json"]
+
+
+# --- 2026-12-02: the monthly retrain builds each market-context grid once -------------------------------------------
+
+def _research_inputs(n_sessions=12):
+    """A few full sessions of one-minute bars for a name, SPY and QQQ (different paths) and their daily frames."""
+    from sgt.megacap.daily import build_daily  # noqa: F401 - imported by the tests below
+
+    days = [d.date() for d in pd.bdate_range(end="2026-03-18", periods=n_sessions)]
+    rng = np.random.default_rng(11)
+
+    def minute(seed):
+        frames = []
+        for i, d in enumerate(days):
+            f = _bars(d, range(390), px=100.0 + seed + i)
+            f["close"] = f.close * (1 + rng.normal(0, 0.0005, len(f)))
+            frames.append(f)
+        return pd.concat(frames, ignore_index=True)
+
+    def daily(seed):
+        c = (100.0 + seed) * np.cumprod(1 + np.random.default_rng(seed).normal(0, 0.01, len(days)))
+        return pd.DataFrame({"open": c * 0.999, "high": c * 1.01, "low": c * 0.99, "close": c, "volume": 1e6}, index=days)
+
+    return minute(0), daily(1), minute(5), daily(2), minute(9), daily(3)
+
+
+def test_shared_market_grids_give_exactly_the_rows_the_per_name_build_gave():
+    from sgt.megacap.daily import build_daily
+    from sgt.megacap.features import to_grid
+
+    bars, d, spy_b, spy_d, qqq_b, qqq_d = _research_inputs()
+    before = build_daily(bars, d, spy_b, spy_d, qqq_b, qqq_d)
+    sg, qg = to_grid(spy_b), to_grid(qqq_b)
+    after = build_daily(bars, d, None, spy_d, None, qqq_d, spy_grid=sg, qqq_grid=qg)
+    again = build_daily(bars, d, None, spy_d, None, qqq_d, spy_grid=sg, qqq_grid=qg)     # the grids are not consumed
+    assert len(before) >= 8
+    pd.testing.assert_frame_equal(before, after, check_exact=True)
+    pd.testing.assert_frame_equal(before, again, check_exact=True)
+    wrong = build_daily(bars, d, None, spy_d, None, qqq_d, spy_grid=qg, qqq_grid=sg)     # the test can tell grids apart
+    assert not before.equals(wrong)
+
+
+def test_the_live_decision_may_not_be_handed_a_shared_grid():
+    from sgt.megacap.daily import build_daily
+    from sgt.megacap.features import to_grid
+
+    bars, d, spy_b, spy_d, qqq_b, qqq_d = _research_inputs(4)
+    with pytest.raises(ValueError, match="research path only"):
+        build_daily(bars, d, spy_b, spy_d, qqq_b, qqq_d, require_label=False, live_session=d.index[-1],
+                    live_min_bars=60, spy_grid=to_grid(spy_b))

@@ -146,3 +146,41 @@ def test_the_live_decision_is_bounded_by_the_void_minute_and_the_timer_is_always
     with pytest.raises(live.LiveError, match="slow"):
         mf.do_decide(mf.SETS["ext"])
     assert seen["when"] == datetime(2026, 12, 2, 15, 56, tzinfo=ET) and seen["disarmed"] is True
+
+
+# --- 2026-12-02: retrain reads, grids and drops each market-context frame once --------------------------------------
+
+def test_retrain_grids_each_context_symbol_once_and_never_hands_build_daily_the_raw_context_frames(tmp_path, monkeypatch):
+    import dataclasses
+
+    cfg = dataclasses.replace(mf.SETS["ext"], root=tmp_path, tickers=("AAA", "BBB", "CCC"))
+    reads, grids, builds = [], [], []
+
+    class Store:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def read_frame(self, s, a, b):
+            reads.append(s)
+            return f"frame:{s}"
+
+    monkeypatch.setattr(mf, "ParquetBarStore", Store)
+    monkeypatch.setattr(mf, "backfill", lambda *a, **k: {})
+    monkeypatch.setattr(mf, "check_history", lambda *a, **k: None)
+    monkeypatch.setattr(mf, "adjusted_daily", lambda upto, c: {s: f"daily:{s}" for s in c.symbols})
+    monkeypatch.setattr(mf, "to_grid", lambda frame: grids.append(frame) or f"grid:{frame}")
+
+    class Feats:
+        def to_parquet(self, path):
+            Path(path).write_text("x")
+
+    def build(frame, daily, spy_bars, spy_daily, qqq_bars, qqq_daily, **kw):
+        builds.append((frame, spy_bars, qqq_bars, kw))
+        return Feats()
+
+    monkeypatch.setattr(mf, "build_daily", build)
+    monkeypatch.setattr(mf, "train_month", lambda month, feats, root: {"tickers": {s: {"rows": 1, "last_session": "x"} for s in feats}})
+    assert mf.retrain("2026-12", cfg) == 0
+    assert grids == ["frame:SPY", "frame:QQQ"] and reads == ["SPY", "QQQ", "AAA", "BBB", "CCC"]
+    assert builds == [(f"frame:{s}", None, None, {"spy_grid": "grid:frame:SPY", "qqq_grid": "grid:frame:QQQ"})
+                      for s in ("AAA", "BBB", "CCC")]

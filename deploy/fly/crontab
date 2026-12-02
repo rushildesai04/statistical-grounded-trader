@@ -85,6 +85,10 @@
 58 22 * * 1-5  /app/deploy/entrypoint.sh job analyst
 # Daily models trade LIVE (2026-11-09): decide at 15:50 ET from bars to 15:49, fill at today's close, text the calls.
 # Month models before the live run (F-10): idempotent; trains only when this month's models are missing.
+# 2026-12-02: first try at 03:15 ET. The 15-name training took 67 minutes under swap on 12-01; started at 08:15 on
+# the first trading weekday of a month (next: Mon 2027-02-01) it would end at the pre-open. "Models exist" makes
+# the 08:15 run a no-op when this one finished, and the retry when it did not (a night deploy restarts the machine).
+15 3 * * 1-5   /app/deploy/entrypoint.sh job megacapretrain
 15 8 * * 1-5   /app/deploy/entrypoint.sh job megacapretrain
 50 15 * * 1-5  /app/deploy/entrypoint.sh job megacaplive
 # Half days (the session closes 13:00 ET): the 15:50 run above comes after the close, so no live decision is made

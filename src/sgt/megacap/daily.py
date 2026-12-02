@@ -61,11 +61,21 @@ def _today(a: dict | None) -> tuple[float, float, float, float]:
 
 def build_daily(bars: pd.DataFrame, daily: pd.DataFrame, spy_bars: pd.DataFrame, spy_daily: pd.DataFrame,
                 qqq_bars: pd.DataFrame, qqq_daily: pd.DataFrame, *, require_label: bool = True,
-                live_session=None, live_min_bars: int | None = None) -> pd.DataFrame:
+                live_session=None, live_min_bars: int | None = None,
+                spy_grid: dict | None = None, qqq_grid: dict | None = None) -> pd.DataFrame:
     """Rows for every session with intraday bars. ``require_label=False`` (live decision) keeps the
-    last session, whose next close does not exist yet (label NaN)."""
+    last session, whose next close does not exist yet (label NaN).
+
+    ``spy_grid`` / ``qqq_grid`` (2026-12-02): the market-context grids, already built with ``to_grid`` at the SAME
+    floor. The monthly retrain builds each of them once for all names instead of once per name: the same arrays,
+    so the same rows (compared bit for bit before the change went in). Research path only: the live decision
+    rewrites its grids' last minute below and must build its own, so it may not pass them."""
     floor = live_min_bars if live_session is not None else None      # research sessions keep the default floor
-    grid, sg, qg = to_grid(bars, floor), to_grid(spy_bars, floor), to_grid(qqq_bars, floor)
+    if live_session is not None and (spy_grid is not None or qqq_grid is not None):
+        raise ValueError("a shared market grid is for the research path only (the live decision edits its grids)")
+    grid = to_grid(bars, floor)
+    sg = spy_grid if spy_grid is not None else to_grid(spy_bars, floor)
+    qg = qqq_grid if qqq_grid is not None else to_grid(qqq_bars, floor)
     if live_session is not None:
         # Session still open at 15:50: the cutoff comes from the exchange close, not the last bar seen.
         for g in (grid, sg, qg):
