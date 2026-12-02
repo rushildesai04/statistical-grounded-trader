@@ -50,7 +50,8 @@ OPTION_FIELDS = ("present", "two_sided", "bid_positive", "crossed", "width_pct",
 # What is kept of a contract record. The vendor's record also carries the contract's last close price: not kept.
 LIST_FIELDS = ("symbol", "underlying_symbol", "root_symbol", "type", "style", "strike_price", "expiration_date", "size",
                "status", "tradable", "open_interest", "open_interest_date")
-PRICE_WORDS = ("price", "bid_px", "ask_px", "mid", "last", "bp", "ap", "premium")
+PRICE_WORDS = ("price", "px", "bid", "ask", "mid", "last", "close", "bp", "ap", "p", "premium")
+NOT_A_PRICE = ("strike_price",)              # a contract's strike is its identity, not a quote
 
 
 class RateLimited(RuntimeError):
@@ -141,25 +142,36 @@ def off(root: Path) -> bool:
     return (root / "OFF").exists()
 
 
+def check_no_option_price(rec: object, where: str = "") -> None:
+    """Raise when ``rec`` carries anything shaped like an option price. Two rules, applied to the whole record:
+    an ``option`` object holds only the data-quality measures, as plain values; and no key anywhere is a price
+    word, except inside ``underlying`` (the STOCK quote, which the selection rule consumed and which is kept)."""
+    if isinstance(rec, dict):
+        stock = ".underlying" in where
+        for k, v in rec.items():
+            key = str(k)
+            if where.endswith(".option"):                  # the whitelist is the whole rule here
+                if key not in OPTION_FIELDS:
+                    raise ValueError(f"option field {key!r} is not a data-quality measure")
+                if isinstance(v, (dict, list)):
+                    raise ValueError(f"option field {key!r} must be a plain value")
+                continue
+            if not stock and key not in NOT_A_PRICE and any(w in key.lower().split("_") for w in PRICE_WORDS):
+                raise ValueError(f"price field {key!r} at {where or 'top'}")
+            check_no_option_price(v, f"{where}.{key}")
+    elif isinstance(rec, list):
+        for v in rec:
+            check_no_option_price(v, where)
+
+
 def write_once(path: Path, rec: dict) -> bool:
     """Write ``rec`` whole or not at all; False (nothing written) when the file exists: a row is never rewritten.
-    Refuses a record that carries anything shaped like an option price."""
-    def walk(x: object, where: str) -> None:
-        if isinstance(x, dict):
-            for k, v in x.items():
-                if where.endswith("option") and k not in OPTION_FIELDS:
-                    raise ValueError(f"option field {k!r} is not a data-quality measure")
-                if where.endswith("option") and any(w == k or w in k.split("_") for w in PRICE_WORDS):
-                    raise ValueError(f"option price field {k!r}")
-                walk(v, f"{where}.{k}")
-        elif isinstance(x, list):
-            for v in x:
-                walk(v, where)
-    walk(rec, "")
+    Refuses a record that carries anything shaped like an option price (``check_no_option_price``)."""
+    check_no_option_price(rec)
     if path.exists():
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")     # per process: two runs never share a temp file
     tmp.write_text(json.dumps(rec, separators=(",", ":")))
     os.replace(tmp, path)
     return True
@@ -377,6 +389,8 @@ def report_line(day: date, root: Path = ROOT) -> str | None:
     if session_close(day) is None:
         return None
     if not cap:
+        if not any(root.glob("*.capture.json")):       # installed, first capture still to come: nothing was missed
+            return None
         return f"{head}: no capture today"
     if cap.get("status") == "missed":
         return f"{head}: capture missed (started {cap.get('start_offset_s')} s late)"

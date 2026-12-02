@@ -108,7 +108,14 @@ def test_the_writer_refuses_an_option_price_and_never_rewrites_a_file(tmp_path):
         rec.write_once(p, {"rows": [{"option": {"present": True, "bid_px": 18.05}}]})
     with pytest.raises(ValueError):
         rec.write_once(p, {"exit": [{"option": {"present": True, "mid": 18.6}}]})
+    for bad in ({"prints": {"SYM": {"price": 9.9}}}, {"prints": {"SYM": {"p": 9.9}}}, {"contracts": [{"close_price": 1.0}]},
+                {"rows": [{"option": {"age_s": {"bid_px": 1.0}}}]}, {"rows": [{"selected": {"last": 2.0}}]},
+                {"exit": [{"contract": {"ask": 3.0}}]}, {"rows": [{"option": {"width_pct": [0.1]}}]}):
+        with pytest.raises(ValueError):                                   # anywhere in a record, not only under "option"
+            rec.write_once(p, bad)
     assert not p.exists()
+    assert rec.write_once(tmp_path / "stock.json", {"rows": [{"underlying": {"bid": 100.0, "ask": 100.04, "mid": 100.02,
+                                                                             "bid_size": 100}}]}) is True   # the stock quote is kept
     assert rec.write_once(p, {"rows": [{"option": {"present": True, "width_pct": 0.07}}]}) is True
     assert rec.write_once(p, {"rows": []}) is False and json.loads(p.read_text())["rows"][0]["option"]["width_pct"] == 0.07
     assert not list(tmp_path.glob(".*.tmp"))
@@ -275,7 +282,10 @@ def test_after_the_close_contract_records_are_compared_and_prints_are_counted_no
 
 def test_the_report_line_is_counts_only_and_says_when_nothing_was_captured(tmp_path):
     assert rec.report_line(D, tmp_path / "absent") is None                        # never run here: no line
+    assert rec.report_line(D, tmp_path) is None                                   # installed, no capture ever: no line
+    (tmp_path / f"{PREV}.capture.json").write_text(json.dumps({"rows": []}))
     assert rec.report_line(D, tmp_path) == "options recorder (data quality only, no prices): no capture today"
+    (tmp_path / f"{PREV}.capture.json").unlink()
     v = Vendor()
     v.stock["MA"]["ap"] = 110.0                                                   # wide: not usable
     v.pages["XOM"] = [[contract("XOM", 99)]]
