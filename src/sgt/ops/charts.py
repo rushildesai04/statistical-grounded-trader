@@ -84,6 +84,33 @@ def _kind(reason: str) -> str:
     return "stop" if r.startswith("stop") else r
 
 
+def late_exit_note(t: dict) -> str | None:
+    """For a live exit that the official-tape check booked afterwards (BFRG 2026-12-02: the card showed "cover 3.64"
+    at 14:11 and nothing said the book only learned of it at 14:27): what was booked is a rule's assumption, not an
+    execution, when the tape reached the stop, when our check saw it, and what our own feed last showed then. Built
+    from the revision record the check wrote (``exit_rev``); None when the row has none or it cannot be read. A
+    display line: it changes no price and no result."""
+    try:
+        rev = json.loads(t.get("exit_rev") or "")
+        if not isinstance(rev, dict) or rev.get("by") != "official-tape stop check":
+            return None
+        seen = pd.Timestamp(rev["decided_at"]).tz_convert(ET)
+        candle = pd.Timestamp(rev["src_at"]).tz_convert(ET)
+        late = (seen - candle).total_seconds() / 60
+        was = rev.get("replaced") or {}
+        last = _num(was.get("est_last"))
+        last_at = pd.Timestamp(was["est_last_print_at"]).tz_convert(ET) if was.get("est_last_print_at") else None
+        note = (f"booked at ${float(rev['src_px']):.4g} by rule: an assumption, not an execution. The official tape "
+                f"reached the stop in the minute starting {candle:%H:%M} ET; our check saw it at {seen:%H:%M:%S} ET, "
+                f"{late:.0f} min later")
+        if last is not None:
+            note += (f". Our live feed's last print then: ${last:.4g}"
+                     + (f" at {last_at:%H:%M:%S} ET" if last_at is not None else ""))
+        return note
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str = "short",
                pad_before: pd.Timedelta = PAD_BEFORE, pad_after: pd.Timedelta = PAD_AFTER) -> dict:
     """One trade's chart data. ``bars``: the session's RTH 1-minute bars (ts UTC, open, high, low, close, volume).
@@ -160,6 +187,7 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
         # a stored reason that begins "official" is how the result was made (e.g. scored at the live entry), not a
         # label the live feed texted: it is shown as a note
         "reason": reason, "result_note": live_reason if _kind(live_reason).startswith("official") else None,
+        "exit_note": late_exit_note(t),
         "live_reason": (None if _kind(live_reason).startswith("official") or _kind(live_reason) == _kind(reason)
                         else live_reason),
         "alert_at": et_epoch(alert),
