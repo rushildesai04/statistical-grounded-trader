@@ -306,6 +306,69 @@ def test_a_run_that_died_between_the_exits_and_the_record_is_completed_not_misre
     assert sc.cmd_model_recover(db, now=at(11, 0)) == 0 and len(sms.sent) == 1                 # also after the window
 
 
+def test_a_record_completed_only_after_the_evening_mark_still_says_what_was_closed(db, sms):
+    """The same death, and no run again until after that night's mark (the exits are filled, the day's own orders are
+    in the book, its value has moved). The record is rebuilt from what the book held after the previous close."""
+    decide("megacap_ext/decisions", {"AMD": 1, "JPM": 0})
+    holds(db, "megacap_ext", {"AMD": 0.13, "JPM": 0.25, "WMT": -0.2}, nav=98_000.0)
+    book.schedule_open_exits(db, "megacap_ext", ["JPM", "WMT"], D, "megacap_ext recovery")
+    book.propose(db, lambda t: None, strategy="megacap_ext", targets={"AMD": 0.13, "NVDA": 0.1}, fill_session=D,
+                 deadline=at(15, 55), label="megacap 15 12-03", now=at(15, 50), auto_all=True)
+    px = prices({"AMD": [100, 110], "JPM": [100, 90], "WMT": [100, 90], "NVDA": [50, 50]})
+    fills, problems = book.settle(db, px, D, opens=lambda symbols, session: {"JPM": 101.0, "WMT": 99.0})
+    assert problems == [] and book.holdings(db, "megacap_ext")[0] == {"AMD": 0.13, "NVDA": 0.1}
+    assert sc.cmd_model_recover(db, now=at(20, 0)) == 0
+    rec = mb.recovery(db, "megacap_ext", D)
+    assert rec["state"] == mb.ORDERED and rec["drop"] == {"JPM": 0.25, "WMT": -0.2} and rec["kept"] == {"AMD": 0.13}
+    assert rec["carried_long_usd"] == pytest.approx(24_500.0) and rec["nav"] == 98_000.0
+    assert len(orders(db)) == 3 and len(sms.sent) == 1                  # two exits, NVDA's entry: nothing new
+    assert "closing JPM long 25%, WMT short 20%" in sms.sent[0] and "NVDA" not in sms.sent[0]
+    (line,) = mb.recovery_lines(db, D)
+    assert "closed at the 12-03 open at JPM 101.00, WMT 99.00" in line and "kept (renewed by the decision): AMD" in line
+
+
+def test_a_record_completed_after_the_closing_run_and_before_the_mark_names_only_what_was_held(db, sms):
+    """Second review 2026-12-02: a restart at 15:55. Today's decision has re-entered JPM and opened NVDA at the close;
+    neither is something the recovery closed "at today's open" beyond the two exits it wrote."""
+    holds(db, "megacap_ext", {"AMD": 0.10, "JPM": 0.25})
+    book.schedule_open_exits(db, "megacap_ext", ["AMD", "JPM"], D, "megacap_ext recovery")
+    book.propose(db, lambda t: None, strategy="megacap_ext", targets={"AMD": 0.15, "NVDA": 0.2}, fill_session=D,
+                 deadline=at(15, 55), label="megacap 15 12-03", now=at(15, 50), auto_all=True)
+    assert sc.cmd_model_recover(db, now=at(15, 55)) == 0
+    rec = mb.recovery(db, "megacap_ext", D)
+    assert rec["state"] == mb.ORDERED and rec["drop"] == {"AMD": 0.10, "JPM": 0.25} and rec["kept"] == {}
+    assert rec["carried_long_usd"] == pytest.approx(35_000.0)
+
+
+def test_exits_that_had_no_opening_print_still_count_as_written_when_the_record_is_completed_late(db, sms):
+    """The night's mark turned both exits into close fills (no print). A later run must not call the book "NOT
+    recovered, nothing written": the exits were written, and the report says where they filled."""
+    holds(db, "megacap_ext", {"AMD": 0.10})
+    book.schedule_open_exits(db, "megacap_ext", ["AMD"], D, "megacap_ext recovery")
+    fills, problems = book.settle(db, prices({"AMD": [100, 95]}), D, opens=lambda symbols, session: {})
+    assert len(problems) == 1 and "no opening print" in problems[0]
+    assert sc.cmd_model_recover(db, now=at(20, 0)) == 0
+    rec = mb.recovery(db, "megacap_ext", D)
+    assert rec["state"] == mb.ORDERED and rec["drop"] == {"AMD": 0.10} and "NOT recovered" not in sms.sent[0]
+    assert "NO opening print for AMD: carried through the session and closed at its close at AMD 95.00" in \
+        mb.recovery_lines(db, D)[0]
+
+
+def test_a_plan_that_cannot_be_built_fails_the_job_and_the_other_books_go_on(db, sms, monkeypatch, capsys):
+    holds(db, "megacap_ext", {"AMD": 0.1})
+    holds(db, "megacap_long", {"JPM": 0.05})
+    real = mb.recovery_plan
+
+    def flaky(db_, strategy, today, *a):
+        if strategy == "megacap_ext":
+            raise RuntimeError("database is locked")
+        return real(db_, strategy, today, *a)
+    monkeypatch.setattr(mb, "recovery_plan", flaky)
+    assert sc.cmd_model_recover(db, now=at(9, 20)) == 1
+    assert orders(db) == [("megacap_long", "JPM", 0.0, str(D), "open", "recovery")]
+    assert "megacap_ext: the plan could not be built (RuntimeError)" in capsys.readouterr().out
+
+
 def test_the_cutoff_is_judged_at_the_write_not_at_the_start_of_a_slow_run(db, sms, monkeypatch):
     holds(db, "megacap_ext", {"AMD": 0.1})
     real = sc.datetime

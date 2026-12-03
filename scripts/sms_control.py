@@ -970,7 +970,19 @@ def cmd_model_recover(db: OpsStore, now: datetime | None = None) -> int:
         print(f"model recovery {today}: not a session")
         return 0
     opens_at = cal.bounds(today).rth_open
-    plans = [p for p in (model_books.recovery_plan(db, s, today) for s in model_books.BOOKS) if p]
+    plans, broken = [], []
+    for s in model_books.BOOKS:
+        try:
+            p = model_books.recovery_plan(db, s, today)
+        except Exception as exc:  # noqa: BLE001 - one book's plan failing must not stop the others; said, failed job
+            log.exception("%s: the recovery plan could not be built", s)
+            print(f"!!! model recovery {today}: {s}: the plan could not be built ({type(exc).__name__}); see the log")
+            broken.append(s)
+            continue
+        if p:
+            plans.append(p)
+    if not plans and broken:
+        return 1
     if not plans:
         print(f"model recovery {today}: every model book's holdings are backed by the last session's applied decision")
         return 0
@@ -981,7 +993,7 @@ def cmd_model_recover(db: OpsStore, now: datetime | None = None) -> int:
         return 0
     clock = (lambda: now) if now is not None else (lambda: datetime.now(ET))
     late_from = cal.bounds(today).rth_close - LIVE_SLOT
-    rc, lines = 0, []
+    rc, lines = (1 if broken else 0), []
 
     def not_recovered(p: dict, old: dict, at: datetime) -> None:
         """From 09:28 nothing is written (once per book and session: recorded, texted, failed job)."""

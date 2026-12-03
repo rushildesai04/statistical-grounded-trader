@@ -8,6 +8,7 @@ Untrusted text (symbols, headlines) only ever reaches the page as JSON data rend
 from __future__ import annotations
 
 import json
+import logging
 import math
 from datetime import datetime
 from pathlib import Path
@@ -84,6 +85,14 @@ def _kind(reason: str) -> str:
     return "stop" if r.startswith("stop") else r
 
 
+def _px4(v: float) -> str:
+    """A price as the cards print it: four decimals under $5 with up to two trailing zeros dropped, else cents."""
+    if v >= 5:
+        return f"{v:.2f}"
+    s = f"{v:.4f}"
+    return s[:-2] if s.endswith("00") else s[:-1] if s.endswith("0") else s
+
+
 def late_exit_note(t: dict) -> str | None:
     """For a live exit that the official-tape check booked afterwards (BFRG 2026-12-02: the card showed "cover 3.64"
     at 14:11 and nothing said the book only learned of it at 14:27): what was booked is a rule's assumption, not an
@@ -97,17 +106,18 @@ def late_exit_note(t: dict) -> str | None:
         seen = pd.Timestamp(rev["decided_at"]).tz_convert(ET)
         candle = pd.Timestamp(rev["src_at"]).tz_convert(ET)
         late = (seen - candle).total_seconds() / 60
-        was = rev.get("replaced") or {}
+        was = rev.get("replaced") if isinstance(rev.get("replaced"), dict) else {}
         last = _num(was.get("est_last"))
         last_at = pd.Timestamp(was["est_last_print_at"]).tz_convert(ET) if was.get("est_last_print_at") else None
-        note = (f"booked at ${float(rev['src_px']):.4g} by rule: an assumption, not an execution. The official tape "
+        note = (f"booked at ${_px4(float(rev['src_px']))} by rule: an assumption, not an execution. The official tape "
                 f"reached the stop in the minute starting {candle:%H:%M} ET; our check saw it at {seen:%H:%M:%S} ET, "
                 f"{late:.0f} min later")
         if last is not None:
-            note += (f". Our live feed's last print then: ${last:.4g}"
+            note += (f". Our live feed's last print then: ${_px4(last)}"
                      + (f" at {last_at:%H:%M:%S} ET" if last_at is not None else ""))
         return note
-    except (KeyError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - a display line built from stored JSON: it must never take a card down
+        logging.getLogger(__name__).warning("late-exit note not built for trade %s", t.get("id"))
         return None
 
 

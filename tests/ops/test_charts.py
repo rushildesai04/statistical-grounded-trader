@@ -376,6 +376,18 @@ def test_a_late_seen_stop_says_when_it_was_seen_and_that_its_price_is_an_assumpt
 
 @pytest.mark.parametrize("raw", [None, "", "not json", "[]", json.dumps({"by": "someone else"}),
                                  json.dumps({"by": "official-tape stop check"}),
-                                 json.dumps({"by": "official-tape stop check", "decided_at": "x", "src_at": "y", "src_px": 1})])
+                                 json.dumps({"by": "official-tape stop check", "decided_at": "x", "src_at": "y", "src_px": 1}),
+                                 json.dumps({"by": "official-tape stop check", "decided_at": "2026-12-02T19:27:05",
+                                             "src_at": "2026-12-02T19:11:00", "src_px": 1})])       # no time zone
 def test_a_row_without_a_readable_revision_has_no_note(raw):
     assert charts.late_exit_note({"exit_rev": raw}) is None
+
+
+def test_the_late_exit_note_never_raises_and_prints_prices_like_the_card():
+    rev = json.loads(BFRG_REV)
+    for bad in ([1, 2], "text", 7):                                    # "replaced" is not the object the check writes
+        note = charts.late_exit_note({"exit_rev": json.dumps({**rev, "replaced": bad})})
+        assert note.endswith("16 min later")                           # the rest is still said; no crash
+    assert charts.late_exit_note({"exit_rev": json.dumps({**rev, "src_px": "abc"})}) is None
+    assert [charts._px4(v) for v in (3.636, 3.43, 0.7195, 123.456, 12345.6, 5.0)] == [
+        "3.636", "3.43", "0.7195", "123.46", "12345.60", "5.00"]

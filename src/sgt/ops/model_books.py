@@ -230,20 +230,25 @@ def recovery_plan(db: OpsStore, strategy: str, today: date, root: Path = Path("r
     why = unbacked(db, strategy, prev, root)
     if not why:
         return None
-    held = book.projected(db, strategy)
-    marked, nav, last = book.holdings(db, strategy)
+    _marked, nav, last = book.holdings(db, strategy)
     # Exits at today's open that are already in the book (a run that wrote them and died before its record, review
-    # 2026-12-02): they are part of THIS recovery. Counted at the weight they close, never written again.
-    with db.tx() as c:
+    # 2026-12-02): they are part of THIS recovery and are never written again. The plan is then rebuilt from what
+    # the book held after the previous close, which is what that run saw: the current state no longer shows the
+    # names it closed, and after tonight's mark it shows today's own orders too.
+    with db.read() as c:
         ordered = sorted(r["symbol"] for r in c.execute(
-            "SELECT symbol FROM book_orders WHERE strategy=? AND fill_session=? AND fill_at='open' AND status!='void'",
-            (strategy, today.isoformat())))
-    held = {**held, **{s: marked[s] for s in ordered if abs(marked.get(s, 0.0)) > EPS}}
+            "SELECT symbol FROM book_orders WHERE strategy=? AND fill_session=? AND fill_at IN ('open', ?) "
+            "AND source='recovery' AND status!='void'", (strategy, today.isoformat(), book.NO_PRINT)))
+        base = c.execute("SELECT nav FROM book_nav WHERE strategy=? AND session=?",
+                         (strategy, prev.isoformat())).fetchone()
+    held = held_after(db, strategy, prev) if ordered else book.projected(db, strategy)
+    if ordered and base is not None:
+        nav = base["nav"]                    # the dollars carried are the previous close's, also after tonight's mark
     calls = calls_of(strategy, prev, root)
     drop = {s: w for s, w in held.items() if calls is None or calls.get(s, 0) * w <= 0}
     kept = {s: w for s, w in held.items() if s not in drop}
     blocked = None
-    if last != prev.isoformat():
+    if last != prev.isoformat() and not ordered:
         blocked = (f"the book is marked through {last or 'no session'}, not through {prev}: its holdings cannot be "
                    f"reconciled before the open")
     return {"strategy": strategy, "session": today.isoformat(), "prev": prev.isoformat(), "why": why,
@@ -295,7 +300,7 @@ def recovery_lines(db: OpsStore, session: date) -> list[str]:
                        + (f" ({rec['detail']})" if rec.get("detail") else ""))
             continue
         names = sorted(rec["drop"])
-        with db.tx() as c:
+        with db.read() as c:
             fills = {r["symbol"]: r for r in c.execute(
                 "SELECT symbol, status, fill_price, fill_at FROM book_orders WHERE strategy=? AND fill_session=? "
                 "AND source='recovery'", (strategy, session.isoformat()))}
