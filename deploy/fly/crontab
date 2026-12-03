@@ -99,6 +99,10 @@
 # 13:05 answers a half day (on a full day the session is still open and it prints one line); 16:05 a full day.
 5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
 5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
+# 2026-12-02 (owner): next-open recovery of the paper model books. Two runs before the 09:28 ET cutoff (the second
+# is a retry: one action per book and session). Writes nothing when every book is backed.
+20 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover
+24 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover
 # Options data recorder (2026-12-02): three short read-only steps a session. Each checks the exchange calendar and does
 # nothing outside its own minute, so the 12:xx lines act only on a half day (13:00 close) and the 15:xx / 16:xx lines
 # only on a full day. prepare reads the contract lists BEFORE the 15:50 job; capture makes two requests at five

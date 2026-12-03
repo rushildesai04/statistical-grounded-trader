@@ -133,7 +133,11 @@ def test_a_valid_decision_whose_step_never_succeeds_closes_only_what_it_does_not
                                                  "(book step failed)"
     line = mb.open_problems(db, D)[0]
     assert line.startswith("megacap_ext holds AMD long 13% after the 12-03 close:") and "$13,000 long, $0 short" in line
-    assert "nothing closes it before" in line and "harmless" not in line
+    assert "recovery job closes what is not renewed at the next session's official open" in line
+    assert "overnight move is carried in full" in line and "harmless" not in line
+    db.set_flag(mb.RECOVERY_OFF, "1")                                                 # switched off: said so
+    assert "nothing closes it before the book's next closing run (next-open recovery is switched off)" in \
+        mb.open_problems(db, D)[0]
 
 
 def test_no_decision_is_a_different_outcome_the_book_is_closed_and_the_step_succeeds(db, sms, monkeypatch):
@@ -273,7 +277,8 @@ def test_the_post_close_check_texts_the_dollars_once_and_closes_nothing(db, sms,
     assert sc.cmd_lifecycle(db, now=after) == 0
     assert len(sms.sent) == 1 and sms.sent[0].startswith("[SGT] MODEL BOOK HOLDS CALLS NOBODY RENEWED. megacap_ext holds")
     assert "no live decision 12-03" in sms.sent[0] and "$33,545 long, $24,500 short" in sms.sent[0]
-    assert "Nothing was closed automatically" in sms.sent[0] and "megacap holds" not in sms.sent[0]
+    assert "Nothing is closed tonight" in sms.sent[0] and "megacap holds" not in sms.sent[0]
+    assert "recovery job closes what is not renewed at the next session's official open" in sms.sent[0]
     assert sc.cmd_lifecycle(db, now=after.replace(minute=30)) == 0 and len(sms.sent) == 1     # once per session
     assert orders(db) == [] and "!!! megacap_ext holds" in capsys.readouterr().out
 

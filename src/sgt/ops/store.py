@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS long_shadow(
 # Additive column migrations for tables that already exist on the runner's volume (CREATE IF NOT EXISTS
 # never adds columns). Only ADD COLUMN with NULL defaults: old rows stay valid, old code ignores them.
 COLUMNS = {
+    # 2026-12-02 (owner: next-open recovery of the daily model books): when in its session an order fills.
+    # NULL = at the close (every order before this column, and every ordinary order); "open" = at the official
+    # opening print, exits only (sgt.ops.book.schedule_open_exits).
+    "book_orders": {"fill_at": "TEXT"},
     "fade_trades": {                         # 2026-11-04 plan W1: borrow reality at alert time
         "ib_avail": "INTEGER", "ib_fee": "REAL", "ib_snap": "TEXT", "alp_etb": "INTEGER", "alp_shortable": "INTEGER",
         "rule_entry": "REAL", "rule_net": "REAL",   # 2026-11-04 plan W5: official result at the tested timing

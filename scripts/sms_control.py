@@ -77,6 +77,94 @@ def daily_closes(symbols: list[str], start: date, end: date) -> pd.DataFrame:
     return pd.DataFrame({s: to_daily(f).close for s, f in frames.items()}).sort_index()
 
 
+LISTING_CODE = {"NYSE": "N", "NASDAQ": "Q", "ARCA": "P", "NYSEARCA": "P", "AMEX": "A", "BATS": "Z"}   # asset -> tape
+AUCTION_PAGES = 5
+
+
+def opening_prints(symbols: list[str], session: date, get=None, asset=None) -> dict[str, dict]:
+    """The opening-auction print of each symbol's LISTING exchange on ``session``, from the vendor's auction records
+    of the consolidated tape: the print that exchange marks as its official open (condition Q), else its opening
+    trade (condition O). {symbol: {"price", "at", "size", "exchange", "condition"}}. Absent means the records were
+    READ and hold no such print (or the symbol / its listing venue is unknown, or its record is malformed): the
+    caller then does not fill at the open. A request that fails RAISES: that is "could not look", never "no print"
+    (``book.settle`` stops and tries again the next night). Other venues' small
+    "official open" prints are ignored: on 2026-12-02 LLY printed 1,392.00 (3 shares, another venue) at 09:30:00 and
+    its listing-exchange auction 1,399.00 (33,183 shares) at 09:32:36. A daily bar's "open" is not used at all."""
+    from sgt.config import get_settings
+    from sgt.intraday.sources import _alpaca_headers
+
+    get = get or (lambda url, params: httpx.get(url, params=params, headers=_alpaca_headers(), timeout=20.0))
+    asset = asset or (lambda s: paper_get(f"/v2/assets/{s}"))
+    url = get_settings().alpaca_data_url.rstrip("/") + "/v2/stocks/auctions"
+    params = {"symbols": ",".join(symbols), "start": f"{session}T00:00:00Z",
+              "end": f"{session + timedelta(days=1)}T00:00:00Z", "feed": "sip", "limit": 10000}
+    days: dict[str, list] = {}
+    for _ in range(AUCTION_PAGES):
+        r = get(url, params)
+        r.raise_for_status()
+        j = r.json()
+        for s, rows in (j.get("auctions") or {}).items():
+            days.setdefault(s, []).extend(rows if isinstance(rows, list) else [])
+        if not j.get("next_page_token"):
+            break
+        params = {**params, "page_token": j["next_page_token"]}
+    else:                                   # more pages than one session of auctions can need: not read to the end
+        raise RuntimeError(f"auction records of {session} did not end within {AUCTION_PAGES} pages")
+    out: dict[str, dict] = {}
+    for s in symbols:
+        try:
+            a = asset(s)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            continue                                             # not a symbol the broker knows: no listing, no print
+        if a.status_code == 404:
+            continue
+        a.raise_for_status()
+        try:
+            code = LISTING_CODE.get(str(a.json().get("exchange")))
+            if code is None:
+                continue
+            prints = [p for day in days.get(s, []) if day.get("d") == session.isoformat() for p in day.get("o") or []
+                      if p.get("x") == code and str(p.get("c")).strip() in ("Q", "O")]
+            prints.sort(key=lambda p: (str(p.get("c")).strip() != "Q", str(p.get("t"))))     # official open first
+            if prints and math.isfinite(float(prints[0]["p"])) and float(prints[0]["p"]) > 0:
+                p = prints[0]
+                out[s] = {"price": float(p["p"]), "at": str(p["t"]), "size": int(p.get("s") or 0), "exchange": code,
+                          "condition": str(p["c"]).strip()}
+        except (KeyError, TypeError, ValueError):
+            log.exception("the auction record of %s on %s is malformed: no print", s, session)
+    return out
+
+
+def official_opens(db: OpsStore, prints=opening_prints, bars=None):
+    """``book.settle``'s source of opening prices: the listing exchange's auction print, put on the adjustment basis
+    of ``daily_closes`` (times that session's adjusted close over its raw close: 1.0 unless a later corporate action
+    restated the series, which matters only for a settlement that runs days late). The raw print, its time, size and
+    exchange and the factor go to the audit log: the book's fill price never stands without where it came from."""
+    def default_bars(symbols, session, adjustment):
+        from sgt.megacap.live import alpaca_bars, to_daily
+
+        end = min(datetime.combine(session + timedelta(days=1), datetime.min.time(), ET), datetime.now(ET) - timedelta(minutes=16))
+        frames = alpaca_bars(symbols, "1Day", session.isoformat(), end.isoformat(), feed="sip", adjustment=adjustment)
+        return {s: float(to_daily(f).close.get(session, math.nan)) for s, f in frames.items()}
+    bars = bars or default_bars
+
+    def fn(symbols: list[str], session: date) -> dict[str, float]:
+        got = prints(symbols, session)
+        adj, raw = (bars(sorted(got), session, "all"), bars(sorted(got), session, "raw")) if got else ({}, {})
+        out, kept = {}, {}
+        for s, p in got.items():
+            a, r = adj.get(s, math.nan), raw.get(s, math.nan)
+            if not (math.isfinite(a) and math.isfinite(r) and a > 0 and r > 0):      # a print with no close to scale
+                raise RuntimeError(f"{s}: no close on {session} to put its opening print on the closes' basis")
+            out[s] = p["price"] * a / r
+            kept[s] = {**p, "factor": a / r}
+        db.audit("official_open", session=session, asked=sorted(symbols), prints=kept)
+        return out
+    return fn
+
+
 def daily_bars(symbols: list[str], days: int = 400) -> dict[str, pd.DataFrame]:
     from sgt.megacap.live import alpaca_bars, to_daily
 
@@ -399,7 +487,7 @@ def options_line(day: date) -> str | None:
 
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
-    fills, problems = book.settle(db, daily_closes, last_final_session(now))
+    fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
     marks: dict = {}
     text = digest.build(db, now, fills=fills, problems=problems, broker=broker_line(), marks=marks,
                         research=[digest.megacap_research(), digest.challenger_research(),
@@ -817,8 +905,9 @@ def cmd_model_books(db: OpsStore, now: datetime | None = None, *, only: tuple[st
 
 def cmd_lifecycle(db: OpsStore, now: datetime | None = None) -> int:
     """After the close: any model book that holds calls no applied live decision of today backs is texted, once per
-    session, with the dollars held. Report only: nothing is closed here (no rule for closing after the close is
-    approved; proposal in docs/findings/model_book_recovery_proposal_2026-12-02.md). The nightly digest repeats it."""
+    session, with the dollars held and what happens next. Nothing is closed here: the paper book cannot fill after
+    the close. The next session's 09:20 ET job (``cmd_model_recover``, owner 2026-12-02) closes what is not renewed
+    at that session's open, unless recovery is switched off. The nightly digest repeats the line."""
     now_et = now or datetime.now(ET)
     today = now_et.date()
     cal = default_calendar()
@@ -838,14 +927,152 @@ def cmd_lifecycle(db: OpsStore, now: datetime | None = None) -> int:
         # its own event and limit: three step-failure texts at 15:50 must not use up this one (review 2026-12-02)
         got = text_guard.send_capped(db, sms.send, "model_book_exposure_text", EXPOSURE_TEXT_CAP,
                                      "[SGT] MODEL BOOK HOLDS CALLS NOBODY RENEWED. " + " ".join(s + "." for s in lines)
-                                     + " Nothing was closed automatically: no rule for closing after the close is "
-                                       "approved.", "model-book failure")
+                                     + " Nothing is closed tonight.", "model-book failure")
     finally:
         sms.close()
     if got != "sent":
         return 1
     db.set_flag(f"lifecycle_text:{today}", "1")
     return 0
+
+
+RECOVERY_LEAD = timedelta(minutes=15)     # the recovery job may write from 09:15 ET ...
+MOO_CUTOFF = timedelta(minutes=2)         # ... until 09:28 ET: after it an opening print was not available to an order
+RECOVERY_TEXT_CAP = 2
+
+
+def _recovery_line(strategy: str, p: dict) -> str:
+    """The text line for one book's recovery, from a plan or from its stored record (the same keys)."""
+    kept = f"; kept (renewed): {', '.join(sorted(p['kept']))}" if p["kept"] else ""
+    missed = f"; called and not opened: {', '.join(p['not_opened'])}" if p["not_opened"] else ""
+    return (f"{strategy}: closing {book.fmt_targets(p['drop'])} at today's open ({p['why']}); carried overnight "
+            f"${p['carried_long_usd']:,.0f} long, ${p['carried_short_usd']:,.0f} short{kept}{missed}")
+
+
+def cmd_model_recover(db: OpsStore, now: datetime | None = None) -> int:
+    """Next-open recovery of the three daily model books (owner 2026-12-02; proposal B, rules 1 to 7 in
+    docs/findings/model_book_recovery_proposal_2026-12-02.md). Paper books only.
+
+    A book that came out of the previous session holding calls no applied live decision of that session backs has
+    them closed at today's official open: everything when there was no valid decision; only what the decision does
+    not renew when a valid decision was not applied (renewed holdings stay at their size, a new call is not opened).
+    The book's current state decides (``model_books.recovery_plan``), so nothing renewed is closed and nothing is
+    written twice. An order is written only between 09:15 and 09:28 ET of a session: before the window there is
+    nothing to do yet, after it the opening print was not available to an order, so nothing is written and the
+    exposure stays report-only until the 15:50 run (recorded, texted and a failed job, once; the cutoff is judged
+    again at the moment of the write). A book not marked through the previous session is not touched.
+    What was done, the dollars carried overnight and the fill assumption go to the recovery record, and one text.
+    Returns non-zero when a book needed recovery and did not get it."""
+    now_et = now or datetime.now(ET)
+    today = now_et.date()
+    cal = default_calendar()
+    if not cal.is_session(today):
+        print(f"model recovery {today}: not a session")
+        return 0
+    opens_at = cal.bounds(today).rth_open
+    plans, broken = [], []
+    for s in model_books.BOOKS:
+        try:
+            p = model_books.recovery_plan(db, s, today)
+        except Exception as exc:  # noqa: BLE001 - one book's plan failing must not stop the others; said, failed job
+            log.exception("%s: the recovery plan could not be built", s)
+            print(f"!!! model recovery {today}: {s}: the plan could not be built ({type(exc).__name__}); see the log")
+            broken.append(s)
+            continue
+        if p:
+            plans.append(p)
+    if not plans and broken:
+        return 1
+    if not plans:
+        print(f"model recovery {today}: every model book's holdings are backed by the last session's applied decision")
+        return 0
+    if db.flag(model_books.RECOVERY_OFF) is not None:
+        for p in plans:
+            print(f"model recovery {today}: switched off; {p['strategy']} still holds {book.fmt_targets(p['held'])} "
+                  f"({p['why']}); report only")
+        return 0
+    clock = (lambda: now) if now is not None else (lambda: datetime.now(ET))
+    late_from = cal.bounds(today).rth_close - LIVE_SLOT
+    rc, lines = (1 if broken else 0), []
+
+    def not_recovered(p: dict, old: dict, at: datetime) -> None:
+        """From 09:28 nothing is written (once per book and session: recorded, texted, failed job)."""
+        nonlocal rc
+        strategy = p["strategy"]
+        detail = (f"the recovery window (09:15 to 09:28 ET) had passed at {at:%H:%M:%S} ET: nothing written; "
+                  + (f"still holds {book.fmt_targets(p['held'])} until the 15:50 run" if at < late_from else
+                     "today's closing run governs what it holds now"))
+        if old.get("state") != model_books.BLOCKED or "window" not in old.get("detail", ""):
+            model_books.record_recovery(db, p, model_books.BLOCKED, detail)
+            lines.append(f"{strategy}: NOT recovered: {detail}")
+            rc = 1
+        print(f"!!! model recovery {today}: {strategy}: {detail}")
+
+    def one(p: dict) -> None:
+        nonlocal rc
+        strategy, day = p["strategy"], date.fromisoformat(p["session"])
+        old = model_books.recovery(db, strategy, day) or {}
+        if old.get("state") in (model_books.ORDERED, model_books.NOTHING):
+            print(f"model recovery {today}: {strategy} already handled ({old['state']})")
+            if old["state"] == model_books.ORDERED and db.flag(f"recovery_text:{today}") is None:
+                lines.append(_recovery_line(strategy, old))       # its text did not go out: this run tries again
+            return
+        if p["ordered"]:        # the exits are in the book and the record is not (a run died between the two): the
+            model_books.record_recovery(db, p, model_books.ORDERED)       # record is completed, nothing is written
+            print(f"model recovery {today}: {_recovery_line(strategy, p)} (exits already written; record completed)")
+            lines.append(_recovery_line(strategy, p))
+            return
+        if now_et < opens_at - RECOVERY_LEAD:
+            print(f"model recovery {today}: {strategy} holds {book.fmt_targets(p['held'])} ({p['why']}); "
+                  f"the 09:20 ET run closes what is not renewed at today's open")
+            return
+        if now_et >= opens_at - MOO_CUTOFF:
+            return not_recovered(p, old, now_et)
+        if p["blocked"]:
+            model_books.record_recovery(db, p, model_books.BLOCKED, p["blocked"])
+            print(f"!!! model recovery {today}: {strategy}: {p['blocked']}; nothing written")
+            lines.append(f"{strategy}: NOT recovered: {p['blocked']}")
+            rc = 1
+            return
+        kept = f"; kept (renewed): {', '.join(sorted(p['kept']))}" if p["kept"] else ""
+        missed = f"; called and not opened: {', '.join(p['not_opened'])}" if p["not_opened"] else ""
+        if not p["drop"]:
+            model_books.record_recovery(db, p, model_books.NOTHING, f"nothing to close{kept}{missed}")
+            print(f"model recovery {today}: {strategy}: nothing to close ({p['why']}){kept}{missed}")
+            return
+        at = clock()            # the cutoff is judged at the write, not at the start of a slow run (review 2026-12-02)
+        if at >= opens_at - MOO_CUTOFF:
+            return not_recovered(p, old, at)
+        book.schedule_open_exits(db, strategy, sorted(p["drop"]), day,
+                                 f"{strategy} {day:%m-%d} recovery at the open ({p['why']})")
+        model_books.record_recovery(db, p, model_books.ORDERED)
+        print(f"model recovery {today}: {_recovery_line(strategy, p)}")
+        lines.append(_recovery_line(strategy, p))
+
+    for p in plans:
+        try:
+            one(p)
+        except Exception as exc:  # noqa: BLE001 - one book's failure must not skip the others; said, failed job
+            log.exception("%s: next-open recovery failed", p["strategy"])
+            print(f"!!! model recovery {today}: {p['strategy']}: failed ({type(exc).__name__}); see the log")
+            lines.append(f"{p['strategy']}: recovery step FAILED ({type(exc).__name__}); the 09:24 run tries again")
+            rc = 1
+    if lines and db.flag(f"recovery_text:{today}") is None:
+        sms = Sms()
+        try:
+            got = text_guard.send_capped(db, sms.send, "model_book_recovery_text", RECOVERY_TEXT_CAP,
+                                         "[SGT] MODEL BOOK RECOVERY (paper). " + ". ".join(lines)
+                                         + ". Fill = the listing exchange's opening-auction print, an assumption "
+                                           "of the paper book, not an observed execution. Tonight's report has the "
+                                           "prints and dollars.",
+                                         "model-book failure")
+        finally:
+            sms.close()
+        if got == "sent":
+            db.set_flag(f"recovery_text:{today}", "1")
+        else:
+            rc = 1
+    return rc
 
 
 def tom_role(d: date) -> str | None:
@@ -957,7 +1184,7 @@ def main(argv: list[str] | None = None) -> int:
     db = OpsStore()
     return {"poll": cmd_poll, "digest": cmd_digest, "megacap": cmd_megacap, "megacapext": cmd_megacap_ext, "megacaplong": cmd_megacap_long,
             "tom": cmd_tom, "etf": cmd_etf, "pilot": cmd_pilot, "summary": cmd_summary,
-            "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books,
+            "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books, "modelrecover": cmd_model_recover,
             "modelbooksfirst": lambda d: cmd_model_books(d, only=("megacap",), final=False),
             "lifecycle": cmd_lifecycle}[args.cmd](db)
 

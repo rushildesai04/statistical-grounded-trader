@@ -70,6 +70,10 @@ JOBS = {
     "lifecycle": ("post-close check of the model books",
                   "The check that every model book's holdings are backed by today's decision did not finish, or its "
                   "text did not go out. Tonight's report repeats the check."),
+    "modelrecover": ("next-open recovery of the model books (09:20)",
+                     "A model book held calls nobody renewed and the step that closes them at today's open did not "
+                     "finish, or its text did not go out. If nothing was closed the book holds them until the 15:50 "
+                     "run; tonight's report says which."),
     "execledger": ("execution model ledger",
                    "Today's trades were not re-priced at real quotes tonight; it tries again tomorrow. No trade is affected."),
     "execparallel": ("parallel average-price cleaning (a diagnostic beside the execution ledger)",
