@@ -776,7 +776,8 @@ The audit is `docs/findings/day_audit_2026-12-01.md`; what it adds to the two re
   written; a book step that raises is retried inside the last ten minutes of the session, and what still fails is
   never marked done (with a valid decision the calls it does not renew are closed, the rest is named and texted).
   After the close a book holding calls nobody renewed is texted with its dollars and nothing is closed: closing at
-  the next open is a proposal (`model_book_recovery_proposal_2026-12-02.md`). The ETF job writes no new signal from
+  the next open was a proposal (`model_book_recovery_proposal_2026-12-02.md`), adopted by the owner that evening for
+  the simulated books and built in #250 (exit at the listing exchange's opening-auction print, a labelled assumption). The ETF job writes no new signal from
   prices that failed their check, flattens nothing, and reports a due rebalance as pending every night.
 - **Sizes are read, not solved back:** shorts 1.25% of $95,057.66 = $1,188.22 each (default 5% x drift scale 0.25);
   the long $428.64. The sender fix was seen working on 12-02 (three entry texts of about 1,600 characters accepted).
