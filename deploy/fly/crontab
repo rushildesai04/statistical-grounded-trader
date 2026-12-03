@@ -85,9 +85,31 @@
 58 22 * * 1-5  /app/deploy/entrypoint.sh job analyst
 # Daily models trade LIVE (2026-11-09): decide at 15:50 ET from bars to 15:49, fill at today's close, text the calls.
 # Month models before the live run (F-10): idempotent; trains only when this month's models are missing.
+# 2026-12-02: first try at 03:15 ET. The 15-name training took 67 minutes under swap on 12-01; started at 08:15 on
+# the first trading weekday of a month (next: Mon 2027-02-01) it would end at the pre-open. "Models exist" makes
+# the 08:15 run a no-op when this one finished, and the retry when it did not (a night deploy restarts the machine).
+15 3 * * 1-5   /app/deploy/entrypoint.sh job megacapretrain
 15 8 * * 1-5   /app/deploy/entrypoint.sh job megacapretrain
 50 15 * * 1-5  /app/deploy/entrypoint.sh job megacaplive
 # Half days (the session closes 13:00 ET): the 15:50 run above comes after the close, so no live decision is made
 # and nothing closed yesterday's one-day calls (audit 2026-11-21, D-2). This run does nothing on a full day (the book
 # steps act only in the last ten minutes of the session); on a half day it closes what the model books hold.
 50 12 * * 1-5  /app/deploy/entrypoint.sh job megacaphalf
+# Post-close check of the model books (2026-12-02): text any book holding calls no applied live decision backs.
+# 13:05 answers a half day (on a full day the session is still open and it prints one line); 16:05 a full day.
+5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
+5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle
+# 2026-12-02 (owner): next-open recovery of the paper model books. Two runs before the 09:28 ET cutoff (the second
+# is a retry: one action per book and session). Writes nothing when every book is backed.
+20 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover
+24 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover
+# Options data recorder (2026-12-02): three short read-only steps a session. Each checks the exchange calendar and does
+# nothing outside its own minute, so the 12:xx lines act only on a half day (13:00 close) and the 15:xx / 16:xx lines
+# only on a full day. prepare reads the contract lists BEFORE the 15:50 job; capture makes two requests at five
+# minutes before the close; after runs once the session is over.
+40 12 * * 1-5  /app/deploy/entrypoint.sh job optprepare
+55 12 * * 1-5  /app/deploy/entrypoint.sh job optcapture
+20 13 * * 1-5  /app/deploy/entrypoint.sh job optafter
+40 15 * * 1-5  /app/deploy/entrypoint.sh job optprepare
+55 15 * * 1-5  /app/deploy/entrypoint.sh job optcapture
+20 16 * * 1-5  /app/deploy/entrypoint.sh job optafter

@@ -43,8 +43,12 @@ def _netted(orders: list[dict]) -> list[dict]:
     out: list[dict] = []
     for o in orders:
         last = out[-1] if out else None
-        if last is not None and (last["strategy"], last["symbol"], last["fill_session"], last["status"]) == (
-                o["strategy"], o["symbol"], o["fill_session"], o["status"]):
+        # 2026-12-02: an exit at the open (next-open recovery) is its own change: the book pays its turnover at the
+        # open and the close's separately (``book.settle``), so it is never netted with an order at the close.
+        # (An exit meant for the open that had no print fills at the close: it IS a close order, and is netted.)
+        if last is not None and (last["strategy"], last["symbol"], last["fill_session"], last["status"],
+                                 last.get("fill_at") == "open") == (
+                o["strategy"], o["symbol"], o["fill_session"], o["status"], o.get("fill_at") == "open"):
             lead = last if _sign(last["target"]) == _sign(o["target"]) else o
             out[-1] = {**lead, "target": o["target"]}
         else:
@@ -66,8 +70,9 @@ def episodes(db: OpsStore) -> list[dict]:
     stretch was priced fill to fill, so the ETF books' cards read $38 to $57 below their books."""
     with db.tx() as c:
         orders = [dict(r) for r in c.execute(
-            "SELECT id, strategy, symbol, target, fill_session, status, fill_price, created_at FROM book_orders "
-            "WHERE status IN ('filled','scheduled') ORDER BY strategy, symbol, fill_session, id")]
+            "SELECT id, strategy, symbol, target, fill_session, status, fill_price, created_at, fill_at "
+            "FROM book_orders WHERE status IN ('filled','scheduled') "
+            "ORDER BY strategy, symbol, fill_session, (COALESCE(fill_at, '') = 'open') DESC, id")]
         navs: dict[tuple[str, str], float] = {}
         before: dict[tuple[str, str], float] = {}        # book value before a session's mark: what its costs ran on
         for r in c.execute("SELECT strategy, session, nav, ret FROM book_nav"):
@@ -114,6 +119,7 @@ def episodes(db: OpsStore) -> list[dict]:
                 s = _sign(cur["_w"])
                 cur["usd"] -= abs(cur["_w"]) * basis * COST_BP / 1e4
                 cur.update(exit_session=o["fill_session"], exit=px, status="closed",
+                           exit_at_open=(o.get("fill_at") == "open"),      # a recovery exit: the opening print
                            gross=s * (px / cur["entry"] - 1), net=s * (px / cur["entry"] - 1) - 2 * COST_BP / 1e4)
                 out.append(cur)
                 cur = None

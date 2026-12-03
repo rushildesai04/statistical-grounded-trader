@@ -348,3 +348,46 @@ def test_a_settled_card_keeps_the_live_paper_path_beside_the_settled_replay():
     small = charts.trade_view({**t, "est_entry": 1.0, "est_exit": 1.2, "reason": "stop"}, bars)["live"]
     assert small["revised"] is False                                         # shown all the same, just not flagged
 
+
+
+# --- 2026-12-02 (BFRG): an exit the official-tape check booked afterwards says when it was seen ------------------------
+
+BFRG_REV = json.dumps({"by": "official-tape stop check", "decided_at": "2026-12-02T19:27:05.771992+00:00",
+                       "src": "official tape, one-minute candle, read once it is free (about 16 minutes old)",
+                       "src_px": 3.6359999999999997, "src_at": "2026-12-02T19:11:00+00:00", "src_age_s": 965.772,
+                       "note": "candle start, not a print time: the cover is the stop level (the candle's high reached it)",
+                       "replaced": {"est_exit": None, "est_exit_at": None, "reason": "veto", "est_last": 3.43,
+                                    "est_last_print_at": "2026-12-02T19:26:41.190472+00:00"}})
+
+
+def test_a_late_seen_stop_says_when_it_was_seen_and_that_its_price_is_an_assumption():
+    """The row as the runner held it on 2026-12-02: the card must not read as a cover made at 14:11."""
+    note = charts.late_exit_note({"exit_rev": BFRG_REV})
+    assert note == ("booked at $3.636 by rule: an assumption, not an execution. The official tape reached the stop in "
+                    "the minute starting 14:11 ET; our check saw it at 14:27:05 ET, 16 min later. Our live feed's last "
+                    "print then: $3.43 at 14:26:41 ET")
+    t = {"id": 691, "symbol": "BFRG", "session": "2026-12-02", "alert_type": "volume_increasing", "status": "est_closed",
+         "posted_at": "2026-12-02T18:46:47+00:00", "est_entry_at": "2026-12-02T18:47:24+00:00", "est_entry": 3.03,
+         "est_exit": 3.636, "est_exit_at": "2026-12-02T19:11:00+00:00", "reason": "stop (official tape, seen late)",
+         "exit_rev": BFRG_REV}
+    v = charts.trade_view(t, bars(start="2026-12-02T18:30:00Z", n=90, px=3.2))
+    assert v["exit_note"] == note and v["reason"] == "stop (official tape, seen late)"
+
+
+@pytest.mark.parametrize("raw", [None, "", "not json", "[]", json.dumps({"by": "someone else"}),
+                                 json.dumps({"by": "official-tape stop check"}),
+                                 json.dumps({"by": "official-tape stop check", "decided_at": "x", "src_at": "y", "src_px": 1}),
+                                 json.dumps({"by": "official-tape stop check", "decided_at": "2026-12-02T19:27:05",
+                                             "src_at": "2026-12-02T19:11:00", "src_px": 1})])       # no time zone
+def test_a_row_without_a_readable_revision_has_no_note(raw):
+    assert charts.late_exit_note({"exit_rev": raw}) is None
+
+
+def test_the_late_exit_note_never_raises_and_prints_prices_like_the_card():
+    rev = json.loads(BFRG_REV)
+    for bad in ([1, 2], "text", 7):                                    # "replaced" is not the object the check writes
+        note = charts.late_exit_note({"exit_rev": json.dumps({**rev, "replaced": bad})})
+        assert note.endswith("16 min later")                           # the rest is still said; no crash
+    assert charts.late_exit_note({"exit_rev": json.dumps({**rev, "src_px": "abc"})}) is None
+    assert [charts._px4(v) for v in (3.636, 3.43, 0.7195, 123.456, 12345.6, 5.0)] == [
+        "3.636", "3.43", "0.7195", "123.46", "12345.60", "5.00"]

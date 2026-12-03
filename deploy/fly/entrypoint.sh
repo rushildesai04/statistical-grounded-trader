@@ -8,7 +8,7 @@ if [ "$(id -u)" = "0" ]; then
   exec setpriv --reuid=sgt --regid=sgt --init-groups "$0" "$@"
 fi
 cd "${SGT_HOME:?}"
-mkdir -p reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
+mkdir -p reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
   log="$1"; shift
@@ -20,6 +20,11 @@ run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
       >> "$log" 2>&1 || echo "!!! alert failed" >> "$log"
   fi
   return "$rc"
+}
+
+optstep() {  # optstep <step>: one step of the options data recorder; logged like run(), never texted, never fails the job
+  { echo "=== $(date '+%F %T %Z') python /app/scripts/options_recorder.py $1"
+    python /app/scripts/options_recorder.py "$1" || echo "!!! exit $?"; } >> reports/options_recorder/run.log 2>&1
 }
 
 if [ "${1:-}" = "job" ]; then
@@ -36,30 +41,45 @@ if [ "${1:-}" = "job" ]; then
     # Adversarial pass 4 (P4-4): under set -e a failure in the six-name set used to skip the ext set; run() already
     # logs and texts every failure, so continue to the independent ext decision.
     megacaplive) run reports/megacap_forward/run.log python /app/scripts/megacap_forward.py decide || true
-               run reports/ops/run.log python /app/scripts/sms_control.py megacap || true
-               # 2026-12-02: this block used to be guarded by the MONTH's model file. On 2026-12-01 that file was missing
-               # (the monthly retrain had been killed for memory), so the whole block was skipped, the two book steps
-               # with it: both books kept the calls of 11-30 through the close with no decision for the day, the
-               # failure of 11-13 by another path. The guard is now only "the 15-name set is installed" (the same
-               # test megacapretrain uses). With no model the decision fails loudly (logged, texted) and the book
-               # steps still run and close what is held.
+               # 2026-12-02 (owner): a valid decision is not applied until its book orders are written. The six-name
+               # step gets one early try here (a failure is printed, not texted: the full pass below retries it).
+               run reports/ops/run.log python /app/scripts/sms_control.py modelbooksfirst || true
+               # 2026-12-02: the 15-name decision used to be guarded by the MONTH's model file. On 2026-12-01 that
+               # file was missing (the monthly retrain had been killed for memory), so the block was skipped, the two
+               # book steps with it: both books kept the calls of 11-30 through the close with no decision for the
+               # day, the failure of 11-13 by another path. The guard is only "the 15-name set is installed" (the
+               # same test megacapretrain uses). With no model the decision fails loudly (logged, texted).
                if [ -d reports/megacap_ext/models ]; then
-                 # Audit 2026-11-21 (D-3): under set -e a failed ext decision ended the job here, so the two book steps
-                 # below never ran, and they are the steps that CLOSE what the book holds when today has no live
-                 # decision (owner 2026-11-16, after exactly this on 11-13). run() has already logged and texted
-                 # the failure; the book steps must still run. Without a live ext decision megacaplong writes no
-                 # order and closes its book (it trades only when both sets decided live).
+                 # Audit 2026-11-21 (D-3): under set -e a failed ext decision ended the job here, before the book
+                 # steps, which are the steps that CLOSE what a book holds when today has no live decision (owner
+                 # 2026-11-16, after exactly this on 11-13). run() has logged and texted the failure; go on.
                  run reports/megacap_ext/run.log python /app/scripts/megacap_forward.py decide --set ext || true
-                 run reports/ops/run.log python /app/scripts/sms_control.py megacapext || true
-                 # prereg_megacap_long_forward_2026-11-13: long calls of both sets, only when both decided live
-                 run reports/ops/run.log python /app/scripts/sms_control.py megacaplong
-               fi ;;
+               fi
+               # All three book steps, always (also when the 15-name set is not installed: its step then prints one
+               # line). Inside the last ten minutes of the session a step that raises is retried every 15 s until it
+               # succeeds; what still fails at the end is not marked done: with a valid decision the calls it does not
+               # renew are closed, the rest is named and texted (sms_control.cmd_model_books). Without a live 15-name
+               # decision the long-call book writes no order and closes (it trades only when both sets decided live).
+               run reports/ops/run.log python /app/scripts/sms_control.py modelbooks ;;
     # Audit 2026-11-21 (D-2), 12:50 ET: only the book steps, no decision. On a half day there is no live decision,
     # so each step closes what its book holds at that day's 13:00 close (owner 2026-11-16: a one-day call that is not
     # renewed is not a position). On a full day 12:50 is outside the live slot and each step only prints a line.
-    megacaphalf) run reports/ops/run.log python /app/scripts/sms_control.py megacap || true
-               run reports/ops/run.log python /app/scripts/sms_control.py megacapext || true
-               run reports/ops/run.log python /app/scripts/sms_control.py megacaplong ;;
+    megacaphalf) run reports/ops/run.log python /app/scripts/sms_control.py modelbooks ;;
+    # 2026-12-02: after the close (16:05; 13:05 on a half day), text once when a model book holds calls that no
+    # applied live decision of the day backs, with the dollars held. Report only: it closes nothing.
+    lifecycle) run reports/ops/run.log python /app/scripts/sms_control.py lifecycle ;;
+    # 2026-12-02 (owner: next-open recovery adopted for the paper model books): before the open (09:20 and 09:24 ET),
+    # a book that came out of the last session holding calls no applied live decision backs has what is not renewed
+    # closed at today's official open. Writes only between 09:15 and 09:28 ET; once per book and session; a flag
+    # named model_recovery_off makes it report only.
+    modelrecover) run reports/ops/run.log python /app/scripts/sms_control.py modelrecover ;;
+    # Options data recorder (2026-12-02; docs/findings/options_arm_plan_2026-12-02.md, Stage 2): feasibility and data
+    # quality only, GET requests, no order, no option price kept. Like the SMS poll it never texts: a failed step is
+    # logged ("!!! exit") and listed by the nightly report, which reads every reports/*/run.log. A file named OFF in
+    # reports/options_recorder stops it at the next run.
+    optprepare) optstep prepare ;;
+    optcapture) optstep capture ;;
+    optafter)   optstep after ;;
     megacapext) run reports/megacap_ext/run.log python /app/scripts/megacap_forward.py auto --set ext
                run reports/ops/run.log python /app/scripts/sms_control.py megacapext ;;
     etf)       run reports/forward/run.log python /app/scripts/forward_paper.py refresh || true
@@ -133,6 +153,9 @@ fi
 # missed because the machine was down at 15:50) used to leave the 15-name and long-call books untouched: only the
 # six-name step runs above. Outside the live slot each step prints one line and writes nothing.
 "$0" job megacaphalf || true
+# 2026-12-02: and the next-open recovery, for a machine that was down at 09:20. Outside 09:15 to 09:28 ET of a
+# session it writes nothing (it says so when a book needed it and the window has passed).
+"$0" job modelrecover || true
 # Fast alert-fade listener (2026-11-03): only with its own Telegram session secret; restarted on exit.
 # Health shows in the digest (heartbeat), not pages, so a Telegram outage cannot flood SMS.
 if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then

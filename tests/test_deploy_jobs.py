@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ops_notify  # noqa: E402
 
-SILENT = {"sms"}        # the per-minute SMS poll never pages by design (entrypoint.sh comment); it logs to poll.log
+# Jobs that never page by design (entrypoint.sh comments): the per-minute SMS poll (poll.log), and the options data
+# recorder's three steps, whose failures are listed by the nightly report from reports/options_recorder/run.log.
+SILENT = {"sms", "optprepare", "optcapture", "optafter"}
 
 
 def cron_jobs() -> set[str]:
@@ -48,8 +50,10 @@ def test_a_failed_model_decision_never_skips_the_book_steps_that_close_stale_pos
     cmd = entry_cases()["megacaplive"]
     decides = [ln for ln in cmd.splitlines() if "megacap_forward.py decide" in ln]
     assert len(decides) == 2 and all(ln.rstrip().endswith("|| true") for ln in decides), decides
-    for book in ("megacap", "megacapext", "megacaplong"):
-        assert re.search(rf"sms_control\.py {book}\b", cmd), f"{book} book step missing from the live job"
+    # 2026-12-02: the three book steps are one command that retries inside the live slot (cmd_model_books)
+    assert cmd.rstrip().splitlines()[-1].strip().endswith("sms_control.py modelbooks"), cmd
+    import sms_control
+    assert [st[0] for st in sms_control.BOOK_STEPS] == ["megacap", "megacap_ext", "megacap_long"]
 
 
 def test_the_live_job_closes_the_books_even_when_the_months_model_is_missing():
@@ -63,8 +67,9 @@ def test_the_live_job_closes_the_books_even_when_the_months_model_is_missing():
     assert guards == [" -d reports/megacap_ext/models "], guards      # only: is the 15-name set installed at all
     lines = [ln.strip() for ln in cmd.splitlines() if "/app/scripts/" in ln]
     order = [re.search(r"scripts/(\w+\.py) (\w+)", ln).group(2) for ln in lines]
-    assert order == ["decide", "megacap", "decide", "megacapext", "megacaplong"], order
+    assert order == ["decide", "modelbooksfirst", "decide", "modelbooks"], order
     assert all(ln.endswith("|| true") for ln in lines[:-1]), "a failed step must not end the job before the book steps"
+    assert cmd.rindex("fi\n") < cmd.rindex("sms_control.py modelbooks"), "the book steps run outside the ext guard"
 
 
 def test_the_live_job_failure_text_does_not_say_positions_are_kept():
@@ -95,12 +100,14 @@ def _run_live_job(tmp_path: Path, *, models_dir: bool) -> list[str]:
 
 def test_live_job_run_for_real_with_no_model_for_the_month_still_runs_both_book_steps(tmp_path):
     calls = _run_live_job(tmp_path, models_dir=True)
-    assert calls == ["megacap_forward.py decide", "sms_control.py megacap", "megacap_forward.py decide --set",
-                     "ops_notify.py megacaplive --log", "sms_control.py megacapext", "sms_control.py megacaplong"], calls
+    assert calls == ["megacap_forward.py decide", "sms_control.py modelbooksfirst", "megacap_forward.py decide --set",
+                     "ops_notify.py megacaplive --log", "sms_control.py modelbooks"], calls
 
 
-def test_live_job_run_for_real_without_the_15_name_set_runs_only_the_six_name_steps(tmp_path):
-    assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py megacap"]
+def test_live_job_run_for_real_without_the_15_name_set_still_runs_the_book_steps(tmp_path):
+    """No 15-name decision is attempted; the book steps run all the same (the 15-name step prints one line)."""
+    assert _run_live_job(tmp_path, models_dir=False) == ["megacap_forward.py decide", "sms_control.py modelbooksfirst",
+                                                         "sms_control.py modelbooks"]
 
 
 # --- 2026-12-02: restart inside the live slot, and what the training failure text says --------------------------------
@@ -111,8 +118,27 @@ def test_boot_runs_the_three_book_steps_after_the_catch_up():
     a, b = boot.index('"$0" job megacap || true'), boot.index('"$0" job megacaphalf || true')
     assert a < b < boot.index("SGT_SECRET_TG_FADE_SESSION")                 # before the listener and cron start
     half = entry_cases()["megacaphalf"]
-    assert [s in half for s in ("sms_control.py megacap ", "sms_control.py megacapext", "sms_control.py megacaplong")] \
-        == [True, True, True] and "megacap_forward.py" not in half          # book steps only: it never decides
+    assert "sms_control.py modelbooks " in half and "megacap_forward.py" not in half   # book steps only: never decides
+
+
+def test_the_next_open_recovery_runs_twice_before_the_cutoff_and_at_boot():
+    """2026-12-02 (owner): 09:20 and a retry at 09:24 ET, both before the 09:28 cutoff the command enforces; a restart
+    runs it too (after the book steps, before the listener); a failure has its own text."""
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    assert "20 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover" in cron
+    assert "24 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover" in cron
+    assert "sms_control.py modelrecover" in entry_cases()["modelrecover"] and "modelrecover" in ops_notify.JOBS
+    text = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    boot = text[text.index("# Boot:"):]
+    assert boot.index('"$0" job megacaphalf || true') < boot.index('"$0" job modelrecover || true') \
+        < boot.index("SGT_SECRET_TG_FADE_SESSION")
+
+
+def test_the_post_close_check_is_scheduled_after_both_closes_and_has_a_failure_text():
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    assert "5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle" in cron
+    assert "5 16 * * 1-5   /app/deploy/entrypoint.sh job lifecycle" in cron
+    assert "sms_control.py lifecycle" in entry_cases()["lifecycle"] and "lifecycle" in ops_notify.JOBS
 
 
 def test_the_training_failure_text_says_what_happens_to_the_books():
@@ -120,3 +146,64 @@ def test_the_training_failure_text_says_what_happens_to_the_books():
 
     what, effect = ops_notify.JOBS["megacapretrain"]
     assert "closes what it holds" in effect and "tried again" in effect and "may have no models" not in effect
+
+
+# --- 2026-12-02: the options data recorder ------------------------------------------------------------------------------
+
+def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(tmp_path):
+    import os
+    import subprocess
+
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    for when, job in (("40 15", "optprepare"), ("55 15", "optcapture"), ("20 16", "optafter"),
+                      ("40 12", "optprepare"), ("55 12", "optcapture"), ("20 13", "optafter")):
+        assert f"{when} * * 1-5  /app/deploy/entrypoint.sh job {job}" in cron
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *capture*) exit 3 ;; esac\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    for job in ("optprepare", "optcapture", "optafter"):
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", job], env=env, capture_output=True,
+                           text=True, timeout=30)
+        assert r.returncode == 0, r.stderr                                  # a failed step never fails or pages
+    assert calls.read_text().splitlines() == ["/app/scripts/options_recorder.py prepare",
+                                              "/app/scripts/options_recorder.py capture",
+                                              "/app/scripts/options_recorder.py after"]      # no ops_notify call
+    log = (home / "reports/options_recorder/run.log").read_text()
+    assert log.count("=== ") == 3 and log.count("!!! exit 3") == 1
+    from datetime import datetime
+
+    from sgt.ops import digest
+    fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
+    assert len(fails) == 1 and fails[0].startswith("options recorder ")     # the nightly report names it
+
+
+# --- 2026-12-03: a job's command must be one its script accepts ---------------------------------------------------------
+
+def test_every_sms_control_command_the_job_runner_uses_is_accepted_by_the_script(tmp_path, monkeypatch):
+    """The deployed "modelrecover" job exited 2 at boot on 2026-12-03 00:00 ET: the command was in the dispatch and
+    not in the list argparse accepted, and no test went through the command line. Now the accepted names are the
+    dispatch table, every "sms_control.py <command>" in the job runner must be in it, and the new command is run
+    through ``main`` itself."""
+    import re
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import sms_control as sc
+
+    used = set(re.findall(r"sms_control\.py\s+([a-z]+)", (ROOT / "deploy/fly/entrypoint.sh").read_text()))
+    assert used and used <= set(sc.COMMANDS), sorted(used - set(sc.COMMANDS))
+    assert {"modelrecover", "modelbooks", "modelbooksfirst", "lifecycle"} <= used
+    monkeypatch.chdir(tmp_path)
+    from sgt.ops.store import OpsStore
+
+    monkeypatch.setattr(sc, "OpsStore", lambda: OpsStore(tmp_path / "ops.db"))
+    assert sc.main(["modelrecover"]) == 0                 # no book, or not a session: one line, nothing written
+    assert sc.main(["lifecycle"]) == 0
+    with pytest.raises(SystemExit):
+        sc.main(["no-such-command"])

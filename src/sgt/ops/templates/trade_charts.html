@@ -688,6 +688,9 @@ function card(t, i) {
     // audit 2026-11-21: a settled card shows the official exit; what the live feed texted is kept when it differed
     if (t.live_reason) fact("texted live", t.live_reason);
     if (t.result_note) fact("scored", t.result_note);
+    // 2026-12-02: an exit booked afterwards by the official-tape check says so: when it was seen, and that the price
+    // is the rule's assumption (text only: fact() sets textContent)
+    if (t.exit_note) fact("live exit, seen late", t.exit_note);
     // 2026-11-24: the live paper path's own prices and result stay on a settled card (two records of one trade)
     const lp = v => "$" + (v < 5 ? v.toFixed(4).replace(/0{1,2}$/, "") : v.toFixed(2));
     if (t.live && t.live.ret != null) fact("live estimate", (t.live.entry != null ? lp(t.live.entry) : "–") + " → "

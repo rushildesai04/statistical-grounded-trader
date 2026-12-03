@@ -7,6 +7,20 @@ pre-registered research records are untouched: this book is a separate ledger.
 
 Marking: weights are held constant between fills (daily-rebalanced), close-to-close returns, 5 bp
 on turnover at each fill. A missing close blocks that strategy's settlement (fail closed, reported).
+
+2026-12-02 (owner: next-open recovery, docs/findings/model_book_recovery_proposal_2026-12-02.md): an EXIT may fill at
+its session's official opening print instead of the close (``schedule_open_exits``). Such a holding earns previous
+close -> open that session and nothing after; its turnover is charged at the open, the close's turnover separately.
+Exits only: an entry or a resize at the open would need a second leg on the new weight, which this ledger does not
+carry. The price is the opening-auction print of the stock's listing exchange, given by the caller on the same
+adjustment basis as the closes (NOT a daily bar's "open": on 2026-11-30 that was 31 bp from JPM's auction print and
+on 2026-12-02 59 bp from LLY's, which opened at 09:32:36). That print as the fill is an ASSUMPTION of the paper book
+(a market-on-open order entered before the exchange cutoff), recorded as such by the caller. No substitute price is
+ever used. Two failures are kept apart: the source of prints could not be READ (it raises): the book's settlement
+stops and tries again the next night, like a missing close; the source answered and has NO print for a symbol (the
+vendor's records held none for NVDA on 2026-12-01): that exit is not filled at the open; the holding is carried
+through the session and closed at that session's close, as it was before this rule existed, and the order and the
+night's problems say so. Books with no such order are marked exactly as before.
 """
 from __future__ import annotations
 
@@ -25,6 +39,13 @@ COST_BP = 5.0
 EPS = 1e-9
 
 ClosesFn = Callable[[list[str], date, date], pd.DataFrame]   # index: session dates, columns: symbols
+OpensFn = Callable[[list[str], date], dict[str, float]]      # one session's official opening prints; absent = none
+AT_OPEN = "open"
+NO_PRINT = "close:no-open-print"       # an exit meant for the open that had no opening print: filled at the close
+
+
+def at_open(order) -> bool:
+    return (order["fill_at"] or "close") == AT_OPEN
 
 
 def holdings(db: OpsStore, strategy: str) -> tuple[dict[str, float], float, str | None]:
@@ -60,11 +81,36 @@ def split(cur: dict[str, float], targets: dict[str, float]) -> tuple[dict[str, f
 
 
 def _insert(c, strategy: str, orders: dict[str, float], fill_session: date, source: str,
-            approval_id: int | None, label: str) -> None:
+            approval_id: int | None, label: str, fill_at: str | None = None) -> None:
     for s, w in orders.items():
         c.execute("INSERT INTO book_orders(strategy, symbol, target, fill_session, source, approval_id, status, "
-                  "created_at, label) VALUES (?,?,?,?,?,?,'scheduled',?,?)",
-                  (strategy, s, float(w), fill_session.isoformat(), source, approval_id, utcnow().isoformat(), label))
+                  "created_at, label, fill_at) VALUES (?,?,?,?,?,?,'scheduled',?,?,?)",
+                  (strategy, s, float(w), fill_session.isoformat(), source, approval_id, utcnow().isoformat(), label,
+                   fill_at))
+
+
+def schedule_open_exits(db: OpsStore, strategy: str, symbols: list[str], session: date, label: str,
+                        source: str = "recovery") -> list[str]:
+    """Schedule exits (target zero) of ``symbols`` at ``session``'s official open. Once per book and session: when
+    the book already has an order at that open (written by an earlier run), nothing is written and [] is returned;
+    the check and the insert share one transaction. A symbol the book does not hold is refused (ValueError): this
+    function closes, it never opens. The caller decides WHEN it may be called (before the open); ``settle`` voids
+    an open order whose session it has already marked."""
+    already = "SELECT 1 FROM book_orders WHERE strategy=? AND fill_session=? AND fill_at=? AND status!='void'"
+    key = (strategy, session.isoformat(), AT_OPEN)
+    with db.tx() as c:
+        if c.execute(already, key).fetchone():
+            return []
+    held = projected(db, strategy)
+    missing = sorted(s for s in symbols if s not in held)
+    if missing:
+        raise ValueError(f"{strategy}: cannot exit {missing} at the open: not held")
+    with db.tx() as c:
+        if c.execute(already, key).fetchone():          # a concurrent run wrote them between the two looks
+            return []
+        _insert(c, strategy, {s: 0.0 for s in sorted(symbols)}, session, source, None, label, fill_at=AT_OPEN)
+    db.audit("open_exits", strategy=strategy, symbols=sorted(symbols), fill_session=session, source=source)
+    return sorted(symbols)
 
 
 def fmt_targets(t: dict[str, float]) -> str:
@@ -113,8 +159,10 @@ def apply_approved(db: OpsStore, row, now: datetime | None = None) -> str:
     return f"scheduled for {p['fill_session']} close"
 
 
-def settle(db: OpsStore, closes: ClosesFn, through: date) -> tuple[list[dict], list[str]]:
-    """Mark every strategy through ``through`` (a session whose close is final). Returns (fills, problems)."""
+def settle(db: OpsStore, closes: ClosesFn, through: date, opens: OpensFn | None = None) -> tuple[list[dict], list[str]]:
+    """Mark every strategy through ``through`` (a session whose close is final). Returns (fills, problems).
+    ``opens``: one session's official opening prints, asked only for a session on which a book has an exit
+    scheduled at the open; a symbol it does not return has no print (the settlement of that book stops)."""
     fills, problems = [], []
     with db.tx() as c:
         strategies = [r[0] for r in c.execute("SELECT DISTINCT strategy FROM book_orders")]
@@ -132,29 +180,63 @@ def settle(db: OpsStore, closes: ClosesFn, through: date) -> tuple[list[dict], l
                     c.execute("UPDATE book_orders SET status='void' WHERE id=?", (o["id"],))
                 problems.append(f"{strat}: {o['symbol']} order for {o['fill_session']} arrived after marking; voided")
             else:
-                live.append(o)
+                live.append(dict(o))
         start = date.fromisoformat(last) if last else min((date.fromisoformat(o["fill_session"]) for o in live),
                                                           default=through)
         syms = sorted(set(h) | {o["symbol"] for o in live})
         px = closes(syms, start - timedelta(days=10), through)
         days = [pd.Timestamp(i).date() for i in px.index]
         px.index = days
+        if opens is None and any(at_open(o) for o in live):
+            problems.append(f"{strat}: an order fills at the open and no opening prices were given; settlement stopped")
+            continue
         for i, d in enumerate(days):
             if not ((d > start) if last else (d >= start)) or d > through:
                 continue
             todays = [o for o in live if o["fill_session"] <= d.isoformat()]   # first close on/after its session
+            # An exit at the open belongs to its own session only: it is never moved to a later open or to a close.
+            refused = [o for o in todays if at_open(o) and (o["fill_session"] != d.isoformat() or abs(o["target"]) > EPS
+                                                           or o["symbol"] not in h)]
+            for o in refused:
+                with db.tx() as c:
+                    c.execute("UPDATE book_orders SET status='void' WHERE id=?", (o["id"],))
+                problems.append(f"{strat}: {o['symbol']} exit at the {o['fill_session']} open could not be applied "
+                                f"(not that session, not an exit, or not held); voided")
+            todays = [o for o in todays if o not in refused]
+            live = [o for o in live if o not in refused]
+            first = [o for o in todays if at_open(o)]
+            try:
+                got = opens(sorted({o["symbol"] for o in first}), d) if first else {}
+            except Exception as exc:  # noqa: BLE001 - reported; nothing is filled; the next settlement tries again
+                problems.append(f"{strat}: opening prints of {d} could not be read ({type(exc).__name__}); "
+                                f"settlement stopped")
+                break
+            for o in first:
+                if not (math.isfinite(got.get(o["symbol"], math.nan)) and got[o["symbol"]] > 0):
+                    with db.tx() as c:
+                        c.execute("UPDATE book_orders SET fill_at=? WHERE id=?", (NO_PRINT, o["id"]))
+                    o["fill_at"] = NO_PRINT
+                    problems.append(f"{strat}: no opening print of its listing exchange for {o['symbol']} on {d}: "
+                                    f"NOT closed at the open; carried through the session and closed at its close")
+            first = [o for o in first if at_open(o)]
+            out_at = {o["symbol"]: float(got[o["symbol"]]) for o in first}
             need = list(h) + [o["symbol"] for o in todays]
             prev = days[i - 1] if i > 0 else None
             if any(s not in px.columns or not (px.at[d, s] > 0) for s in need) or \
                     (h and (prev is None or any(not (px.at[prev, s] > 0) for s in h))):
                 problems.append(f"{strat}: missing close on {d} for {need}; settlement stopped")
                 break
-            r = sum(w * (px.at[d, s] / px.at[prev, s] - 1) for s, w in h.items()) if h else 0.0
-            new = dict(h)
+            # a holding exited at the open earns previous close -> open; every other one close to close, as before
+            move = {s: out_at.get(s, px.at[d, s]) / px.at[prev, s] - 1 for s in h}
+            r = sum(w * move[s] for s, w in h.items()) if h else 0.0
+            mid = {s: w for s, w in h.items() if s not in out_at}          # the book between the open and the close
+            new = dict(mid)
             for o in todays:
-                new[o["symbol"]] = o["target"]
+                if not at_open(o):
+                    new[o["symbol"]] = o["target"]
             new = {s: w for s, w in new.items() if abs(w) > EPS}
-            turnover = sum(abs(new.get(s, 0) - h.get(s, 0)) for s in set(new) | set(h))
+            turnover = (sum(abs(h[s]) for s in out_at)
+                        + sum(abs(new.get(s, 0) - mid.get(s, 0)) for s in set(new) | set(mid)))
             nav_new = nav * (1 + r - turnover * COST_BP / 1e4)
             with db.tx() as c:
                 c.execute("INSERT INTO book_nav(strategy, session, nav, ret, holdings) VALUES (?,?,?,?,?)",
@@ -162,13 +244,13 @@ def settle(db: OpsStore, closes: ClosesFn, through: date) -> tuple[list[dict], l
                 # 2026-11-15: what each held symbol made this session, in the book's own dollars, so a trade card
                 # can add up to the book exactly (sgt.ops.model_trades); same transaction as the mark it explains.
                 c.executemany("INSERT INTO book_legs(strategy, session, symbol, weight, usd, close) VALUES (?,?,?,?,?,?)",
-                              [(strat, d.isoformat(), s, w, w * nav * (px.at[d, s] / px.at[prev, s] - 1),
-                                float(px.at[d, s])) for s, w in h.items()])
+                              [(strat, d.isoformat(), s, w, w * nav * move[s], float(px.at[d, s]))
+                               for s, w in h.items()])
                 for o in todays:
-                    c.execute("UPDATE book_orders SET status='filled', fill_price=? WHERE id=?",
-                              (float(px.at[d, o["symbol"]]), o["id"]))
+                    price = out_at[o["symbol"]] if at_open(o) else float(px.at[d, o["symbol"]])
+                    c.execute("UPDATE book_orders SET status='filled', fill_price=? WHERE id=?", (price, o["id"]))
                     fills.append({"strategy": strat, "symbol": o["symbol"], "target": o["target"],
-                                  "price": float(px.at[d, o["symbol"]]), "session": d.isoformat(),
+                                  "price": price, "session": d.isoformat(), "at": "open" if at_open(o) else "close",
                                   "source": o["source"], "label": o["label"]})
             live = [o for o in live if o not in todays]
             h, nav, last = new, nav_new, d.isoformat()

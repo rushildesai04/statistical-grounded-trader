@@ -363,3 +363,41 @@ def test_book_views_builds_cards_from_the_db_and_survives_a_symbol_with_no_bars(
     assert (sc["kind"], sc["go"]) == ("model_long", True) and sc["usd"] == pytest.approx(0.13 * 100_000 * 0.0025)
     assert sc["swing"] is None                                              # no decision file here: no swing invented
     assert (tmp_path / "spans" / "5Min").exists()                           # a finished span is cached
+
+
+def test_an_exit_at_the_open_closes_the_trade_there_and_a_close_order_that_day_is_a_new_trade(db):
+    """2026-12-02 (next-open recovery): AMD is closed at the 11-13 open and bought again at that close by the day's
+    own decision. Two trades, each paying its own turnover, as the book did; the first one's last day is the book's
+    row for the session (previous close to the open)."""
+    for d, v in (("2026-11-12", 100_000.0), ("2026-11-13", 100_000.0)):
+        nav(db, "megacap_ext", d, v)
+    order(db, "megacap_ext", "AMD", 0.10, "2026-11-12", 100.0)
+    with db.tx() as c:
+        c.execute("INSERT INTO book_orders(strategy, symbol, target, fill_session, source, status, fill_price, "
+                  "created_at, fill_at) VALUES ('megacap_ext','AMD',0,'2026-11-13','recovery','filled',104.0,"
+                  "'2026-11-13T14:20:00+00:00','open')")
+        c.execute("INSERT INTO book_legs(strategy, session, symbol, weight, usd, close) VALUES "
+                  "('megacap_ext','2026-11-13','AMD',0.10,400.0,110.0)")
+    order(db, "megacap_ext", "AMD", 0.05, "2026-11-13", 110.0)
+    first, second = mt.episodes(db)
+    assert first["status"] == "closed" and first["exit"] == 104.0 and first["exit_at_open"] is True
+    assert first["usd"] == pytest.approx(400.0 - 2 * 0.10 * 100_000 * C) and first["gross"] == pytest.approx(0.04)
+    assert second["status"] == "open" and second["entry"] == 110.0 and second["weight"] == 0.05
+
+
+def test_an_exit_that_had_no_opening_print_is_a_close_order_and_is_netted_like_one(db):
+    """Review 2026-12-02: meant for the open, no print, so it filled at the close, where the day's decision renewed the
+    name. The book made ONE change there (10% -> 10%: none), so the card stays one open trade and pays nothing more."""
+    for d, v in (("2026-11-12", 100_000.0), ("2026-11-13", 100_000.0)):
+        nav(db, "megacap_ext", d, v)
+    order(db, "megacap_ext", "AMD", 0.10, "2026-11-12", 100.0)
+    with db.tx() as c:
+        c.execute("INSERT INTO book_orders(strategy, symbol, target, fill_session, source, status, fill_price, "
+                  "created_at, fill_at) VALUES ('megacap_ext','AMD',0,'2026-11-13','recovery','filled',90.0,"
+                  "'2026-11-13T14:20:00+00:00','close:no-open-print')")
+        c.execute("INSERT INTO book_legs(strategy, session, symbol, weight, usd, close) VALUES "
+                  "('megacap_ext','2026-11-13','AMD',0.10,-1000.0,90.0)")
+    order(db, "megacap_ext", "AMD", 0.10, "2026-11-13", 90.0)
+    (only,) = mt.episodes(db)
+    assert only["status"] == "open" and only["weight"] == 0.10
+    assert only["usd"] == pytest.approx(-1000.0 - 0.10 * 100_000 * C)          # the entry's cost and the day; no more
