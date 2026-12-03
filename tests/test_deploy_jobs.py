@@ -179,3 +179,31 @@ def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(t
     from sgt.ops import digest
     fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
     assert len(fails) == 1 and fails[0].startswith("options recorder ")     # the nightly report names it
+
+
+# --- 2026-12-03: a job's command must be one its script accepts ---------------------------------------------------------
+
+def test_every_sms_control_command_the_job_runner_uses_is_accepted_by_the_script(tmp_path, monkeypatch):
+    """The deployed "modelrecover" job exited 2 at boot on 2026-12-03 00:00 ET: the command was in the dispatch and
+    not in the list argparse accepted, and no test went through the command line. Now the accepted names are the
+    dispatch table, every "sms_control.py <command>" in the job runner must be in it, and the new command is run
+    through ``main`` itself."""
+    import re
+    import sys
+
+    import pytest
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import sms_control as sc
+
+    used = set(re.findall(r"sms_control\.py\s+([a-z]+)", (ROOT / "deploy/fly/entrypoint.sh").read_text()))
+    assert used and used <= set(sc.COMMANDS), sorted(used - set(sc.COMMANDS))
+    assert {"modelrecover", "modelbooks", "modelbooksfirst", "lifecycle"} <= used
+    monkeypatch.chdir(tmp_path)
+    from sgt.ops.store import OpsStore
+
+    monkeypatch.setattr(sc, "OpsStore", lambda: OpsStore(tmp_path / "ops.db"))
+    assert sc.main(["modelrecover"]) == 0                 # no book, or not a session: one line, nothing written
+    assert sc.main(["lifecycle"]) == 0
+    with pytest.raises(SystemExit):
+        sc.main(["no-such-command"])

@@ -1174,19 +1174,24 @@ def cmd_book_legs(db: OpsStore, closes=None) -> int:
     return 0
 
 
+# One table for the command line: the names argparse accepts ARE this table's keys. 2026-12-03: "modelrecover" was added
+# to the dispatch and not to a separate list of accepted names, so the deployed job exited 2 at boot (a failure text,
+# no order). A command cannot be in one and not the other any more; a test runs every name the job runner uses.
+COMMANDS = {"poll": cmd_poll, "digest": cmd_digest, "megacap": cmd_megacap, "megacapext": cmd_megacap_ext,
+            "megacaplong": cmd_megacap_long, "tom": cmd_tom, "etf": cmd_etf, "pilot": cmd_pilot, "summary": cmd_summary,
+            "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books,
+            "modelbooksfirst": lambda d: cmd_model_books(d, only=("megacap",), final=False),
+            "lifecycle": cmd_lifecycle, "modelrecover": cmd_model_recover}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["poll", "digest", "megacap", "megacapext", "megacaplong", "tom", "etf", "pilot",
-                                    "summary", "weekly", "booklegs", "modelbooks", "modelbooksfirst", "lifecycle"])
+    ap.add_argument("cmd", choices=sorted(COMMANDS))
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     db = OpsStore()
-    return {"poll": cmd_poll, "digest": cmd_digest, "megacap": cmd_megacap, "megacapext": cmd_megacap_ext, "megacaplong": cmd_megacap_long,
-            "tom": cmd_tom, "etf": cmd_etf, "pilot": cmd_pilot, "summary": cmd_summary,
-            "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books, "modelrecover": cmd_model_recover,
-            "modelbooksfirst": lambda d: cmd_model_books(d, only=("megacap",), final=False),
-            "lifecycle": cmd_lifecycle}[args.cmd](db)
+    return COMMANDS[args.cmd](db)
 
 
 if __name__ == "__main__":
