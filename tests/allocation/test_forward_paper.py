@@ -182,3 +182,146 @@ def test_the_nightly_report_counts_the_sessions_a_rebalance_is_late(tmp_path):
     assert digest.etf_needs(date(2026, 12, 7), root=tmp_path)[0].count("5 session(s) late") == 1   # a weekend between
     (tmp_path / "forward" / "pending.json").write_text("{")
     assert digest.etf_needs(date(2026, 12, 3), root=tmp_path) == ["ETF sleeves: the pending-rebalance record cannot be read"]
+
+
+# --- 2026-12-03 (owner): an unchanged failure is not texted every night; it stays visible; escalation is kept ----------
+
+def _halt_nights(tmp_path, monkeypatch, bad=("SHY",)):
+    from datetime import date
+
+    px = _prices(end="2026-12-01")
+    _gate(tmp_path, monkeypatch, px)
+    for m, sig in (("2026-11", "2026-10-30"), ("2026-12", "2026-11-30")):           # December is written: none pending
+        (tmp_path / f"{m}.json").write_text(json.dumps({"signal_date": sig, "weights": {}}))
+    monkeypatch.setattr(fp, "cross_check", lambda raw: list(bad))
+    monkeypatch.setattr(fp, "diagnose", lambda b: "SHY: a publication lag at the primary source, not a market halt")
+    return date
+
+
+def test_an_unchanged_halt_is_texted_on_its_first_night_then_every_fifth_and_near_the_next_weights(
+        tmp_path, monkeypatch, capsys):
+    date = _halt_nights(tmp_path, monkeypatch)
+    nights = [date(2026, 12, d) for d in (1, 2, 3, 4, 7, 8, 9, 10, 11, 14)]
+    codes = [fp.refresh(today=d) for d in nights]
+    assert codes == [1, 0, 0, 0, 1, 0, 0, 0, 0, 1]                    # nights 1, 5 and 10 text; the others do not
+    st = json.loads((tmp_path / fp.STATUS_NAME).read_text())
+    assert st["ok"] is False and st["since"] == "2026-12-01" and st["nights"] == 10 and "publication lag" in st["diagnosis"]
+    assert fp.data_problem() == "cross-check halted on SHY"            # the gate itself never opens on a quiet night
+    out = capsys.readouterr().out
+    assert "No repeat text tonight: unchanged since 2026-12-01 (night 2)" in out and "DIAGNOSIS: SHY:" in out
+    assert fp.refresh(today=date(2026, 12, 14)) == 1 and json.loads(
+        (tmp_path / fp.STATUS_NAME).read_text())["nights"] == 10        # a second run the same night counts once
+    # from five sessions before the first session of January (2027-01-04) it is texted every night
+    assert [fp.refresh(today=date(2026, 12, d)) for d in (23, 24, 28, 29, 30, 31)] == [0, 1, 1, 1, 1, 1]
+    assert fp.weights_night(date(2026, 12, 3)) == date(2027, 1, 4) and fp.sessions_until(date(2026, 12, 24), date(2027, 1, 4)) == 5
+
+
+def test_a_halt_that_changes_or_blocks_a_due_rebalance_is_texted_at_once_and_a_pass_ends_it(tmp_path, monkeypatch, capsys):
+    date = _halt_nights(tmp_path, monkeypatch)
+    assert [fp.refresh(today=date(2026, 12, d)) for d in (1, 2)] == [1, 0]
+    monkeypatch.setattr(fp, "cross_check", lambda raw: ["IEF", "SHY"])                 # another fund joins: a new failure
+    assert fp.refresh(today=date(2026, 12, 3)) == 1
+    st = json.loads((tmp_path / fp.STATUS_NAME).read_text())
+    assert st["since"] == "2026-12-03" and st["nights"] == 1 and st["halted"] == ["IEF", "SHY"]
+    assert fp.refresh(today=date(2026, 12, 4)) == 0
+    (tmp_path / "2026-12.json").unlink()                                               # the month's rebalance waits on it
+    assert fp.refresh(today=date(2026, 12, 7)) == 1 and "a rebalance is due and waiting" in capsys.readouterr().out
+    (tmp_path / "2026-12.json").write_text("{}")
+    monkeypatch.setattr(fp, "cross_check", lambda raw: [])
+    assert fp.refresh(today=date(2026, 12, 8)) == 0
+    st = json.loads((tmp_path / fp.STATUS_NAME).read_text())
+    assert st["ok"] is True and "since" not in st and fp.data_problem() is None
+    assert "DATA CHECK PASSES AGAIN: the failure recorded since 2026-12-03 (3 night(s)" in capsys.readouterr().out
+
+
+def test_the_failure_on_record_before_this_history_existed_is_not_texted_as_new(tmp_path, monkeypatch):
+    """The runner's record on 2026-12-03 (two nights of the SHY halt, no history fields): tonight is not night one."""
+    date = _halt_nights(tmp_path, monkeypatch)
+    (tmp_path / fp.STATUS_NAME).write_text(json.dumps({"ok": False, "reason": "cross-check halted on SHY",
+                                                       "halted": ["SHY"], "prices_through": "2026-12-02",
+                                                       "checked_at": "2026-12-02T22:45:05+00:00"}))
+    assert fp.refresh(today=date(2026, 12, 3)) == 0
+    st = json.loads((tmp_path / fp.STATUS_NAME).read_text())
+    assert st["since"] == "2026-12-02" and st["since_at_least"] is True and st["nights"] == 2
+
+
+def test_a_run_that_dies_mid_check_keeps_the_history_and_a_failed_download_follows_the_same_rule(tmp_path, monkeypatch):
+    date = _halt_nights(tmp_path, monkeypatch)
+    assert fp.refresh(today=date(2026, 12, 1)) == 1
+
+    def dies(raw):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fp, "cross_check", dies)
+    with pytest.raises(KeyboardInterrupt):
+        fp.refresh(today=date(2026, 12, 2))
+    st = json.loads((tmp_path / fp.STATUS_NAME).read_text())
+    assert st["interim"] is True and st["before"]["since"] == "2026-12-01" and fp.data_problem() == "cross-check did not finish"
+    monkeypatch.setattr(fp, "cross_check", lambda raw: ["SHY"])
+    assert fp.refresh(today=date(2026, 12, 3)) == 0                                    # night 2 of the same halt
+    assert json.loads((tmp_path / fp.STATUS_NAME).read_text())["since"] == "2026-12-01"
+    monkeypatch.setattr(fp, "download", lambda sleep=None: None)
+    with pytest.raises(SystemExit):                                                    # a new failure: first night
+        fp.refresh(today=date(2026, 12, 4))
+    assert fp.refresh(today=date(2026, 12, 7)) == 0                                    # the same one again: quiet
+    assert json.loads((tmp_path / fp.STATUS_NAME).read_text())["nights"] == 2
+
+
+def test_the_diagnosis_recognises_a_dividend_the_primary_source_has_not_posted_and_nothing_else(monkeypatch):
+    """SHY 2026-12-01 as measured: the sources differ by 30.6 bp on the ex-date of a $0.25242 distribution
+    (0.25242 / 81.53 = 31.0 bp) and agree without that day."""
+    fp._DETAIL.clear()
+    fp._DETAIL["SHY"] = {"day": "2026-12-01", "diff": -0.00306, "prev_close": 81.53, "corr_without": 0.9999}
+    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-11-02": 0.254426, "2026-12-01": 0.25242})
+    line = fp.diagnose(["SHY"])
+    assert "differs most on 2026-12-01 (30.6 bp), the ex-dividend date of a $0.25242 distribution" in line
+    assert "publication lag at the primary source, not a market halt" in line
+    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-11-02": 0.254426})
+    assert fp.diagnose(["SHY"]) == "SHY: differs most on 2026-12-01 (30.6 bp); not explained by a dividend on record"
+    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-12-01": 0.60})         # a dividend of another size
+    assert "not explained" in fp.diagnose(["SHY"])
+    fp._DETAIL["SHY"]["corr_without"] = 0.95                                              # they disagree on other days too
+    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-12-01": 0.25242})
+    assert "not explained" in fp.diagnose(["SHY"])
+
+    def down(s, start):
+        raise ConnectionError
+    monkeypatch.setattr(fp, "_dividends", down)
+    assert "cause not determined (the dividend record could not be read: ConnectionError)" in fp.diagnose(["SHY"])
+    assert fp.diagnose(["TLT"]) == "TLT: cause not determined"
+
+
+def test_the_cross_check_notes_where_a_halted_fund_differs_most(monkeypatch):
+    px = _prices(end="2026-12-02")
+    rng = np.random.default_rng(7)
+    noisy = {s: px[s] * np.exp(np.cumsum(rng.normal(0, 0.001, len(px)))) for s in fp.SYMBOLS}
+    yf_px = pd.DataFrame(noisy, index=px.index)
+    other = yf_px.copy()
+    day = pd.Timestamp("2026-12-01")
+    other.loc[day:, "SHY"] *= 1.02                                       # the other source moves 2% more that one day
+    monkeypatch.setattr(fp, "_alpaca_daily", lambda s, start: other[s])
+    assert fp.cross_check(yf_px) == ["SHY"]
+    d = fp._DETAIL["SHY"]
+    assert d["day"] == "2026-12-01" and d["diff"] == pytest.approx(-0.02, abs=2e-3) and d["corr_without"] > 0.99
+
+
+def test_the_nightly_report_shows_a_failing_price_check_every_night(tmp_path):
+    from datetime import date
+
+    from sgt.ops import digest
+
+    (tmp_path / "forward").mkdir()
+    st = tmp_path / "forward" / "data_status.json"
+    st.write_text(json.dumps({"ok": True, "reason": "ok"}))
+    assert digest.etf_needs(date(2026, 12, 3), root=tmp_path) == []
+    st.write_text(json.dumps({"ok": False, "reason": "cross-check halted on SHY", "halted": ["SHY"], "nights": 3,
+                              "since": "2026-12-02", "since_at_least": True,
+                              "diagnosis": "SHY: a publication lag at the primary source, not a market halt"}))
+    (line,) = digest.etf_needs(date(2026, 12, 3), root=tmp_path)
+    assert line == ("ETF price check failing since at least 12-02 (3+ night(s)): cross-check halted on SHY. SHY: a "
+                    "publication lag at the primary source, not a market halt. No new signal is written, the "
+                    "evaluation is not reported, the sleeves keep their weights. Next month's weights are due the "
+                    "night of 01-04 (20 sessions).")
+    st.write_text(json.dumps({"ok": False, "reason": "cross-check did not finish", "interim": True, "before": {}}))
+    assert "did not finish" in digest.etf_needs(date(2026, 12, 3), root=tmp_path)[0]
+    st.write_text("{")
+    assert digest.etf_needs(date(2026, 12, 3), root=tmp_path) == ["ETF price check: its status record cannot be read"]

@@ -44,6 +44,8 @@ PREPARE_WINDOW = timedelta(minutes=13)       # prepare may start from 20 to 7 mi
 CAPTURE_WINDOW = timedelta(seconds=45)       # a capture that starts later than this is recorded as missed
 MAX_REQUESTS, SPACING_S, TIMEOUT_S, MAX_BYTES, MAX_PAGES = 60, 0.5, 5.0, 5_000_000, 3
 LISTS_KEPT_DAYS = 7                          # the contract-list cache is working data, not a record
+FIRST_SESSION = date(2026, 12, 3)            # the first session with all three steps scheduled: from here on a step
+                                             # that leaves no file is a failure to report, not "still to come"
 # The ONLY things kept about an option quote. No price can be rebuilt from them.
 OPTION_FIELDS = ("present", "two_sided", "bid_positive", "crossed", "width_pct", "bid_size", "ask_size",
                  "bid_exchange", "ask_exchange", "condition", "age_s")
@@ -389,7 +391,7 @@ def report_line(day: date, root: Path = ROOT) -> str | None:
     if session_close(day) is None:
         return None
     if not cap:
-        if not any(root.glob("*.capture.json")):       # installed, first capture still to come: nothing was missed
+        if day < FIRST_SESSION and not any(root.glob("*.capture.json")):   # before its first scheduled session
             return None
         return f"{head}: no capture today"
     if cap.get("status") == "missed":
@@ -411,3 +413,47 @@ def report_line(day: date, root: Path = ROOT) -> str | None:
     if cap.get("status") != "ok":
         line += f"; {cap.get('status')}"
     return line
+
+
+
+def problem_line(day: date, now: datetime, root: Path = ROOT) -> str | None:
+    """What is wrong with ``day``'s recording MECHANICS, for the nightly report's "needs you" block, or None when
+    every step that should have run by ``now`` left its file and the files are usable (2026-12-03, owner: "verify the
+    first scheduled capture promptly ... do not wait 20 sessions to discover broken selection or missing records").
+    Mechanics only: files present, how many names had a usable quote, a selected contract, a two-sided option quote.
+    No price, no value, nothing the registered read after 20 sessions is about. Silent when the recorder is OFF (the
+    counts line says OFF) and before the first scheduled session."""
+    close = session_close(day)
+    if close is None or day < FIRST_SESSION or not root.is_dir() or off(root):
+        return None
+    found: list[str] = []
+    lists = read(root / f"{day}.lists.json") if now >= close - PREPARE_LEAD + PREPARE_WINDOW else {"skip": True}
+    if lists is None:
+        found.append("no contract lists were read (the step 20 minutes before the close left no file)")
+    elif not lists.get("skip"):
+        part = sum(1 for v in (lists.get("lists") or {}).values() if not (isinstance(v, dict) and v.get("complete")))
+        if part:
+            found.append(f"contract lists incomplete for {part} of {len(NAMES)} names")
+    if now >= close:
+        cap = read(root / f"{day}.capture.json")
+        if cap is None:
+            found.append("no capture (the step 5 minutes before the close left no file)")
+        elif cap.get("status") == "missed":
+            found.append(f"capture missed (started {cap.get('start_offset_s')} s late)")
+        else:
+            rows = [r for r in cap.get("rows", []) if isinstance(r, dict)]
+            usable = [r for r in rows if (r.get("underlying") or {}).get("mid") is not None]
+            picked = [r for r in rows if r.get("selected")]
+            two = sum(1 for r in picked if (r.get("option") or {}).get("two_sided"))
+            if cap.get("status") != "ok":
+                found.append(f"capture ended early ({cap.get('status')})")
+            if len(rows) < len(NAMES):
+                found.append(f"only {len(rows)} of {len(NAMES)} names in the capture")
+            if usable and not picked:
+                found.append(f"no contract selected for any of the {len(usable)} names with a usable quote")
+            if picked and not two:
+                found.append(f"none of the {len(picked)} selected contracts had a two-sided option quote")
+    if now >= close + timedelta(minutes=30) and read(root / f"{day}.after.json") is None:
+        found.append("the after-close step left no file")
+    return f"options recorder {day:%m-%d} (mechanics): " + "; ".join(found) if found else None
+

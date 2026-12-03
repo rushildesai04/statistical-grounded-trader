@@ -282,7 +282,8 @@ def test_after_the_close_contract_records_are_compared_and_prints_are_counted_no
 
 def test_the_report_line_is_counts_only_and_says_when_nothing_was_captured(tmp_path):
     assert rec.report_line(D, tmp_path / "absent") is None                        # never run here: no line
-    assert rec.report_line(D, tmp_path) is None                                   # installed, no capture ever: no line
+    assert rec.report_line(PREV, tmp_path) is None                # before its first scheduled session: no line
+    assert rec.report_line(D, tmp_path).endswith(": no capture today")      # from that session on a gap is said
     (tmp_path / f"{PREV}.capture.json").write_text(json.dumps({"rows": []}))
     assert rec.report_line(D, tmp_path) == "options recorder (data quality only, no prices): no capture today"
     (tmp_path / f"{PREV}.capture.json").unlink()
@@ -318,3 +319,51 @@ def test_vendor_time_stamps_with_nanoseconds_are_read():
     assert rec.parse_time("2026-12-02T19:26:47.756490553Z") == datetime(2026, 12, 2, 19, 26, 47, 756490, tzinfo=timezone.utc)
     assert rec.parse_time("2026-12-02T19:26:47Z") == datetime(2026, 12, 2, 19, 26, 47, tzinfo=timezone.utc)
     assert rec.parse_time(None) is None and rec.parse_time("yesterday") is None
+
+
+# --- 2026-12-03: a broken or missing step reaches the nightly report the same night ------------------------------------
+
+def test_the_mechanics_line_names_each_step_that_left_no_file_and_is_silent_when_all_is_well(tmp_path):
+    """The recorder never texts and never fails a job. This line is how the first capture's mechanics are checked the
+    night they happen: presence and counts only."""
+    close = rec.session_close(D)
+    late = close + timedelta(hours=4, minutes=50)                          # the 20:50 report
+    assert rec.problem_line(D, late, tmp_path / "absent") is None            # not installed here
+    assert rec.problem_line(PREV, late, tmp_path) is None                    # before the first scheduled session
+    assert rec.problem_line(date(2026, 12, 5), late, tmp_path) is None       # a Saturday
+    line = rec.problem_line(D, late, tmp_path)
+    assert line == ("options recorder 12-03 (mechanics): no contract lists were read (the step 20 minutes before the "
+                    "close left no file); no capture (the step 5 minutes before the close left no file); the "
+                    "after-close step left no file")
+    assert rec.problem_line(D, close - timedelta(minutes=30), tmp_path) is None      # nothing is due yet
+    assert rec.problem_line(D, close - timedelta(minutes=6), tmp_path).endswith("left no file)")   # only the lists
+    v = Vendor()
+    v.option["WMT261211C00095000"] = {"bp": 31.5, "ap": 32.4, "t": v.stamp(1)}        # one two-sided option quote
+    prepared(tmp_path, v)
+    rec.capture(v.api(), D, DUE + timedelta(seconds=2), tmp_path, clock=lambda: v.now)
+    assert rec.problem_line(D, close + timedelta(minutes=5), tmp_path) is None       # lists + capture fine, after not due
+    assert rec.problem_line(D, late, tmp_path) == "options recorder 12-03 (mechanics): the after-close step left no file"
+    (tmp_path / f"{D}.after.json").write_text(json.dumps({"v": 1}))
+    assert rec.problem_line(D, late, tmp_path) is None
+    (tmp_path / "OFF").write_text("")
+    (tmp_path / f"{D}.after.json").unlink()
+    assert rec.problem_line(D, late, tmp_path) is None                       # switched off: the counts line says OFF
+
+
+def test_the_mechanics_line_says_when_selection_or_quotes_are_broken(tmp_path):
+    close = rec.session_close(D)
+    late = close + timedelta(hours=4, minutes=50)
+    (tmp_path / f"{D}.after.json").write_text(json.dumps({"v": 1}))
+    (tmp_path / f"{D}.lists.json").write_text(json.dumps({"lists": {n: {"complete": n != "XOM"} for n in rec.NAMES}}))
+    row = {"underlying": {"mid": 100.0}, "selected": None, "outcome": "no strike"}
+    (tmp_path / f"{D}.capture.json").write_text(json.dumps({"status": "ok", "rows": [row] * 21}))
+    assert rec.problem_line(D, late, tmp_path) == (
+        "options recorder 12-03 (mechanics): contract lists incomplete for 1 of 21 names; no contract selected for "
+        "any of the 21 names with a usable quote")
+    picked = {"underlying": {"mid": 100.0}, "selected": {"symbol": "X"}, "option": {"two_sided": False}}
+    (tmp_path / f"{D}.capture.json").write_text(json.dumps({"status": "rate limited: run ended", "rows": [picked] * 5}))
+    line = rec.problem_line(D, late, tmp_path)
+    assert "capture ended early (rate limited: run ended)" in line and "only 5 of 21 names" in line
+    assert "none of the 5 selected contracts had a two-sided option quote" in line
+    (tmp_path / f"{D}.capture.json").write_text(json.dumps({"status": "missed", "start_offset_s": 61.0, "rows": []}))
+    assert "capture missed (started 61.0 s late)" in rec.problem_line(D, late, tmp_path)
