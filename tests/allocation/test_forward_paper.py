@@ -271,19 +271,19 @@ def test_the_diagnosis_recognises_a_dividend_the_primary_source_has_not_posted_a
     (0.25242 / 81.53 = 31.0 bp) and agree without that day."""
     fp._DETAIL.clear()
     fp._DETAIL["SHY"] = {"day": "2026-12-01", "diff": -0.00306, "prev_close": 81.53, "corr_without": 0.9999}
-    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-11-02": 0.254426, "2026-12-01": 0.25242})
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-11-02": 0.254426, "2026-12-01": 0.25242})
     line = fp.diagnose(["SHY"])
     assert "differs most on 2026-12-01 (30.6 bp), the ex-dividend date of a $0.25242 distribution" in line
     assert "publication lag at the primary source, not a market halt" in line
-    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-11-02": 0.254426})
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-11-02": 0.254426})
     assert fp.diagnose(["SHY"]) == "SHY: differs most on 2026-12-01 (30.6 bp); not explained by a dividend on record"
-    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-12-01": 0.60})         # a dividend of another size
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-12-01": 0.60})         # a dividend of another size
     assert "not explained" in fp.diagnose(["SHY"])
     fp._DETAIL["SHY"]["corr_without"] = 0.95                                              # they disagree on other days too
-    monkeypatch.setattr(fp, "_dividends", lambda s, start: {"2026-12-01": 0.25242})
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-12-01": 0.25242})
     assert "not explained" in fp.diagnose(["SHY"])
 
-    def down(s, start):
+    def down(s, around):
         raise ConnectionError
     monkeypatch.setattr(fp, "_dividends", down)
     assert "cause not determined (the dividend record could not be read: ConnectionError)" in fp.diagnose(["SHY"])
@@ -298,7 +298,7 @@ def test_the_cross_check_notes_where_a_halted_fund_differs_most(monkeypatch):
     other = yf_px.copy()
     day = pd.Timestamp("2026-12-01")
     other.loc[day:, "SHY"] *= 1.02                                       # the other source moves 2% more that one day
-    monkeypatch.setattr(fp, "_alpaca_daily", lambda s, start: other[s])
+    monkeypatch.setattr(fp, "_alpaca_daily", lambda s, around: other[s])
     assert fp.cross_check(yf_px) == ["SHY"]
     d = fp._DETAIL["SHY"]
     assert d["day"] == "2026-12-01" and d["diff"] == pytest.approx(-0.02, abs=2e-3) and d["corr_without"] > 0.99
@@ -325,3 +325,35 @@ def test_the_nightly_report_shows_a_failing_price_check_every_night(tmp_path):
     assert "did not finish" in digest.etf_needs(date(2026, 12, 3), root=tmp_path)[0]
     st.write_text("{")
     assert digest.etf_needs(date(2026, 12, 3), root=tmp_path) == ["ETF price check: its status record cannot be read"]
+
+
+def test_the_dividend_request_reaches_past_the_ex_date_because_the_vendor_filters_by_processing_date(monkeypatch):
+    """As probed on the runner 2026-12-03: SHY's dividend with ex-date 12-01 is processed 12-04; a request ending
+    12-03 returns nothing, one ending 12-04 or later returns it. The request must span the future side."""
+    from datetime import date
+
+    seen = {}
+
+    class R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"corporate_actions": {"cash_dividends": [
+                {"symbol": "SHY", "rate": 0.254426, "ex_date": "2026-11-02", "process_date": "2026-11-05"},
+                {"symbol": "SHY", "rate": 0.25242, "ex_date": "2026-12-01", "process_date": "2026-12-04"},
+                {"symbol": "SHY", "rate": "abc", "ex_date": "2026-12-01"}, {"symbol": "IEF", "rate": 1.0, "ex_date": "2026-12-01"},
+                {"symbol": "SHY", "rate": -1, "ex_date": "2026-10-01"}, "junk"]}}
+
+    def get(url, params=None, headers=None, timeout=None):
+        seen.update(params, url=url, timeout=timeout)
+        return R()
+    monkeypatch.setattr(fp.httpx, "get", get)
+    import sgt.intraday.sources as src
+
+    monkeypatch.setattr(src, "_alpaca_headers", lambda: {})
+    assert fp._dividends("SHY", date(2026, 12, 1)) == {"2026-11-02": 0.254426, "2026-12-01": 0.25242}
+    assert seen["start"] == "2026-10-22" and seen["end"] == "2027-01-10" and seen["timeout"] == 20.0
+    assert date.fromisoformat(seen["end"]) >= date(2026, 12, 4) and seen["url"].endswith("/v1/corporate-actions")

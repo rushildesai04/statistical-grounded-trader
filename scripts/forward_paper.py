@@ -242,15 +242,25 @@ def _alpaca_daily(symbol: str, start: date) -> pd.Series:
     return s.sort_index()
 
 
-def _dividends(symbol: str, start: date) -> dict[str, float]:
-    """The cross-check source's cash dividends of ``symbol`` from ``start``: {ex-date: dollars a share}. External
-    data: bounded, parsed strictly; a record that is not a date and a positive number is skipped."""
+DIVIDEND_WINDOW = timedelta(days=40)     # each side of the day asked about (see ``_dividends``)
+
+
+def _dividends(symbol: str, around: date) -> dict[str, float]:
+    """The cross-check source's cash dividends of ``symbol`` near ``around``: {ex-date: dollars a share}. External
+    data: bounded, parsed strictly; a record that is not a date and a positive number is skipped.
+
+    The vendor filters this list by the date it PROCESSES a dividend (the payment date), not by the ex-date: asked
+    on 2026-12-03 for 11-26 to 12-03 it returned nothing for SHY, whose 12-01 dividend is processed on 12-04 (found
+    by a dry run on the runner the night this shipped; the first version asked "up to today" and so never saw the
+    dividend it was written to recognise). The request therefore spans DIVIDEND_WINDOW on each side, into the
+    future, and the caller picks by ex-date."""
     from sgt.config import get_settings
     from sgt.intraday.sources import _alpaca_headers
 
     url = get_settings().alpaca_data_url.rstrip("/") + "/v1/corporate-actions"
-    r = httpx.get(url, params={"symbols": symbol, "types": "cash_dividend", "start": start.isoformat(),
-                               "end": datetime.now(ET).date().isoformat(), "limit": 100},
+    r = httpx.get(url, params={"symbols": symbol, "types": "cash_dividend",
+                               "start": (around - DIVIDEND_WINDOW).isoformat(),
+                               "end": (around + DIVIDEND_WINDOW).isoformat(), "limit": 100},
                   headers=_alpaca_headers(), timeout=20.0)
     r.raise_for_status()
     out: dict[str, float] = {}
@@ -279,7 +289,7 @@ def diagnose(bad: list[str]) -> str:
             continue
         where = f"differs most on {d['day']} ({abs(d['diff']) * 1e4:.1f} bp)"
         try:
-            rate = _dividends(s, date.fromisoformat(d["day"]) - timedelta(days=5)).get(d["day"])
+            rate = _dividends(s, date.fromisoformat(d["day"])).get(d["day"])
         except Exception as exc:  # noqa: BLE001 - a wording: the check's result stands whatever happens here
             parts.append(f"{s}: {where}; cause not determined (the dividend record could not be read: {type(exc).__name__})")
             continue
