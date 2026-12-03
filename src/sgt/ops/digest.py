@@ -211,22 +211,73 @@ def etf_needs(day: date, root: Path = Path("reports")) -> list[str]:
     """A monthly ETF rebalance that is due and has no snapshot because the night's prices did not pass the data check
     (scripts/forward_paper.py, 2026-12-02). The gate skips the signal and writes no weight; this line is what keeps a
     held-over sleeve from being silent: it counts the sessions since the first refused night, every night."""
+    out = _etf_check(day, root)
     try:
         raw = (Path(root) / "forward" / "pending.json").read_text()
     except OSError:
-        return []
+        return out
     try:
         rec = json.loads(raw)
         since = date.fromisoformat(rec["since"])
         month, reason = str(rec["month"]), str(rec["reason"])
     except (ValueError, KeyError, TypeError):
-        return ["ETF sleeves: the pending-rebalance record cannot be read"]
+        return out + ["ETF sleeves: the pending-rebalance record cannot be read"]
     from sgt.intraday.calendar import default_calendar
 
     cal = default_calendar()
     late = sum(1 for k in range((day - since).days + 1) if cal.is_session(since + timedelta(days=k)))
-    return [f"ETF rebalance for {month} NOT done, {max(late, 1)} session(s) late: {reason}. The sleeves still hold "
-            f"last month's weights; nothing was flattened; the job tries again every night"]
+    return out + [f"ETF rebalance for {month} NOT done, {max(late, 1)} session(s) late: {reason}. The sleeves still "
+                  f"hold last month's weights; nothing was flattened; the job tries again every night"]
+
+
+def options_needs(day: date, now_et: datetime) -> list[str]:
+    """The options data recorder's mechanics, when a scheduled step left no file or the files are unusable
+    (2026-12-03). The recorder never texts and never fails a job, so this line is how a broken capture reaches the
+    owner the same night instead of at the read after 20 sessions. Counts and presence only; no price."""
+    try:
+        from sgt.options import recorder
+
+        line = recorder.problem_line(day, now_et)
+        return [line] if line else []
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("options recorder mechanics check failed")
+        return ["options recorder: tonight's mechanics check could not run"]
+
+
+def _etf_check(day: date, root: Path) -> list[str]:
+    """The ETF price check while it fails (2026-12-03): one line EVERY night, with the night it began, the cause as
+    far as it is known, and the night next month's weights are due. This line is what lets the job stop texting the
+    same failure every night (scripts/forward_paper.py ``should_text``): the issue stays in front of the owner here."""
+    try:
+        st = json.loads((Path(root) / "forward" / "data_status.json").read_text())
+    except OSError:
+        return []
+    except ValueError:
+        return ["ETF price check: its status record cannot be read"]
+    if not isinstance(st, dict):
+        return ["ETF price check: its status record cannot be read"]
+    if st.get("interim"):                         # tonight's run died before its check finished
+        return ["ETF price check: tonight's check did not finish; no new signal is written from unchecked prices"]
+    if st.get("ok") is not False:
+        return []
+    try:
+        from sgt.intraday.calendar import default_calendar
+
+        cal = default_calendar()
+        due = date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+        while not cal.is_session(due):
+            due += timedelta(days=1)
+        left = sum(1 for k in range(1, (due - day).days + 1) if cal.is_session(day + timedelta(days=k)))
+        when = f" Next month's weights are due the night of {due:%m-%d} ({left} sessions)."
+    except Exception:  # noqa: BLE001 - the date is a convenience; the failure line is shown without it
+        when = ""
+    since = str(st.get("since") or "")[5:] or "an earlier night"
+    cause = str(st.get("diagnosis") or "")[:420]
+    return [f"ETF price check failing since {'at least ' if st.get('since_at_least') else ''}{since} "
+            f"({int(st.get('nights') or 1)}{'+' if st.get('since_at_least') else ''} night(s)): "
+            f"{str(st.get('reason'))[:120]}."
+            + (f" {cause}." if cause else "")
+            + f" No new signal is written, the evaluation is not reported, the sleeves keep their weights.{when}"]
 
 
 def model_books(db: OpsStore, day: date) -> tuple[list[str], dict[str, float]]:
@@ -540,6 +591,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     needs += [r for r in recovered if "NOT closed" in r or ": blocked" in r or "could not be read" in r
               or "NO opening print" in r]
     needs += etf_needs(day)
+    needs += options_needs(day, now_et)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")
     stuck = approvals.attention(db, now_et - timedelta(hours=24))

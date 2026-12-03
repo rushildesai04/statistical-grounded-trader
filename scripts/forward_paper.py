@@ -21,7 +21,7 @@ import argparse
 import json
 import os
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -46,6 +46,14 @@ OUT = Path("reports/forward")
 STATUS_NAME = "data_status.json"       # in OUT: tonight's data gate, written by every refresh (also a failed one)
 PENDING_NAME = "pending.json"          # in OUT: a month's rebalance that is due and has no snapshot, with the reason
 DOWNLOAD_TRIES, DOWNLOAD_WAIT = 3, 20.0
+# 2026-12-03 (owner: "suppress duplicate unchanged notices only if the unresolved issue remains visible and
+# escalation is preserved"). A failed data check that is the SAME as last night's is not texted again every night:
+# the nightly report shows it every night (sgt.ops.digest.etf_needs), and the text returns on the nights below.
+RETEXT_EVERY = 5          # an unchanged failure is texted again every fifth night
+NEAR_SESSIONS = 5         # ... and every night once next month's weights are due within this many sessions
+EXPLAIN_BP = 2.0          # a posted dividend explains a one-day disagreement when rate / previous close is this near
+ET = ZoneInfo("America/New_York")
+_DETAIL: dict[str, dict] = {}       # filled by cross_check for a halted symbol: where the two sources differ most
 SLEEVES = {  # name -> (universe incl. cash, strategy)
     "F1_dual_momentum": (SYMBOLS, dual_momentum_top3),
     "F2_6040_trend": (["SPY", "IEF", CASH], sixty_forty_trend),
@@ -67,9 +75,91 @@ def _write(path: Path, rec: dict) -> None:
     os.replace(tmp, path)
 
 
-def write_status(ok: bool, reason: str, halted: list[str], through: str | None) -> None:
-    _write(OUT / STATUS_NAME, {"ok": ok, "reason": reason, "halted": halted, "prices_through": through,
-                    "checked_at": datetime.now(timezone.utc).isoformat()})
+def _last_final() -> dict:
+    """The last FINISHED data check on record ({} when none). A refresh first writes "did not finish" over the file;
+    that interim record carries the finished one before it, so a failure's history survives the night's run."""
+    try:
+        st = json.loads((OUT / STATUS_NAME).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(st, dict):
+        return {}
+    return st.get("before") or {} if st.get("interim") else st
+
+
+def write_status(ok: bool, reason: str, halted: list[str], through: str | None, *, diagnosis: str = "",
+                 interim: bool = False, today: date | None = None) -> dict:
+    """Tonight's data gate. A failure that repeats last night's (same reason, same symbols) keeps the night it began
+    (``since``) and counts its nights; anything else starts a new count. Returns the record written."""
+    today = today or datetime.now(ET).date()
+    old = _last_final()
+    rec = {"ok": ok, "reason": reason, "halted": halted, "prices_through": through,
+           "checked_at": datetime.now(timezone.utc).isoformat()}
+    if interim:
+        rec.update(interim=True, before=old)
+    elif not ok:
+        same = old.get("ok") is False and old.get("reason") == reason and old.get("halted") == halted
+        if same and not old.get("since"):          # a failure recorded before this history existed: it did not begin
+            since, nights, least = str(old.get("checked_at") or today)[:10], 1, True          # tonight
+        else:
+            since, nights, least = (old["since"], int(old.get("nights", 1)), bool(old.get("since_at_least"))) if same \
+                else (str(today), 0, False)
+        if not same or old.get("night") != str(today):
+            nights += 1
+        rec.update(since=since, nights=nights, night=str(today), diagnosis=diagnosis, since_at_least=least)
+    _write(OUT / STATUS_NAME, rec)
+    return rec
+
+
+def weights_night(today: date) -> date:
+    """The night next month's weights can first be written: the first session of the next month (a month-end signal
+    is complete only once a later month's close is in the price file, ``completed_signals``)."""
+    from sgt.intraday.calendar import default_calendar
+
+    cal = default_calendar()
+    d = date(today.year + (today.month == 12), today.month % 12 + 1, 1)
+    while not cal.is_session(d):
+        d = date.fromordinal(d.toordinal() + 1)
+    return d
+
+
+def sessions_until(today: date, night: date) -> int:
+    from sgt.intraday.calendar import default_calendar
+
+    cal = default_calendar()
+    return sum(1 for k in range(today.toordinal() + 1, night.toordinal() + 1) if cal.is_session(date.fromordinal(k)))
+
+
+def should_text(st: dict, today: date) -> tuple[bool, str]:
+    """Whether tonight's failed check is texted (the job exits non-zero), and why. Texted: the first night of a
+    failure, any night a rebalance is due and waiting on it, every night once next month's weights are within
+    NEAR_SESSIONS sessions, and every RETEXT_EVERY-th night. Otherwise the report carries it and the phone is quiet."""
+    n = int(st.get("nights", 1))
+    if n <= 1:
+        return True, "first night of this failure"
+    if due_month(today) is not None:
+        return True, "a rebalance is due and waiting on this check"
+    left = sessions_until(today, weights_night(today))
+    if left <= NEAR_SESSIONS:
+        return True, f"next month's weights are due in {left} session(s)"
+    if n % RETEXT_EVERY == 0:
+        return True, f"night {n} of the same failure"
+    return False, f"unchanged since {st.get('since')} (night {n})"
+
+
+def _failed(reason: str, halted: list[str], through: str | None, diagnosis: str = "", today: date | None = None) -> int:
+    """Record a failed check and say whether it is texted tonight. Returns the job's exit code."""
+    today = today or datetime.now(ET).date()
+    st = write_status(False, reason, halted, through, diagnosis=diagnosis, today=today)
+    text, why = should_text(st, today)
+    if diagnosis:
+        print(f"DIAGNOSIS: {diagnosis}")
+    print(f"DATA CHECK FAILED ({reason}), {'since at least' if st.get('since_at_least') else 'since'} {st['since']}, "
+          f"night {st['nights']}. " + (f"Texted tonight: {why}." if text else
+                                       f"No repeat text tonight: {why}; tonight's report shows it. It is texted again "
+                                       f"every {RETEXT_EVERY}th night, when a rebalance waits on it, and nightly from "
+                                       f"{NEAR_SESSIONS} sessions before {weights_night(today)}."))
+    return 1 if text else 0
 
 
 def data_problem(px: pd.DataFrame | None = None) -> str | None:
@@ -104,27 +194,34 @@ def download(sleep=time.sleep) -> pd.DataFrame | None:
     return None
 
 
-def refresh() -> int:
+def refresh(today: date | None = None) -> int:
     raw = download()
     if raw is None:
-        write_status(False, "price download returned no / partial data", [], None)
-        raise SystemExit("yfinance returned no/partial data; prices NOT updated")
+        if _failed("price download returned no / partial data", [], None, today=today):
+            raise SystemExit("yfinance returned no/partial data; prices NOT updated")
+        return 0
     raw.index = pd.to_datetime(raw.index).tz_localize(None)
     raw = raw[SYMBOLS].dropna(how="all")
     through = str(raw.index[-1].date())
     # Until the cross-check below has passed, these prices are not validated: a run killed after the write must not
     # leave last night's "ok" standing over tonight's file.
-    write_status(False, "cross-check did not finish", [], through)
+    write_status(False, "cross-check did not finish", [], through, interim=True, today=today)
     PRICES.parent.mkdir(parents=True, exist_ok=True)
     raw.to_parquet(PRICES)
     print(f"prices: {raw.index[0].date()} .. {raw.index[-1].date()} -> {PRICES}")
     try:
         bad = cross_check(raw)
     except Exception as exc:
-        write_status(False, f"cross-check could not run ({type(exc).__name__})", [], through)
+        write_status(False, f"cross-check could not run ({type(exc).__name__})", [], through, today=today)
         raise
-    write_status(not bad, f"cross-check halted on {', '.join(bad)}" if bad else "ok", bad, through)
-    return 1 if bad else 0
+    if not bad:
+        old = _last_final()
+        if old.get("ok") is False and old.get("since"):
+            print(f"DATA CHECK PASSES AGAIN: the failure recorded since {old['since']} ({old.get('nights')} night(s): "
+                  f"{old.get('reason')}) is over.")
+        write_status(True, "ok", [], through, today=today)
+        return 0
+    return _failed(f"cross-check halted on {', '.join(bad)}", bad, through, diagnosis=diagnose(bad), today=today)
 
 
 def _alpaca_daily(symbol: str, start: date) -> pd.Series:
@@ -145,10 +242,62 @@ def _alpaca_daily(symbol: str, start: date) -> pd.Series:
     return s.sort_index()
 
 
+def _dividends(symbol: str, start: date) -> dict[str, float]:
+    """The cross-check source's cash dividends of ``symbol`` from ``start``: {ex-date: dollars a share}. External
+    data: bounded, parsed strictly; a record that is not a date and a positive number is skipped."""
+    from sgt.config import get_settings
+    from sgt.intraday.sources import _alpaca_headers
+
+    url = get_settings().alpaca_data_url.rstrip("/") + "/v1/corporate-actions"
+    r = httpx.get(url, params={"symbols": symbol, "types": "cash_dividend", "start": start.isoformat(),
+                               "end": datetime.now(ET).date().isoformat(), "limit": 100},
+                  headers=_alpaca_headers(), timeout=20.0)
+    r.raise_for_status()
+    out: dict[str, float] = {}
+    for x in ((r.json().get("corporate_actions") or {}).get("cash_dividends") or [])[:100]:
+        try:
+            d, rate = date.fromisoformat(str(x["ex_date"])), float(x["rate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if x.get("symbol") == symbol and rate > 0:
+            out[d.isoformat()] = rate
+    return out
+
+
+def diagnose(bad: list[str]) -> str:
+    """Why each halted symbol fails, as far as the data on hand shows. A wording for the report only: it never
+    changes the check's result, the floor, or a price. One cause is recognised: the two sources differ on ONE day,
+    that day is the ex-date of a cash dividend the cross-check source lists, the size of the difference is that
+    dividend over the previous close (within EXPLAIN_BP), and without the day the sources agree. That is a
+    publication lag at the primary source (SHY 2026-12-01), not a market halt. Anything else is said to be
+    unexplained; a failure to look is said to be that."""
+    parts = []
+    for s in bad:
+        d = _DETAIL.get(s)
+        if not d:
+            parts.append(f"{s}: cause not determined")
+            continue
+        where = f"differs most on {d['day']} ({abs(d['diff']) * 1e4:.1f} bp)"
+        try:
+            rate = _dividends(s, date.fromisoformat(d["day"]) - timedelta(days=5)).get(d["day"])
+        except Exception as exc:  # noqa: BLE001 - a wording: the check's result stands whatever happens here
+            parts.append(f"{s}: {where}; cause not determined (the dividend record could not be read: {type(exc).__name__})")
+            continue
+        if (rate is not None and d["prev_close"] > 0 and d["corr_without"] >= MIN_CORR
+                and abs(abs(d["diff"]) - rate / d["prev_close"]) * 1e4 <= EXPLAIN_BP):
+            parts.append(f"{s}: {where}, the ex-dividend date of a ${rate:.5f} distribution that the cross-check "
+                         f"source has applied and the primary source has not; without that day the two agree "
+                         f"({d['corr_without']:.4f}). A publication lag at the primary source, not a market halt")
+        else:
+            parts.append(f"{s}: {where}; not explained by a dividend on record")
+    return "; ".join(parts)
+
+
 def cross_check(px: pd.DataFrame) -> list[str]:
     """Daily-return correlation yfinance vs Alpaca over the forward window (>= 15 days needed)."""
     start = FIRST_SIGNAL.date()
     bad = []
+    _DETAIL.clear()
     for s in SYMBOLS:
         a = _alpaca_daily(s, start)
         both = pd.concat([px[s], a], axis=1, keys=["yf", "alpaca"]).loc[FIRST_SIGNAL:].dropna()
@@ -161,6 +310,15 @@ def cross_check(px: pd.DataFrame) -> list[str]:
         print(f"  {s}: corr {c:.4f} {flag}")
         if c < MIN_CORR:
             bad.append(s)
+            try:                                   # where they differ most: for the diagnosis line only
+                diff = rets.yf - rets.alpaca
+                day = diff.abs().idxmax()
+                rest = rets.drop(index=day)
+                _DETAIL[s] = {"day": str(day.date()), "diff": float(diff.loc[day]),
+                              "prev_close": float(both.alpaca.shift(1).loc[day]),
+                              "corr_without": float(rest.corr().iloc[0, 1]) if len(rest) >= 3 else float("nan")}
+            except Exception:  # noqa: BLE001 - the detail is optional; the halt is already recorded
+                pass
     if bad:
         print(f"HALT: {bad} disagree with Alpaca (< {MIN_CORR}); evaluation must not be reported")
     return bad

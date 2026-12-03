@@ -32,7 +32,10 @@ ALERTS = Path("reports/ops/alerts")
 JOBS = {
     "megacap": ("megacap model update", "No new megacap trade is proposed until it runs again; open positions are unchanged."),
     "megacapext": ("extended megacap model update", "No new extended-set trade is proposed until it runs again; open positions are unchanged."),
-    "etf": ("ETF research record update", "Nothing was traded."),
+    # 2026-12-03: a data check that fails the same way night after night is texted on its first night, every fifth
+    # night, and nightly when a rebalance waits on it or next month's weights are near; the report shows it nightly.
+    "etf": ("ETF research record update", "Nothing was traded. If this is the price check, tonight's report says "
+                                          "which fund, since when and why; no new signal is written until it passes."),
     "etfbook": ("ETF book proposal", "No ETF change is proposed until it runs again; holdings are unchanged."),
     "rebalance": ("60/40 rebalance", "Reply STATUS before approving anything else."),
     "tom": ("turn-of-month check", "No turn-of-month trade is proposed until it runs again."),
