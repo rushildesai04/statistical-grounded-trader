@@ -128,12 +128,14 @@ def calls_of(strategy: str, session: date, root: Path = Path("reports")) -> dict
     """The calls of ``session``'s valid live decision(s) for ``strategy`` (every folder the book needs), or None when
     any of them is missing, unreadable or was not live."""
     called: dict[str, int] = {}
-    for folder in BOOKS.get(strategy, ()):
+    if strategy not in BOOKS:
+        return None
+    for folder in BOOKS[strategy]:
         dec = read_decision(Path(root) / folder / f"{session}.json")
         if dec is None or not was_live(dec):
             return None
         called.update({s: int(v["position"]) for s, v in dec["positions"].items()})
-    return called or None
+    return called
 
 
 def unbacked(db: OpsStore, strategy: str, session: date, root: Path = Path("reports")) -> str | None:
@@ -216,7 +218,8 @@ def recovery_plan(db: OpsStore, strategy: str, today: date, root: Path = Path("r
     still scheduled (``book.projected``), so an exit already written (by the live slot's last resort, or by an
     earlier run of this job) is not written again and a holding the valid decision renews is never closed.
     ``drop``: holdings with no valid decision behind them, or that the valid decision called flat or the other way.
-    ``kept``: holdings the valid decision renews; they stay at the size held. ``not_opened``: calls of the valid
+    ``kept``: holdings the valid decision renews; they stay at the size held. ``ordered``: names whose exit at
+    today's open is already in the book. ``not_opened``: calls of the valid
     decision the book does not hold; they are NOT opened (entering at the next open is a different trade from the
     registered close-to-close call). ``blocked``: why nothing may be written although the rule applies."""
     from sgt.ops import book
@@ -228,7 +231,14 @@ def recovery_plan(db: OpsStore, strategy: str, today: date, root: Path = Path("r
     if not why:
         return None
     held = book.projected(db, strategy)
-    _h, nav, last = book.holdings(db, strategy)
+    marked, nav, last = book.holdings(db, strategy)
+    # Exits at today's open that are already in the book (a run that wrote them and died before its record, review
+    # 2026-12-02): they are part of THIS recovery. Counted at the weight they close, never written again.
+    with db.tx() as c:
+        ordered = sorted(r["symbol"] for r in c.execute(
+            "SELECT symbol FROM book_orders WHERE strategy=? AND fill_session=? AND fill_at='open' AND status!='void'",
+            (strategy, today.isoformat())))
+    held = {**held, **{s: marked[s] for s in ordered if abs(marked.get(s, 0.0)) > EPS}}
     calls = calls_of(strategy, prev, root)
     drop = {s: w for s, w in held.items() if calls is None or calls.get(s, 0) * w <= 0}
     kept = {s: w for s, w in held.items() if s not in drop}
@@ -237,7 +247,7 @@ def recovery_plan(db: OpsStore, strategy: str, today: date, root: Path = Path("r
         blocked = (f"the book is marked through {last or 'no session'}, not through {prev}: its holdings cannot be "
                    f"reconciled before the open")
     return {"strategy": strategy, "session": today.isoformat(), "prev": prev.isoformat(), "why": why,
-            "held": held, "drop": drop, "kept": kept, "nav": float(nav),
+            "held": held, "drop": drop, "kept": kept, "nav": float(nav), "ordered": ordered,
             # the long-call book only ever opens long calls; the other two open either side
             "not_opened": sorted(s for s, p in (calls or {}).items()
                                  if (p > 0 if strategy == "megacap_long" else p != 0) and s not in held),

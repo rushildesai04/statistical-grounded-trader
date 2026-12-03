@@ -45,9 +45,10 @@ def _netted(orders: list[dict]) -> list[dict]:
         last = out[-1] if out else None
         # 2026-12-02: an exit at the open (next-open recovery) is its own change: the book pays its turnover at the
         # open and the close's separately (``book.settle``), so it is never netted with an order at the close.
+        # (An exit meant for the open that had no print fills at the close: it IS a close order, and is netted.)
         if last is not None and (last["strategy"], last["symbol"], last["fill_session"], last["status"],
-                                 last.get("fill_at") or "close") == (
-                o["strategy"], o["symbol"], o["fill_session"], o["status"], o.get("fill_at") or "close"):
+                                 last.get("fill_at") == "open") == (
+                o["strategy"], o["symbol"], o["fill_session"], o["status"], o.get("fill_at") == "open"):
             lead = last if _sign(last["target"]) == _sign(o["target"]) else o
             out[-1] = {**lead, "target": o["target"]}
         else:
@@ -71,7 +72,7 @@ def episodes(db: OpsStore) -> list[dict]:
         orders = [dict(r) for r in c.execute(
             "SELECT id, strategy, symbol, target, fill_session, status, fill_price, created_at, fill_at "
             "FROM book_orders WHERE status IN ('filled','scheduled') "
-            "ORDER BY strategy, symbol, fill_session, (COALESCE(fill_at, 'close') = 'open') DESC, id")]
+            "ORDER BY strategy, symbol, fill_session, (COALESCE(fill_at, '') = 'open') DESC, id")]
         navs: dict[tuple[str, str], float] = {}
         before: dict[tuple[str, str], float] = {}        # book value before a session's mark: what its costs ran on
         for r in c.execute("SELECT strategy, session, nav, ret FROM book_nav"):

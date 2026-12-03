@@ -146,19 +146,20 @@ def test_what_the_live_slot_already_closed_is_not_closed_again_and_renewed_calls
 
 
 @pytest.mark.parametrize("when,writes,rc", [(at(9, 14, 59), False, 0), (at(9, 15), True, 0), (at(9, 27, 59), True, 0),
-                                            (at(9, 28), False, 1), (at(11, 0), False, 1), (at(15, 51), False, 0),
-                                            (at(18, 0), False, 0)])
+                                            (at(9, 28), False, 1), (at(11, 0), False, 1), (at(15, 51), False, 1),
+                                            (at(18, 0), False, 1)])
 def test_an_order_is_written_only_between_0915_and_0928(db, sms, when, writes, rc):
     """Before the window: nothing yet. From 09:28: the opening print was not available to an order, so nothing is
     written, the book is named as NOT recovered once (text, failed job); a later run that day does not repeat it.
-    Once the session's own closing run has started it governs and this job only says so."""
+    A first run after the closing run has started records the same thing, and says that run governs now."""
     holds(db, "megacap_ext", {"AMD": 0.1})
     assert sc.cmd_model_recover(db, now=when) == rc
     assert bool(orders(db)) is writes
     if rc:
         rec = mb.recovery(db, "megacap_ext", D)
         assert rec["state"] == mb.BLOCKED and "nothing written" in rec["detail"] and "NOT recovered" in sms.sent[0]
-        assert sc.cmd_model_recover(db, now=when.replace(hour=12)) == 0 and len(sms.sent) == 1
+        assert ("closing run governs" in rec["detail"]) is (when.hour >= 15)
+        assert sc.cmd_model_recover(db, now=when.replace(minute=59)) == 0 and len(sms.sent) == 1
         assert mb.recovery_lines(db, D)[0].startswith("megacap_ext recovery at the 12-03 open: blocked")
         assert any(": blocked" in x for x in digest.recovery_notes(db, D))
 
@@ -285,3 +286,58 @@ def test_the_night_report_names_a_recovery_exit_that_had_no_opening_print(db, sm
     assert "closed at the 12-03 open at AMD 101.00; NO opening print for NVDA: carried through the session and " \
            "closed at its close at NVDA 95.00" in line
     assert f"which made ${100_000 * (0.10 * 0.01 - 0.10 * 0.05):+,.2f} before cost" in line
+
+
+# --- review 2026-12-02 -------------------------------------------------------------------------------------------------
+
+def test_a_run_that_died_between_the_exits_and_the_record_is_completed_not_misrecorded(db, sms):
+    """09:20 wrote the exits and died before its record (a lock timeout, a restart). 09:24 must not read the book,
+    now flat on paper, as "nothing to close": it completes the record from the exits in the book, writes no second
+    order, and sends the one text."""
+    decide("megacap_ext/decisions", {"AMD": 1, "JPM": 0})
+    holds(db, "megacap_ext", {"AMD": 0.13, "JPM": 0.25, "WMT": -0.2}, nav=98_000.0)
+    book.schedule_open_exits(db, "megacap_ext", ["JPM", "WMT"], D, "megacap_ext recovery")     # ... and then it died
+    assert mb.recovery(db, "megacap_ext", D) is None
+    assert sc.cmd_model_recover(db, now=at(9, 24)) == 0
+    rec = mb.recovery(db, "megacap_ext", D)
+    assert rec["state"] == mb.ORDERED and rec["drop"] == {"JPM": 0.25, "WMT": -0.2} and rec["kept"] == {"AMD": 0.13}
+    assert rec["carried_long_usd"] == pytest.approx(24_500.0) and rec["carried_short_usd"] == pytest.approx(19_600.0)
+    assert len(orders(db)) == 2 and len(sms.sent) == 1 and "closing JPM long 25%, WMT short 20%" in sms.sent[0]
+    assert sc.cmd_model_recover(db, now=at(11, 0)) == 0 and len(sms.sent) == 1                 # also after the window
+
+
+def test_the_cutoff_is_judged_at_the_write_not_at_the_start_of_a_slow_run(db, sms, monkeypatch):
+    holds(db, "megacap_ext", {"AMD": 0.1})
+    real = sc.datetime
+
+    class Slow(real):
+        @classmethod
+        def now(cls, tz=None):
+            return at(9, 28, 3) if cls.calls.append(1) or len(cls.calls) > 1 else at(9, 27, 58)
+    Slow.calls = []
+    monkeypatch.setattr(sc, "datetime", Slow)
+    assert sc.cmd_model_recover(db) == 1 and orders(db) == []                  # started 09:27:58, write due 09:28:03
+    assert "had passed at 09:28:03" in mb.recovery(db, "megacap_ext", D)["detail"]
+
+
+def test_one_books_failure_does_not_skip_the_others(db, sms, monkeypatch, capsys):
+    holds(db, "megacap_ext", {"AMD": 0.1})
+    holds(db, "megacap_long", {"JPM": 0.05})
+    real = book.schedule_open_exits
+
+    def flaky(db_, strategy, *a, **k):
+        if strategy == "megacap_ext":
+            raise RuntimeError("database is locked")
+        return real(db_, strategy, *a, **k)
+    monkeypatch.setattr(book, "schedule_open_exits", flaky)
+    assert sc.cmd_model_recover(db, now=at(9, 20)) == 1
+    assert orders(db) == [("megacap_long", "JPM", 0.0, str(D), "open", "recovery")]
+    assert "megacap_ext: recovery step FAILED (RuntimeError)" in sms.sent[0] and "megacap_long: closing JPM" in sms.sent[0]
+    monkeypatch.setattr(book, "schedule_open_exits", real)
+    assert sc.cmd_model_recover(db, now=at(9, 24)) == 0 and len(orders(db)) == 2             # the retry does the rest
+
+
+def test_more_auction_pages_than_a_session_can_need_is_a_failed_read():
+    with pytest.raises(RuntimeError, match="did not end within"):
+        sc.opening_prints(["LLY"], PREV, get=lambda url, params: Resp({"auctions": {}, "next_page_token": "x"}),
+                          asset=lambda s: Resp({"exchange": "NYSE"}))

@@ -77,7 +77,7 @@ def daily_closes(symbols: list[str], start: date, end: date) -> pd.DataFrame:
     return pd.DataFrame({s: to_daily(f).close for s, f in frames.items()}).sort_index()
 
 
-LISTING_CODE = {"NYSE": "N", "NASDAQ": "Q", "ARCA": "P", "AMEX": "A", "BATS": "Z"}   # asset record -> tape code
+LISTING_CODE = {"NYSE": "N", "NASDAQ": "Q", "ARCA": "P", "NYSEARCA": "P", "AMEX": "A", "BATS": "Z"}   # asset -> tape
 AUCTION_PAGES = 5
 
 
@@ -108,6 +108,8 @@ def opening_prints(symbols: list[str], session: date, get=None, asset=None) -> d
         if not j.get("next_page_token"):
             break
         params = {**params, "page_token": j["next_page_token"]}
+    else:                                   # more pages than one session of auctions can need: not read to the end
+        raise RuntimeError(f"auction records of {session} did not end within {AUCTION_PAGES} pages")
     out: dict[str, dict] = {}
     for s in symbols:
         try:
@@ -957,7 +959,8 @@ def cmd_model_recover(db: OpsStore, now: datetime | None = None) -> int:
     The book's current state decides (``model_books.recovery_plan``), so nothing renewed is closed and nothing is
     written twice. An order is written only between 09:15 and 09:28 ET of a session: before the window there is
     nothing to do yet, after it the opening print was not available to an order, so nothing is written and the
-    exposure stays report-only until the 15:50 run. A book not marked through the previous session is not touched.
+    exposure stays report-only until the 15:50 run (recorded, texted and a failed job, once; the cutoff is judged
+    again at the moment of the write). A book not marked through the previous session is not touched.
     What was done, the dollars carried overnight and the fill assumption go to the recovery record, and one text.
     Returns non-zero when a book needed recovery and did not get it."""
     now_et = now or datetime.now(ET)
@@ -976,49 +979,72 @@ def cmd_model_recover(db: OpsStore, now: datetime | None = None) -> int:
             print(f"model recovery {today}: switched off; {p['strategy']} still holds {book.fmt_targets(p['held'])} "
                   f"({p['why']}); report only")
         return 0
+    clock = (lambda: now) if now is not None else (lambda: datetime.now(ET))
+    late_from = cal.bounds(today).rth_close - LIVE_SLOT
     rc, lines = 0, []
-    for p in plans:
+
+    def not_recovered(p: dict, old: dict, at: datetime) -> None:
+        """From 09:28 nothing is written (once per book and session: recorded, texted, failed job)."""
+        nonlocal rc
+        strategy = p["strategy"]
+        detail = (f"the recovery window (09:15 to 09:28 ET) had passed at {at:%H:%M:%S} ET: nothing written; "
+                  + (f"still holds {book.fmt_targets(p['held'])} until the 15:50 run" if at < late_from else
+                     "today's closing run governs what it holds now"))
+        if old.get("state") != model_books.BLOCKED or "window" not in old.get("detail", ""):
+            model_books.record_recovery(db, p, model_books.BLOCKED, detail)
+            lines.append(f"{strategy}: NOT recovered: {detail}")
+            rc = 1
+        print(f"!!! model recovery {today}: {strategy}: {detail}")
+
+    def one(p: dict) -> None:
+        nonlocal rc
         strategy, day = p["strategy"], date.fromisoformat(p["session"])
         old = model_books.recovery(db, strategy, day) or {}
         if old.get("state") in (model_books.ORDERED, model_books.NOTHING):
             print(f"model recovery {today}: {strategy} already handled ({old['state']})")
             if old["state"] == model_books.ORDERED and db.flag(f"recovery_text:{today}") is None:
                 lines.append(_recovery_line(strategy, old))       # its text did not go out: this run tries again
-            continue
-        if now_et >= cal.bounds(today).rth_close - LIVE_SLOT:     # today's own decision run governs from here on
-            print(f"model recovery {today}: {strategy} was not recovered at today's open ({p['why']}); "
-                  f"today's closing run governs now")
-            continue
+            return
+        if p["ordered"]:        # the exits are in the book and the record is not (a run died between the two): the
+            model_books.record_recovery(db, p, model_books.ORDERED)       # record is completed, nothing is written
+            print(f"model recovery {today}: {_recovery_line(strategy, p)} (exits already written; record completed)")
+            lines.append(_recovery_line(strategy, p))
+            return
         if now_et < opens_at - RECOVERY_LEAD:
             print(f"model recovery {today}: {strategy} holds {book.fmt_targets(p['held'])} ({p['why']}); "
                   f"the 09:20 ET run closes what is not renewed at today's open")
-            continue
+            return
         if now_et >= opens_at - MOO_CUTOFF:
-            detail = (f"the recovery window (09:15 to 09:28 ET) had passed at {now_et:%H:%M:%S} ET: nothing written; "
-                      f"still holds {book.fmt_targets(p['held'])} until the 15:50 run")
-            if old.get("state") != model_books.BLOCKED or "window" not in old.get("detail", ""):
-                model_books.record_recovery(db, p, model_books.BLOCKED, detail)
-                lines.append(f"{strategy}: NOT recovered: {detail}")
-                rc = 1
-            print(f"!!! model recovery {today}: {strategy}: {detail}")
-            continue
+            return not_recovered(p, old, now_et)
         if p["blocked"]:
             model_books.record_recovery(db, p, model_books.BLOCKED, p["blocked"])
             print(f"!!! model recovery {today}: {strategy}: {p['blocked']}; nothing written")
             lines.append(f"{strategy}: NOT recovered: {p['blocked']}")
             rc = 1
-            continue
+            return
         kept = f"; kept (renewed): {', '.join(sorted(p['kept']))}" if p["kept"] else ""
         missed = f"; called and not opened: {', '.join(p['not_opened'])}" if p["not_opened"] else ""
         if not p["drop"]:
             model_books.record_recovery(db, p, model_books.NOTHING, f"nothing to close{kept}{missed}")
             print(f"model recovery {today}: {strategy}: nothing to close ({p['why']}){kept}{missed}")
-            continue
+            return
+        at = clock()            # the cutoff is judged at the write, not at the start of a slow run (review 2026-12-02)
+        if at >= opens_at - MOO_CUTOFF:
+            return not_recovered(p, old, at)
         book.schedule_open_exits(db, strategy, sorted(p["drop"]), day,
                                  f"{strategy} {day:%m-%d} recovery at the open ({p['why']})")
         model_books.record_recovery(db, p, model_books.ORDERED)
         print(f"model recovery {today}: {_recovery_line(strategy, p)}")
         lines.append(_recovery_line(strategy, p))
+
+    for p in plans:
+        try:
+            one(p)
+        except Exception as exc:  # noqa: BLE001 - one book's failure must not skip the others; said, failed job
+            log.exception("%s: next-open recovery failed", p["strategy"])
+            print(f"!!! model recovery {today}: {p['strategy']}: failed ({type(exc).__name__}); see the log")
+            lines.append(f"{p['strategy']}: recovery step FAILED ({type(exc).__name__}); the 09:24 run tries again")
+            rc = 1
     if lines and db.flag(f"recovery_text:{today}") is None:
         sms = Sms()
         try:
