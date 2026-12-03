@@ -320,7 +320,8 @@ def book_views(db: OpsStore | None, client: httpx.Client, now: datetime, reports
                                  sigma=(fc or {}).get("sigma"), db=db)
             out.append(charts.book_view(
                 e, bars, decided=e["decided_at"], entered=first.rth_close - timedelta(minutes=1),
-                exited=last.rth_close - timedelta(minutes=1) if e["exit_session"] else None, timeframe=tf,
+                exited=((last.rth_open if e.get("exit_at_open") else last.rth_close - timedelta(minutes=1))
+                        if e["exit_session"] else None), timeframe=tf,
                 book=digest.name(e["strategy"]), forecast=fc, score=sc))
         except Exception:  # noqa: BLE001 - one trade's card must never take the page down; logged
             log.exception("book view %s %s failed", e.get("strategy"), e.get("symbol"))

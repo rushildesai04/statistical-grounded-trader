@@ -121,6 +121,19 @@ def test_boot_runs_the_three_book_steps_after_the_catch_up():
     assert "sms_control.py modelbooks " in half and "megacap_forward.py" not in half   # book steps only: never decides
 
 
+def test_the_next_open_recovery_runs_twice_before_the_cutoff_and_at_boot():
+    """2026-12-02 (owner): 09:20 and a retry at 09:24 ET, both before the 09:28 cutoff the command enforces; a restart
+    runs it too (after the book steps, before the listener); a failure has its own text."""
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    assert "20 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover" in cron
+    assert "24 9 * * 1-5   /app/deploy/entrypoint.sh job modelrecover" in cron
+    assert "sms_control.py modelrecover" in entry_cases()["modelrecover"] and "modelrecover" in ops_notify.JOBS
+    text = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    boot = text[text.index("# Boot:"):]
+    assert boot.index('"$0" job megacaphalf || true') < boot.index('"$0" job modelrecover || true') \
+        < boot.index("SGT_SECRET_TG_FADE_SESSION")
+
+
 def test_the_post_close_check_is_scheduled_after_both_closes_and_has_a_failure_text():
     cron = (ROOT / "deploy/fly/crontab").read_text()
     assert "5 13 * * 1-5   /app/deploy/entrypoint.sh job lifecycle" in cron

@@ -190,7 +190,9 @@ def book_view(e: dict, bars: pd.DataFrame, *, decided, entered, exited, timefram
     row = {"id": e["id"], "symbol": e["symbol"], "session": e["entry_session"], "alert_type": "model",
            "status": e["status"], "posted_at": decided, "est_entry_at": entered, "est_entry": e["entry"],
            "est_exit": e["exit"] if closed else last, "est_exit_at": exited if closed else None,
-           "reason": (f"closed at the {e['exit_session'][5:]} close" if closed else "open"), "setup": book}
+           "reason": ((f"closed at the {e['exit_session'][5:]} open (recovery: held with no decision behind it; "
+                       f"assumed opening print)" if e.get("exit_at_open") else
+                       f"closed at the {e['exit_session'][5:]} close") if closed else "open"), "setup": book}
     daily = timeframe == "1Day"
     v = trade_view(row, bars, None, side=side, pad_before=pd.Timedelta(days=60 if daily else 1),
                    pad_after=pd.Timedelta(days=7) if daily else PAD_AFTER)

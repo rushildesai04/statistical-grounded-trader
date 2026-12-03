@@ -96,7 +96,9 @@ def test_2026_12_01_as_it_happened_the_15_name_and_long_call_books_are_named(db)
     assert len(lines) == 2 and lines[0].startswith("megacap_ext holds AMD long 9%, JPM long 25%, LLY long 25%, "
                                                     "WMT short 25% after the 12-01 close: no live decision 12-01. "
                                                     "Unintended exposure $59,230 long, $25,000 short (paper); "
-                                                    "nothing closes it before the book's next closing run")
+                                                    "the 09:20 ET recovery job closes what is not renewed at the "
+                                                    "next session's official open (paper assumption); the overnight "
+                                                    "move is carried in full")
     assert all(x.endswith("its return is not a model call") for x in lines)
     # the return of the NEXT session is the one made on those calls
     assert mb.carried(db, "megacap_ext", WED) == "no live decision 12-01" and mb.carried(db, "megacap", WED) is None

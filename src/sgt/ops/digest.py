@@ -194,6 +194,19 @@ def lifecycle_needs(db: OpsStore, day: date, open_day: bool | None) -> list[str]
         return ["model books: the check that each book's holdings are backed by today's decision could not run"]
 
 
+def recovery_notes(db: OpsStore, day: date) -> list[str]:
+    """Next-open recovery of a model book on ``day`` (owner 2026-12-02): what was closed at the open, at which prints,
+    the dollars carried overnight and what they made, and the fill assumption. Its own lines under the books: the
+    overnight result is exposure nobody chose, and is never folded into a model result."""
+    try:
+        from sgt.ops import model_books as lifecycle
+
+        return lifecycle.recovery_lines(db, day)
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("model-book recovery lines failed")
+        return ["model books: the recovery record of today could not be read"]
+
+
 def etf_needs(day: date, root: Path = Path("reports")) -> list[str]:
     """A monthly ETF rebalance that is due and has no snapshot because the night's prices did not pass the data check
     (scripts/forward_paper.py, 2026-12-02). The gate skips the signal and writes no weight; this line is what keeps a
@@ -523,6 +536,9 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         needs.append("exchange calendar unavailable: this report cannot say whether today was a session")
     needs += [w.removeprefix("! ") for w in fade.digest_warnings(db, day, now_et, open_day is not False)]
     needs += lifecycle_needs(db, day, open_day)
+    recovered = recovery_notes(db, day)
+    needs += [r for r in recovered if "NOT closed" in r or ": blocked" in r or "could not be read" in r
+              or "NO opening print" in r]
     needs += etf_needs(day)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")
@@ -570,7 +586,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     except Exception:  # noqa: BLE001 - a reporting block: its failure is said, never silent, and stops nothing else
         logging.getLogger(__name__).exception("revision block failed")
         revised = ["revisions (live estimate against settled): unavailable"]
-    lines += ["", f"\U0001F4B5 {bold('TODAY')}"] + longs + fl + revised + sc + books
+    lines += ["", f"\U0001F4B5 {bold('TODAY')}"] + longs + fl + revised + sc + books + recovered
     lines += ["", f"\U0001F4C8 {bold('RECORD')}"]
     try:
         from sgt.fast import long_book
@@ -691,8 +707,15 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     if rs:
         lines += ["", f"\U0001F52C {bold('RESEARCH')}"] + rs
     final: dict[tuple[str, str], dict] = {}
+    at_open: dict[str, list[str]] = {}
     for f in fills:                                   # several fills per symbol: the last one is the position held
+        if f.get("at") == "open":                     # 2026-12-02: a recovery exit; its own line, never "at close"
+            at_open.setdefault(name(f["strategy"]), []).append(f"{f['symbol']} flat @{f['price']:.2f}")
+            continue
         final[(f["strategy"], f["symbol"])] = f
+    if at_open:
+        lines += ["", f"\U0001F9FE {bold('Closed at the open (recovery; assumed opening print)')}: "
+                  + "; ".join(f"{k}: {', '.join(v)}" for k, v in at_open.items())]
     if final:
         by: dict[str, list[str]] = {}
         for (strat, sym), f in final.items():

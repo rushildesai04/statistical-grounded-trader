@@ -68,6 +68,11 @@ if [ "${1:-}" = "job" ]; then
     # 2026-12-02: after the close (16:05; 13:05 on a half day), text once when a model book holds calls that no
     # applied live decision of the day backs, with the dollars held. Report only: it closes nothing.
     lifecycle) run reports/ops/run.log python /app/scripts/sms_control.py lifecycle ;;
+    # 2026-12-02 (owner: next-open recovery adopted for the paper model books): before the open (09:20 and 09:24 ET),
+    # a book that came out of the last session holding calls no applied live decision backs has what is not renewed
+    # closed at today's official open. Writes only between 09:15 and 09:28 ET; once per book and session; a flag
+    # named model_recovery_off makes it report only.
+    modelrecover) run reports/ops/run.log python /app/scripts/sms_control.py modelrecover ;;
     # Options data recorder (2026-12-02; docs/findings/options_arm_plan_2026-12-02.md, Stage 2): feasibility and data
     # quality only, GET requests, no order, no option price kept. Like the SMS poll it never texts: a failed step is
     # logged ("!!! exit") and listed by the nightly report, which reads every reports/*/run.log. A file named OFF in
@@ -148,6 +153,9 @@ fi
 # missed because the machine was down at 15:50) used to leave the 15-name and long-call books untouched: only the
 # six-name step runs above. Outside the live slot each step prints one line and writes nothing.
 "$0" job megacaphalf || true
+# 2026-12-02: and the next-open recovery, for a machine that was down at 09:20. Outside 09:15 to 09:28 ET of a
+# session it writes nothing (it says so when a book needed it and the window has passed).
+"$0" job modelrecover || true
 # Fast alert-fade listener (2026-11-03): only with its own Telegram session secret; restarted on exit.
 # Health shows in the digest (heartbeat), not pages, so a Telegram outage cannot flood SMS.
 if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then
