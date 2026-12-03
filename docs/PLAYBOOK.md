@@ -784,6 +784,74 @@ The audit is `docs/findings/day_audit_2026-12-01.md`; what it adds to the two re
   free option feed's quotes are modified by the vendor, so the recorder that now runs keeps no option price and
   answers only whether the selection rule and our capture work (`options_arm_plan_2026-12-02.md`).
 
+### 2026-12-02 (Wed): BFRG short, stop seen late (three records: -20.0% live before costs, -21.2% settled, -21.2% modeled)
+
+A focused reconstruction from the alert rows, the decision record, the exit-source record and the official tape
+(20,118 prints, 9,275 quotes, read whole; the one-exchange feed's 360 prints beside it). Times ET. Size: 1.25% of
+$94,881.20 = $1,186.01 (391 shares at 3.03), read from the decision record.
+
+| Step | Time | What |
+|---|---|---|
+| Alert (volume increasing) posted | 13:46:47 | received 13:46:59.9 (12.9 s; push) |
+| Sources read | 13:47:03 | vendor news: nothing; filings: none flagged; a broker's stock-loan list: 25,000 shares at 13.5% a year (a list from 13:37, not a locate); the paper broker: not shortable |
+| Channel's own NEWS alert for the stock | 13:47:10 | its row refused (news rule); it does not touch the first alert's row, by design |
+| Entry, inside the registered entry minute | 13:47:24.1 | estimate 3.03 = the one-exchange print of 13:47:20.3. Official quote then: bid 3.00 x 600, ask 3.01 x 500 |
+| Path | to 14:11 | official low 2.98, high 3.49: the fade never developed (best about +1.7%) |
+| **Stop crossed** (stop 3.636) | **14:11:35.151** | first official print at or above it: 3.64, 498 shares; 3.73 thirteen milliseconds later, the hour's high. Quote at the crossing: bid 3.59 x 100, ask 3.65 x 600; one second later bid 3.62 x 100, ask 3.65 x 500 |
+| What our live feed showed | 14:11 to 14:27 | nothing at the stop: its highest print of the whole hour was 3.62. It carried 0.7% to 2.2% of the shares traded |
+| The stop level reached again | 14:15, 14:23 | minute highs 3.6399 |
+| **Detected** | **14:27:05.8** | by the official-tape check, reading the 14:11 one-minute candle once it was free: 15 min 30.6 s after the crossing. Our feed's last print then: 3.43 (14:26:41). Official quote then: bid 3.40 x 2,500, ask 3.41 x 300 |
+| Exit text | 14:27:06 | "stop triggered on the official tape about 15 minutes ago (the free live feed did not show it); booked at the stop level, or at that minute's open when it opened above it" |
+
+**What was booked, and what it is.** The live record books the cover at 3.636, the stop level, with the exit time
+14:11:00 (the candle's start, labelled "not a print time" in the record). That price is the rule's assumption, not an
+execution and not a price seen live: nothing of ours was watching the tape at 14:11:35. It is not the favourable
+choice either: at detection the ask was 3.41 (the short would have been down about 12.5% there, an exit the rule
+could not take because its stop had triggered 15.5 minutes earlier), and at the 60-minute clock 3.44. A resting stop
+order would have become a market order at the crossing, where prints ran from 3.64 to 3.73 inside the same second
+against 600 shares shown at 3.65: somewhere past the stop, by an amount nobody can know.
+
+**The three records, side by side. None is a broker fill; none is preferred.**
+
+| Record | Entry | Exit | Result | What it is |
+|---|---|---|---|---|
+| Live estimate | 3.03 (one-exchange print) | 3.636, the stop level, booked at 14:27:05 for the 14:11 candle | -20.00% before costs | what was texted; the exit is the rule's assumption |
+| Settled, 20:40 | 3.0899 (the tested entry bar on the official tape) | 3.7079, that entry's own stop level | -20.00% gross, -21.23% after a modeled 0.73% cost: about -$252 | the registered replay; its stop is 20% above ITS entry, which the tape's 3.73 reached |
+| Execution model, 21:25 | 3.00 (the bid one second after our decision) | 3.62 (the ask when that entry's stop, 3.60, was crossed at 14:11:19.0) | -20.67% gross, -21.17% net: about -$251; stressed fill -24.83% | real quotes at our own decision time; labelled UNRESOLVED (borrow conflict, short-sale-restriction flag) |
+
+Each record has its own entry and therefore its own stop level (3.636, 3.708, 3.60) and its own crossing time. They
+agree on the sign and within 1.2 points. The differences are the entry price each one is allowed to use, not noise
+to be averaged away and not a menu.
+
+**Was the correction recorded honestly?** Checked on the row: the revision record keeps what the check replaced (no
+exit yet, last live print 3.43 at 14:26:41), when it decided (14:27:05.77), its source (the official one-minute
+candle, about 16 minutes old), the candle time with the note that it is not a print time, and the age of the source
+(966 s). The decision log has the same transition. Nothing was overwritten without a copy. One display defect, fixed
+in #250: the trade's card showed "cover 3.64" on the 14:11 candle and did not say when the book learned of it; the
+card now prints the booked price as an assumption, the minute the tape reached the stop, the time we saw it and our
+feed's last print then.
+
+**Classification.** (1) A loss of the rule: the stock rose 20% from the entry in 24 minutes and the stop is what the
+rule pays for that. (2) A data limitation of the live path, the known class (MPU 11-17, GLXG, DDC): the one-exchange
+feed never showed the crossing, so for 15.5 minutes the position had no stop in any live sense; the price happened
+to fall back in that time and could as well have kept rising. (3) Not a recording defect; one display defect, fixed.
+
+**Not concluded.** The channel's own news alert came 14 s before the entry, as with BIAF the day before. That is
+the population the held-out test of 2026-11-20 answered (FAIL as a gate); two trades are an observation, the files
+are not re-cut, and no rule follows. The stock-loan list showed shares; the paper broker did not; the trade also
+carried the short-sale-restriction flag. Whether this short could have been opened at all is the open question of
+the whole book, not of this trade.
+
+**What would change the class (2) outcome, and what it would not prove.** A real-time full tape in the live stop
+check: the crossing would have been seen at 14:11:35 instead of 14:27:05. That is a paid entitlement, not
+authorized; its acceptance test is written down before any purchase (`locate_feasibility_2026-12-02.md`, section
+4: the first print at or above the stop seen within 5 seconds, on 20 consecutive alerts). It would make the stop
+timely. It would not make this trade a winner: every record above already charges the stop.
+
+The day's other two shorts, same three records: EZGO +25.0% live, +22.54% settled, +26.61% modeled (UNRESOLVED:
+thin, borrow conflict, restriction flag); TDIC +0.4% live, +2.38% settled, +1.65% modeled. Settled, the three
+shorts sum to about +$44 on $1,186 each.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

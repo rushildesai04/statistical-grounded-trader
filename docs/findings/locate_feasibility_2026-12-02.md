@@ -75,9 +75,9 @@ Three entitlements, bought and checked separately: the full stock tape, the opti
 separately signed agreement), and locate quotes (a live account, section 1).
 
 Prepared: `scripts/entitlement_check.py` (read-only, eight requests). It answers yes / no / unknown per feed for the
-keys in use and prints no option price. Against the statuses measured today (403 for recent full-tape stock data,
-403 for the option feed, 404 for locate quotes) every line reads "no"; it has not been run on the runner yet (it
-ships with the next deploy). Run it the hour an entitlement is approved, and again inside a session.
+keys in use and prints no option price. Run on the runner at 00:15 ET on 2026-12-03 it answered "no" seven times
+(403 for each full-tape stock request and for the option feed, 404 for locate quotes on paper keys). Run it the
+hour an entitlement is approved, and again inside a session.
 
 Criteria, fixed now so they cannot be fitted to the result. Proposed by me; they become binding when the owner
 approves a purchase.
