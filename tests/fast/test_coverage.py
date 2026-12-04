@@ -57,10 +57,11 @@ def test_ten_refusals_of_one_stock_are_one_stock_day_and_the_classes_reconcile(d
     assert dict(k["skips"]) == {cov.PENDING: 1, cov.ABSENT: 1, cov.FEED_LATER: 1}
     assert k["in_hours"] == k["gated"] + k["entry_step"]                          # every stock-day is in one class
     line = cov.line(db, D)
-    assert line == ("entry coverage, last 2 sessions (12-03 to 12-04; counts only, no results): shorts: 7 stock-days "
-                    "alerted in the entry hours; a gate stopped 3 (news 1, no shares 1, repeat 1); reached the entry "
-                    "step 4: entered 1, our feed silent while the registered replay entered 1, no trade on the tape "
-                    "1, not replayed yet 1. longs: 0 watches, 0 with a setup: opened 0, over the cost cap 0")
+    assert line == ("entry coverage, last 2 sessions (12-03 to 12-04; counts of eligibility, not of results): "
+                    "shorts: 7 stock-days alerted in the entry hours; a gate stopped 3 (news 1, no shares 1, repeat "
+                    "1); reached the entry step 4: entered 1, eligibility missed (the registered replay entered, our "
+                    "feed had no print) 1, no trade on the tape 1, not replayed yet 1. longs: 0 watches, 0 with a "
+                    "setup: opened 0, over the cost cap 0")
     assert "$" not in line and "%" not in line
 
 
@@ -74,9 +75,21 @@ def test_the_feeds_cost_is_named_in_both_its_forms_and_longs_are_counted_by_watc
     k = cov.counts(db, D)
     assert dict(k["skips"]) == {cov.FEED_MINUTE: 1, cov.FEED_LATER: 1, "alert received late": 1}
     line = cov.line(db, D)
-    assert "entered 0, waiting 1, our feed silent while the registered replay entered 2, no trade" in line
+    assert "entered 0, waiting 1, eligibility missed (the registered replay entered, our feed had no print) 2" in line
     assert "other alert received late 1" in line
     assert line.endswith("longs: 4 watches, 3 with a setup: opened 1, over the cost cap 1, over 1")
+
+
+def test_a_replay_with_no_official_bars_is_unknown_and_stays_apart_from_missed_and_absent(db):
+    """Owner 2026-12-04: unknown or unreplayed events remain separate. No bars is not "the tape did not trade"."""
+    alert(db, "NOB", "skipped", fade.NO_PRINT_REASON, wh_note=would_have.NO_BARS)
+    alert(db, "NEW", "skipped", fade.NO_PRINT_REASON)
+    alert(db, "ABS", "skipped", fade.NO_PRINT_REASON, wh_note=would_have.NO_TRADE)
+    k = cov.counts(db, D)
+    assert dict(k["skips"]) == {cov.UNKNOWN: 1, cov.PENDING: 1, cov.ABSENT: 1}
+    line = cov.line(db, D)
+    assert "eligibility missed (the registered replay entered, our feed had no print) 0, no trade on the tape 1, " \
+           "unknown (no official bars) 1, not replayed yet 1" in line
 
 
 def test_only_the_last_sessions_are_counted_and_no_rows_gives_no_line(db):
