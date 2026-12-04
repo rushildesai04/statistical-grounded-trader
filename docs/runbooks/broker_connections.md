@@ -12,7 +12,7 @@ entered only on the broker's own page or app. Never paste a key, a code or a tok
 | Official interface for your own account | Trader API (developer portal) | OpenAPI (Developer Console) | no REST API for stocks or options; an agent endpoint in beta since 2026-05-27 (open protocol, standard sign-in); a crypto-only API |
 | What you must do first | create a developer app and wait for approval (days) | apply for API service (1 to 2 business days), generate a key (shown once) | switch on Agentic Trading in your account (its terms are yours to accept) |
 | Sign-in | your browser, Schwab's page; again every 7 days | approve a token in the Webull App within 5 minutes; valid while used at least every 15 days | your browser, Robinhood's page; lifetime not documented |
-| Read-only key or grant | not verified (the portal refuses automated reading) | none: every key carries trading; read-only is enforced in our code | not documented; our code calls read tools only |
+| Read-only key or grant | not verified (the portal refuses automated reading) | none: every key carries trading; read-only is enforced in our code | none: the published sign-in metadata names one scope, so the grant is NOT read-only. Our code calls two reviewed read tools by exact name, each marked read-only by the endpoint, with no arguments, and refuses every other tool call before it is sent |
 | Paper or sandbox | none | yes (paperTrade): own keys, quotes 15 minutes delayed | none |
 | Market data through it | quotes, option chains (real time needs the exchange agreements on your login) | needs paid non-display subscriptions for the API (price not published) | quote tools listed; entitlement and freshness not stated |
 | Short availability or locate | flags on a quote at most (seen only when verified); never a locate | none documented | none listed |
@@ -42,4 +42,6 @@ the connection package.
   Robinhood refuses the registration or the sign-in, the command says so and stores nothing. A read-only connector
   through a third-party aggregator exists (free for personal use today); it is not adopted here, because it puts a
   third party between you and the broker and that choice is yours.
+- Robinhood's grant covers whatever Agentic Trading allows on your account, not only reading. The limit is in our code (the request guard), not at the broker. `disconnect robinhood` forgets our copy of the sign-in; to end the grant itself, also remove the connected app in Robinhood's own settings, or switch Agentic Trading off.
+- Text that comes back from a broker is treated as untrusted: it is cut to plain printable characters before it is shown or stored, and a capability record that looks like it holds a credential or an account number is refused, not written.
 - Order submission stays in the separate, disabled pilot code. Enabling any order path is its own authorization.

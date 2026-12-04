@@ -17,9 +17,14 @@ an intended client; how long tokens live; whether a read-only grant exists. The 
 Trading on in their own Robinhood account (their agreement, their act) before a sign-in can succeed.
 
 What this module does with it: registers itself as a public client, runs the sign-in in the owner's browser,
-keeps the refresh token in the keychain, and then asks the endpoint which tools it offers and calls READ tools only
-(names starting ``get_``, and only those that need no argument). A tool that places, changes or cancels anything is
-listed as present and is never called: the request guard refuses it before it is sent.
+keeps the refresh token in the keychain, and then asks the endpoint which tools it offers. It CALLS only tools on a
+short list of exact names reviewed here (``REVIEWED_READS``), and only when the endpoint itself marks the tool
+read-only and not destructive and the tool needs no argument. The server chooses its tool names, so a name alone is
+never trusted (security review 2026-12-04: a tool named ``get_and_cancel_...`` would have passed a prefix test).
+Every other tool is counted as present and never called; the request guard refuses it before it is sent.
+
+The grant is not read-only: the endpoint offers one scope (``internal``), so the stored sign-in could trade in the
+Agentic account if other code used it. Nothing in this repository does; "read-only" here is this module's guard.
 
 Stored: ``robinhood_client_id``, ``robinhood_redirect_uri`` (not secrets), ``robinhood_refresh_token``,
 ``robinhood_token_issued_at``.
@@ -29,6 +34,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets as pysecrets
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -39,7 +45,6 @@ import httpx
 from sgt.brokers.connect import callback as cb
 from sgt.brokers.connect.core import (
     CONNECTED,
-    MAX_BYTES,
     NEEDS_LOGIN,
     NOT_VERIFIED,
     REFUSED,
@@ -47,6 +52,8 @@ from sgt.brokers.connect.core import (
     UNAVAILABLE,
     Secrets,
     Status,
+    bounded,
+    read_json,
 )
 
 NAME = "robinhood"
@@ -54,8 +61,10 @@ RESOURCE = "https://agent.robinhood.com/mcp/trading"
 META = "https://agent.robinhood.com/.well-known/oauth-authorization-server"
 HOSTS = ("robinhood.com",)                      # every endpoint the metadata names must be on this domain, over https
 ENVIRONMENT = "live (Robinhood has no paper environment); beta interface"
-READ_PREFIX = "get_"
-MAX_TOOL_CALLS = 4
+# Exact names, each read on Robinhood's own page as a read of the account, each called with no argument. Adding a
+# name is a reviewed change.
+REVIEWED_READS = ("get_portfolio", "get_option_positions")
+TOOL_NAME = r"[a-z0-9_]{1,64}"
 CLIENT_NAME = "personal account connectivity check"
 NEXT = ("Switch on Agentic Trading in your Robinhood account if you have not (Robinhood's own terms; your decision), "
         "then run: broker_setup.py connect robinhood")
@@ -66,9 +75,18 @@ class Refused(RuntimeError):
     """This module will not send that request."""
 
 
-def _ours(url: str) -> bool:
-    u = urlparse(url)
-    return u.scheme == "https" and bool(u.hostname) and any(u.hostname == h or u.hostname.endswith("." + h) for h in HOSTS)
+def _ours(url: object) -> bool:
+    """An https address on robinhood.com, written plainly: no user part, no backslash, no port but 443, ASCII only
+    (a browser and this parser must agree on the host)."""
+    if not isinstance(url, str) or not url.isascii() or "\\" in url or "@" in url or any(c.isspace() for c in url):
+        return False
+    try:
+        u = urlparse(url)
+        port = u.port
+    except ValueError:
+        return False
+    return (u.scheme == "https" and bool(u.hostname) and port in (None, 443)
+            and any(u.hostname == h or u.hostname.endswith("." + h) for h in HOSTS))
 
 
 class Wire:
@@ -83,18 +101,16 @@ class Wire:
 
     def discover(self) -> str:
         """Read the published sign-in metadata. Returns "" or why it cannot be used."""
-        try:
-            r = self._http.get(META, headers={"Accept": "application/json"})
-            meta = r.json() if r.status_code == 200 and len(r.content) <= MAX_BYTES else None
-        except (httpx.HTTPError, ValueError) as exc:
-            return f"Robinhood's sign-in metadata could not be read ({type(exc).__name__})"
+        code, r = bounded(self._http, "GET", META, headers={"Accept": "application/json"})
+        meta = read_json(r) if r is not None and code == 200 else None
         if not isinstance(meta, dict):
-            return f"Robinhood's sign-in metadata was not served (HTTP {r.status_code})"
+            return f"Robinhood's sign-in metadata was not served (HTTP {code or 'no answer'})"
         want = {"authorize": "authorization_endpoint", "token": "token_endpoint", "register": "registration_endpoint"}
         got = {k: meta.get(v) for k, v in want.items()}
-        if not all(isinstance(v, str) and _ours(v) for v in got.values()):
+        if not all(_ours(v) for v in got.values()):
             return "Robinhood's sign-in metadata names an endpoint that is missing or not on robinhood.com: not used"
-        if "S256" not in (meta.get("code_challenge_methods_supported") or []):
+        methods = meta.get("code_challenge_methods_supported")
+        if not isinstance(methods, list) or "S256" not in methods:
             return "Robinhood's sign-in metadata no longer offers the PKCE method this client uses"
         self.endpoints = got
         return ""
@@ -106,17 +122,15 @@ class Wire:
             raise Refused("POST only to Robinhood's registration, token and agent endpoints")
         if url == RESOURCE:
             m = (body or {}).get("method")
-            tool = ((body or {}).get("params") or {}).get("name") if m == "tools/call" else None
+            params = (body or {}).get("params") if isinstance((body or {}).get("params"), dict) else {}
             if m not in ("initialize", "notifications/initialized", "tools/list", "tools/call") or (
-                    m == "tools/call" and not (isinstance(tool, str) and tool.startswith(READ_PREFIX))):
-                raise Refused("only the handshake, the tool list and read tools are ever sent to the agent endpoint")
-        try:
-            r = self._http.post(url, data=form, json=body if form is None else None, headers=headers)
-        except httpx.HTTPError as exc:
-            return 0, type(exc).__name__, None
-        if len(r.content) > MAX_BYTES:
-            return 413, None, None
-        return r.status_code, _decode(r), r.headers
+                    m == "tools/call" and (params.get("name") not in REVIEWED_READS or params.get("arguments") not in ({}, None))):
+                raise Refused("only the handshake, the tool list and the reviewed read tools, without arguments, are "
+                              "ever sent to the agent endpoint")
+        code, r = bounded(self._http, "POST", url, data=form, json=body if form is None else None, headers=headers)
+        if r is None:
+            return code, ("no answer" if code == 0 else None), None
+        return code, _decode(r), r.headers
 
     def close(self) -> None:
         self._http.close()
@@ -131,7 +145,7 @@ def _decode(r: httpx.Response) -> Any:
                     return json.loads(line[5:].strip())
             return None
         return r.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -249,25 +263,36 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
     if code != 200 or not isinstance(tools, list):
         return Status(NAME, CONNECTED, ENVIRONMENT, "signed in; the tool list was not served", "", None,
                       {"account identity": NOT_VERIFIED, "checked": f"tool list HTTP {code}"})
-    names = sorted(str(t.get("name")) for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str))[:200]
-    reads = [n for n in names if n.startswith(READ_PREFIX)]
-    writes = [n for n in names if not n.startswith(READ_PREFIX)]
-    no_args = [t["name"] for t in tools if isinstance(t, dict) and str(t.get("name", "")).startswith(READ_PREFIX)
-               and not ((t.get("inputSchema") or {}).get("required"))]
+    listed = [t for t in tools[:300] if isinstance(t, dict) and isinstance(t.get("name"), str) and re.fullmatch(TOOL_NAME, t["name"])]
+    odd = len(tools) - len(listed)                       # names that are not plain: counted, never shown or called
+    by_name = {t["name"]: t for t in listed}
+    names = sorted(by_name)
+
+    def marked_read_only(t: dict) -> bool:
+        a = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
+        schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
+        return a.get("readOnlyHint") is True and a.get("destructiveHint") is not True and not schema.get("required")
+    callable_now = [n for n in REVIEWED_READS if n in by_name and marked_read_only(by_name[n])]
     served = []
-    for k, name in enumerate(sorted(no_args)[:MAX_TOOL_CALLS]):
+    for k, name in enumerate(callable_now):
         c2, o2 = _rpc(wire, token, 10 + k, "tools/call", {"name": name, "arguments": {}})
-        if c2 == 200 and isinstance(o2, dict) and "result" in o2 and not (o2["result"] or {}).get("isError"):
+        res = o2.get("result") if isinstance(o2, dict) else None
+        if c2 == 200 and isinstance(res, dict) and res.get("isError") is not True:
             served.append(name)
+    reads = [n for n in names if n.startswith("get_")]
+    writes = [n for n in names if not n.startswith("get_")]
 
     def has(*words: str) -> list[str]:
         return [n for n in reads if any(w in n for w in words)]
     caps: dict[str, Any] = {
         "environment": "live: real account, beta interface (no paper environment)",
-        "orders": ("disabled here: " + (f"{len(writes)} non-read tool(s) exist on the endpoint and are never called "
-                                         f"(the request guard refuses them)" if writes else "the endpoint lists no non-read tool")),
-        "account identity": (f"yes: read tool(s) answered: {', '.join(served)}" if served else
-                             f"{NOT_VERIFIED}: no read tool without arguments answered"),
+        "orders": ("disabled here: only the reviewed read tools are ever called; " +
+                   (f"{len(writes)} other tool(s) exist on the endpoint and the request guard refuses them" if writes
+                    else "the endpoint lists no other tool")
+                   + "; the sign-in itself is not read-only (Robinhood offers one scope)"),
+        "account identity": (f"yes: reviewed read tool(s) answered: {', '.join(served)}" if served else
+                             f"signed in; {NOT_VERIFIED} beyond that: no reviewed tool is offered AND marked read-only "
+                             f"by the endpoint ({', '.join(n for n in REVIEWED_READS if n in by_name) or 'none'} listed)"),
         "positions and balances": (f"tool(s) offered: {', '.join(has('portfolio', 'position', 'balance', 'account'))}"
                                    if has("portfolio", "position", "balance", "account") else f"{UNAVAILABLE}: no such tool listed"),
         "market data": (f"tool(s) offered: {', '.join(has('quote'))} (freshness and entitlement not stated by the endpoint)"
@@ -276,7 +301,7 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
         "shortable / locate": (f"tool(s) offered: {', '.join(has('short', 'borrow', 'locate'))}" if has("short", "borrow", "locate")
                                else f"{UNAVAILABLE}: no short-availability or locate tool listed"),
         "sign-in": "renewed from the stored sign-in; its lifetime is not documented by Robinhood",
-        "tools listed": f"{len(reads)} read, {len(writes)} other",
+        "tools listed": f"{len(reads)} named get_*, {len(writes)} other" + (f", {odd} with an unreadable name" if odd else ""),
     }
     return Status(NAME, CONNECTED, ENVIRONMENT, st.detail if st.stage == CONNECTED else "signed in for this session only", "", None, caps)
 

@@ -129,11 +129,15 @@ def test_webull_disconnect_keeps_or_forgets_the_app_as_asked():
 META = {"authorization_endpoint": "https://robinhood.com/oauth", "token_endpoint": "https://api.robinhood.com/oauth2/token/",
         "registration_endpoint": "https://agent.robinhood.com/oauth/trading/register", "code_challenge_methods_supported": ["S256"],
         "grant_types_supported": ["authorization_code", "refresh_token"], "issuer": robinhood.RESOURCE}
-TOOLS = [{"name": "get_portfolio", "inputSchema": {"type": "object"}},
-         {"name": "get_equity_quotes", "inputSchema": {"type": "object", "required": ["symbols"]}},
-         {"name": "get_option_chains", "inputSchema": {"type": "object", "required": ["symbol"]}},
-         {"name": "get_option_positions", "inputSchema": {"type": "object"}},
-         {"name": "place_equity_order", "inputSchema": {"type": "object", "required": ["symbol"]}}]
+RO = {"readOnlyHint": True}
+TOOLS = [{"name": "get_portfolio", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "get_equity_quotes", "inputSchema": {"type": "object", "required": ["symbols"]}, "annotations": RO},
+         {"name": "get_option_chains", "inputSchema": {"type": "object", "required": ["symbol"]}, "annotations": RO},
+         {"name": "get_option_positions", "inputSchema": {"type": "object"}, "annotations": RO},
+         # a name that LOOKS like a read, marked read-only by the server, needing no argument: still never called
+         {"name": "get_and_cancel_open_orders", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "place_equity_order", "inputSchema": {"type": "object", "required": ["symbol"]}},
+         {"name": "\x1b[31mevil name", "inputSchema": "junk"}, "not a tool", {"name": 7}]
 
 
 class Robinhood:
@@ -219,12 +223,14 @@ def test_robinhood_verify_calls_read_tools_only_and_says_what_exists(sse, tmp_pa
     server = Robinhood(sse=sse)
     st = robinhood.verify(store, wire_for(server), now=NOW)
     caps = st.capabilities
-    assert st.stage == core.CONNECTED and caps["account identity"] == "yes: read tool(s) answered: get_option_positions, get_portfolio"
+    assert st.stage == core.CONNECTED and caps["account identity"] == "yes: reviewed read tool(s) answered: get_portfolio, get_option_positions"
     assert "get_equity_quotes" in caps["market data"] and "get_option_chains" in caps["options data"]
-    assert caps["shortable / locate"].startswith("unavailable") and caps["tools listed"] == "4 read, 1 other"
-    assert "1 non-read tool(s) exist on the endpoint and are never called" in caps["orders"]
+    assert caps["shortable / locate"].startswith("unavailable")
+    assert caps["tools listed"] == "5 named get_*, 1 other, 3 with an unreadable name"
+    assert "1 other tool(s) exist on the endpoint and the request guard refuses them" in caps["orders"]
+    assert "not read-only (Robinhood offers one scope)" in caps["orders"] and "\x1b" not in json.dumps(caps)
     called = [json.loads(b)["params"]["name"] for m, u, b in server.seen if u == robinhood.RESOURCE and json.loads(b)["method"] == "tools/call"]
-    assert called == ["get_option_positions", "get_portfolio"]                           # no argument-taking tool, no write
+    assert called == ["get_portfolio", "get_option_positions"]          # the reviewed names only: not the look-alike
     assert "555666777" not in json.dumps(caps) and "RA" * 30 not in json.dumps(caps)
     core.save_capabilities("robinhood", caps, tmp_path, NOW)
 
@@ -234,6 +240,9 @@ def test_the_robinhood_guard_refuses_a_trading_tool_and_any_other_address_before
     w = wire_for(server)
     assert w.discover() == ""
     for body in ({"method": "tools/call", "params": {"name": "place_equity_order", "arguments": {}}},
+                 {"method": "tools/call", "params": {"name": "get_and_cancel_open_orders", "arguments": {}}},   # a prefix is not trust
+                 {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"cancel": True}}},  # no arguments, ever
+                 {"method": "tools/call", "params": "get_portfolio"},
                  {"method": "tools/call", "params": {"name": "cancel_order"}}, {"method": "resources/write"}):
         with pytest.raises(robinhood.Refused):
             w.post(robinhood.RESOURCE, body=body)
@@ -290,3 +299,38 @@ def test_nothing_in_the_trading_path_imports_the_connection_package_and_it_has_n
     for forbidden in (".place(", ".cancel(", ".submit(", "/orders", "OpsStore", "reports/ops", "book_orders"):
         assert forbidden not in src, forbidden
     assert 'orders="none"' in (ROOT / "src/sgt/brokers/connect/webull.py").read_text()
+
+
+def test_a_reviewed_tool_the_endpoint_does_not_mark_read_only_is_not_called():
+    stored = {"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30}
+    server = Robinhood()
+    unmarked = [{**t, "annotations": {}} if isinstance(t, dict) else t for t in TOOLS]
+    destructive = [{**t, "annotations": {"readOnlyHint": True, "destructiveHint": True}} if isinstance(t, dict) else t for t in TOOLS]
+    for tools in (unmarked, destructive):
+        import sgt.brokers.connect.robinhood as rh
+
+        server = Robinhood()
+        globals()["TOOLS"], keep = tools, TOOLS
+        try:
+            st = rh.verify(MemorySecrets(stored), wire_for(server), now=NOW)
+        finally:
+            globals()["TOOLS"] = keep
+        assert st.stage == core.CONNECTED and "not verified beyond that" in st.capabilities["account identity"]
+        assert not [1 for m, u, b in server.seen if u == rh.RESOURCE and json.loads(b)["method"] == "tools/call"]
+
+
+@pytest.mark.parametrize("url,ok", [("https://robinhood.com/oauth", True), ("https://api.robinhood.com/oauth2/token/", True),
+                                    ("https://agent.robinhood.com:443/x", True), ("http://robinhood.com/oauth", False),
+                                    ("https://robinhood.com.evil.example/x", False), ("https://evilrobinhood.com/x", False),
+                                    ("https://evil.example\\@agent.robinhood.com/a", False), ("https://user@robinhood.com/x", False),
+                                    ("https://robinhood.com:8443/x", False), ("https://r\u043ebinhood.com/x", False),
+                                    ("https://robinhood.com/a b", False), (None, False), ("https://robinhood.com:x/", False)])
+def test_only_a_plainly_written_robinhood_address_is_ever_used(url, ok):
+    assert robinhood._ours(url) is ok
+
+
+def test_the_webull_module_sends_nothing_but_the_token_endpoints_through_the_generic_call():
+    c = factory_for(Webull())(app_key="a", app_secret="b", sandbox=False, orders="none")
+    for path in ("/trading/orders/preview", "/trading/orders/place", "/anything/else"):
+        with pytest.raises(PermissionError):
+            asyncio.run(webull._token_call(c, path, {}))

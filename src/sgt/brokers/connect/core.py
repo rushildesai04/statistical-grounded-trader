@@ -25,8 +25,6 @@ STAGES = (UNSUPPORTED, NEEDS_APP, NEEDS_LOGIN, CONNECTED, EXPIRED, REFUSED)
 TIMEOUT_S = 15.0
 MAX_BYTES = 2_000_000
 CAPS_DIR = Path("reports/brokers")       # capability records: no secret, no account number, no token
-# Words that mark a value as never to be shown, wherever it appears in an answer.
-SENSITIVE = ("token", "secret", "password", "authorization", "code", "key", "signature", "account", "hash", "ssn", "tax")
 UNAVAILABLE, NOT_VERIFIED = "unavailable", "not verified"
 
 
@@ -96,28 +94,33 @@ def clean_secret(raw: str, what: str) -> str:
     return v
 
 
-def mask(value: object) -> str:
-    """An identifier as it may be shown: its length and last two characters, never more."""
-    s = str(value or "")
-    return f"…{s[-2:]} ({len(s)} characters)" if len(s) >= 6 else "(hidden)"
+def printable(text: object, limit: int = 400) -> str:
+    """Text from a broker (or from anything a broker can influence) as it may reach a terminal or a record:
+    printable ASCII only, and bounded. Escape sequences and control characters never get through."""
+    return re.sub(r"[^\x20-\x7e]", "?", str(text))[:limit]
 
 
-def redact(x: Any, depth: int = 0) -> Any:
-    """An answer as it may be printed or stored: the SHAPE (field names, value types), with every value under a
-    sensitive name hidden and every long string replaced by its length. Numbers are replaced by their type."""
-    if depth > 6:
-        return "…"
-    if isinstance(x, dict):
-        return {str(k)[:60]: ("<hidden>" if any(w in str(k).lower() for w in SENSITIVE) and not isinstance(v, (dict, list))
-                              else redact(v, depth + 1)) for k, v in list(x.items())[:80]}
-    if isinstance(x, list):
-        return [redact(x[0], depth + 1), f"… {len(x)} item(s)"] if x else []
-    if isinstance(x, bool) or x is None:
-        return x
-    if isinstance(x, (int, float)):
-        return type(x).__name__
-    s = str(x)
-    return s if len(s) <= 24 and re.fullmatch(r"[A-Z_]+", s) else f"<text {len(s)}>"
+def read_json(r: httpx.Response) -> Any:
+    """The JSON of an answer already bounded in size, or None when it is not JSON or is nested beyond reason."""
+    try:
+        return r.json()
+    except (ValueError, RecursionError):
+        return None
+
+
+def bounded(http: httpx.Client, method: str, url: str, **kw) -> tuple[int, httpx.Response | None]:
+    """One request whose body is read as a stream and dropped once it passes MAX_BYTES (status 413), so a hostile
+    or broken answer is never all in memory. (0, None) when there was no answer. Redirects are not followed."""
+    try:
+        with http.stream(method, url, follow_redirects=False, **kw) as r:
+            raw = bytearray()
+            for chunk in r.iter_bytes():
+                raw += chunk
+                if len(raw) > MAX_BYTES:
+                    return 413, None
+            return r.status_code, httpx.Response(r.status_code, headers=r.headers, content=bytes(raw))
+    except httpx.HTTPError:
+        return 0, None
 
 
 class ReadOnlyHttp:
@@ -142,16 +145,13 @@ class ReadOnlyHttp:
     def _send(self, method: str, path: str, headers, *, params=None, data=None, json_body=None) -> tuple[int, Any]:
         if method not in ("GET", "POST"):
             raise PermissionError(f"{method} is never sent by a connection check")
-        try:
-            r = self._http.request(method, self.base + path, headers=headers, params=params, data=data, json=json_body)
-        except httpx.HTTPError as exc:
-            return 0, type(exc).__name__                # no answer: an outage, a timeout, DNS
-        if len(r.content) > MAX_BYTES:
-            return 413, None
-        try:
-            return r.status_code, r.json()
-        except ValueError:
-            return r.status_code, None
+        # the path is joined to the base as text: it must be a plain absolute path, so it can never name another host
+        if not re.fullmatch(r"/[A-Za-z0-9_\-./]*", path) or path.startswith("//") or ".." in path:
+            raise PermissionError("not a plain path under the broker's own address")
+        code, r = bounded(self._http, method, self.base + path, headers=headers, params=params, data=data, json=json_body)
+        if r is None:
+            return code, ("no answer" if code == 0 else None)
+        return code, read_json(r)
 
     def close(self) -> None:
         self._http.close()

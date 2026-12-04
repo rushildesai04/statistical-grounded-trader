@@ -14,6 +14,7 @@ callback, not a secret), ``schwab_refresh_token``, ``schwab_refresh_issued_at``,
 """
 from __future__ import annotations
 
+import contextlib
 import secrets as pysecrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -28,10 +29,12 @@ from sgt.brokers.connect.core import (
     NOT_VERIFIED,
     REFUSED,
     UNAVAILABLE,
+    KeychainSecrets,
     ReadOnlyHttp,
     Secrets,
     Status,
     clean_secret,
+    printable,
 )
 from sgt.brokers.schwab_auth import AUTHORIZE_PATH, REFRESH_TTL_DAYS, SCHWAB_BASE_URL, TOKEN_PATH, basic_auth_header
 
@@ -113,10 +116,30 @@ def exchange(http: ReadOnlyHttp, store: Secrets, code: str, redirect_uri: str, n
     if status_code != 200 or not isinstance(body, dict) or not body.get("refresh_token") or not body.get("access_token"):
         return f"Schwab's answer was not usable (HTTP {status_code}); nothing was stored"
     at = (now or datetime.now(timezone.utc)).isoformat()
-    store.put("schwab_refresh_token", str(body["refresh_token"]))
-    store.put("schwab_refresh_issued_at", at)
-    store.put("schwab_login_at", at)
+    with _refresh_lock():                # the same lock every Schwab refresh holds: a refresh in another process
+        store.put("schwab_refresh_token", str(body["refresh_token"]))        # cannot interleave with a new sign-in
+        store.put("schwab_refresh_issued_at", at)
+        store.put("schwab_login_at", at)
     return ""
+
+
+@contextlib.contextmanager
+def _refresh_lock():
+    """The cross-process lock of ``sgt.brokers.schwab_auth`` (same file), held while a new sign-in is stored."""
+    import fcntl
+    import os
+
+    from sgt.brokers.schwab_auth import _LOCK_FILENAME
+    from sgt.config import get_settings
+
+    folder = get_settings().data_dir
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, _LOCK_FILENAME), "w") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def connect(store: Secrets, http: ReadOnlyHttp, *, ask: Callable[[str], str], say: Callable[[str], None],
@@ -170,7 +193,10 @@ def _token(store: Secrets, client=None) -> tuple[str | None, str]:
     from sgt.core.interfaces import BrokerAuthError
 
     async def go() -> tuple[str | None, str]:
-        mgr = SchwabTokenManager(client=client, secret_get=lambda n, required=True: store.get(n), secret_set=store.put)
+        # The real keychain: the manager's own secret wiring (it also knows the file store of a headless host).
+        # Anything else (tests): the store handed in.
+        mgr = (SchwabTokenManager(client=client) if isinstance(store, KeychainSecrets) else
+               SchwabTokenManager(client=client, secret_get=lambda n, required=True: store.get(n), secret_set=store.put))
         try:
             return await mgr.access_token(), ""
         except BrokerAuthError as exc:
@@ -208,15 +234,15 @@ def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symb
     code, body = http.get("/trader/v1/accounts/accountNumbers", headers=h)
     n = len(body) if code == 200 and isinstance(body, list) else None
     # the last two digits only: enough for the owner to see it is the login they meant, never a number
-    ends = ", ".join(sorted("…" + str(a.get("accountNumber"))[-2:] for a in body if isinstance(a, dict) and a.get("accountNumber"))) \
-        if n else ""
-    caps["account identity"] = (f"yes: {n} account(s) linked to this sign-in" + (f", ending {ends}" if ends else "")
+    ends = ", ".join(sorted(printable(a.get("accountNumber"))[-2:] for a in body
+                            if isinstance(a, dict) and a.get("accountNumber"))) if n else ""
+    caps["account identity"] = (f"yes: {n} account(s) linked to this sign-in" + (f", ending in {ends}" if ends else "")
                                 + " (numbers not shown)") if n is not None else f"{UNAVAILABLE} (HTTP {code})"
     code, body = http.get("/trader/v1/accounts", headers=h, params={"fields": "positions"})
     if code == 200 and isinstance(body, list):
-        accts = [a.get("securitiesAccount") or {} for a in body if isinstance(a, dict)]
-        kinds = sorted({str(a.get("type")) for a in accts})
-        npos = sum(len(a.get("positions") or []) for a in accts)
+        accts = [a["securitiesAccount"] for a in body if isinstance(a, dict) and isinstance(a.get("securitiesAccount"), dict)]
+        kinds = sorted({printable(a.get("type"), 20) for a in accts})
+        npos = sum(len(a["positions"]) for a in accts if isinstance(a.get("positions"), list))
         caps["positions and balances"] = f"yes: {len(accts)} account(s), type {', '.join(kinds) or 'not given'}, {npos} position(s)"
         caps["account permissions"] = ("margin account present" if "MARGIN" in kinds else "cash account(s) only: no short selling"
                                        ) + "; option level and short approval are not given by this answer"
@@ -225,7 +251,8 @@ def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symb
     code, body = http.get("/marketdata/v1/quotes", headers=h, params={"symbols": symbol, "fields": "quote,reference"})
     q = (body or {}).get(symbol) if code == 200 and isinstance(body, dict) else None
     if isinstance(q, dict):
-        quote, ref = q.get("quote") or {}, q.get("reference") or {}
+        quote = q.get("quote") if isinstance(q.get("quote"), dict) else {}
+        ref = q.get("reference") if isinstance(q.get("reference"), dict) else {}
         ms = quote.get("quoteTime") or quote.get("tradeTime")
         age = f"{max(0.0, ((now or datetime.now(timezone.utc)).timestamp() - ms / 1000)):.0f} s old" if isinstance(ms, (int, float)) else "age not given"
         caps["market data"] = f"yes: quote served ({'real time' if q.get('realtime') else 'NOT marked real time'}; {age})"

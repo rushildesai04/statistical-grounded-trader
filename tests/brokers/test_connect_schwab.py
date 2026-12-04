@@ -193,9 +193,17 @@ def test_the_listener_gives_up_cleanly_and_reports_a_denial_and_knows_what_it_ca
     port = s.getsockname()[1]
     s.close()
     assert cb.wait_for_code(f"https://127.0.0.1:{port}/", "x", timeout_s=0.3, tls=False).reason.startswith("no sign-in arrived")
-    got = cb.wait_for_code(f"https://127.0.0.1:{port}/", "x", timeout_s=5, tls=False,
-                           on_ready=lambda: threading.Thread(target=get, args=(f"http://127.0.0.1:{port}/?error=access_denied",), daemon=True).start())
-    assert got.code is None and got.reason == "the broker reported: access_denied"
+    seen = {}
+
+    def denied():
+        def go():
+            # an "error" with no state, or with escape characters, from anything on this machine: not believed
+            seen["forged"] = get(f"http://127.0.0.1:{port}/?error=%1b%5b2J%1b%5b31mFAKE")
+            seen["real"] = get(f"http://127.0.0.1:{port}/?error=access_denied%1b%5b31m&state=x")
+        threading.Thread(target=go, daemon=True).start()
+    got = cb.wait_for_code(f"https://127.0.0.1:{port}/", "x", timeout_s=5, tls=False, on_ready=denied)
+    assert got.code is None and got.reason == "the broker reported: access_denied??31m" and got.refused == 1
+    assert seen["forged"][0] == 400 and "\x1b" not in got.reason
     for bad in ("https://127.0.0.1", "http://127.0.0.1:8182", "https://example.com:8182", "https://127.0.0.1:443"):
         assert cb.loopback_port(bad) is None
     assert cb.loopback_port("https://127.0.0.1:8182") == 8182
@@ -208,7 +216,7 @@ def test_verify_names_every_capability_and_sends_only_reads_and_one_token_reques
     st = schwab.verify(store, http_for(server), NOW, token_client=token_client(server))
     caps = st.capabilities
     assert st.stage == core.CONNECTED
-    assert caps["account identity"] == "yes: 1 account(s) linked to this sign-in, ending …78 (numbers not shown)"
+    assert caps["account identity"] == "yes: 1 account(s) linked to this sign-in, ending in 78 (numbers not shown)"
     assert caps["positions and balances"] == "yes: 1 account(s), type MARGIN, 1 position(s)"
     assert caps["market data"] == "yes: quote served (real time; 2 s old)"
     assert caps["shortable / locate"] == "fields present on a quote: isShortable, isHardToBorrow (a broker's flag, not a locate)"
@@ -279,18 +287,48 @@ def test_the_http_helper_cannot_send_anything_but_reads_and_a_token_request():
     assert sent == [] and h.get("/x")[0] == 200 and h.post_token("/v1/oauth/token", headers={})[0] == 200
 
 
-def test_redaction_hides_values_under_sensitive_names_and_the_capability_record_refuses_secrets(tmp_path):
-    seen = core.redact({"accountNumber": ACCOUNT, "hashValue": "H" * 64, "access_token": ACCESS, "type": "MARGIN",
-                        "cash": 1234.5, "note": "a long free text that says something", "positions": [{"symbol": "AAPL", "qty": 5}]})
-    assert seen == {"accountNumber": "<hidden>", "hashValue": "<hidden>", "access_token": "<hidden>", "type": "MARGIN",
-                    "cash": "float", "note": "<text 36>", "positions": [{"symbol": "AAPL", "qty": "int"}, "… 1 item(s)"]}     # a short upper-case code is not a secret
-    assert core.mask("123456789") == "…89 (9 characters)" and core.mask("12") == "(hidden)"
+def test_broker_text_is_made_printable_and_the_capability_record_refuses_secrets(tmp_path):
+    assert core.printable("ok \x1b[2J\x1b[31mRED\x07 caf\u00e9") == "ok ?[2J?[31mRED? caf?" and len(core.printable("x" * 999)) == 400
     for leak in ({"x": ACCESS}, {"x": f"account {ACCOUNT}"}):
         with pytest.raises(ValueError, match="looks like a credential or an account number"):
             core.save_capabilities("schwab", leak, tmp_path, NOW)
     assert not list(tmp_path.glob("*.json"))
     with pytest.raises(ValueError):
         core.clean_secret("", "x")
+
+
+def test_the_http_helper_refuses_a_path_that_could_name_another_host_and_drops_an_oversized_answer():
+    sent = []
+
+    def server(request):
+        sent.append(str(request.url))
+        return httpx.Response(200, content=b"x" * (core.MAX_BYTES + 5)) if request.url.path == "/big" else httpx.Response(200, json=[[[[1]]]])
+    h = ReadOnlyHttp("https://api.example", client=httpx.Client(transport=httpx.MockTransport(server)))
+    for bad in ("@evil.example/x", "//evil.example/x", "https://evil.example/x", "/a/../b", "x", "/a?b=1", "/a b"):
+        with pytest.raises(PermissionError):
+            h.get(bad)
+    assert sent == [] and h.get("/big") == (413, None) and h.get("/trader/v1/accounts")[0] == 200
+
+
+def test_answers_of_the_wrong_shape_never_crash_the_check():
+    """Hostile or broken bytes: every field is checked for its type before it is used."""
+    def weird(request):
+        path = request.url.path
+        if path == "/v1/oauth/token":
+            return httpx.Response(200, json={"access_token": ACCESS, "refresh_token": REFRESH, "expires_in": 1800})
+        if path == "/trader/v1/accounts/accountNumbers":
+            return httpx.Response(200, json=[1, "x", {"accountNumber": None}])
+        if path == "/trader/v1/accounts":
+            return httpx.Response(200, json=[{"securitiesAccount": "text"}, {"securitiesAccount": {"type": "\x1b[31mX", "positions": 7}}, 5])
+        if path == "/marketdata/v1/quotes":
+            return httpx.Response(200, json={"AAPL": {"quote": "none", "reference": [1], "realtime": "yes"}})
+        return httpx.Response(200, json=["not", "a", "chain"])
+    st = schwab.verify(signed_in(1), http_for(weird), NOW, token_client=token_client(weird))
+    caps = st.capabilities
+    assert st.stage == core.CONNECTED and caps["account identity"].startswith("yes: 3 account(s)")
+    assert "\x1b" not in json.dumps(caps) and caps["positions and balances"] == "yes: 1 account(s), type ?[31mX, 0 position(s)"
+    assert caps["market data"] == "yes: quote served (real time; age not given)" or "quote served" in caps["market data"]
+    assert caps["options data"].startswith("unavailable")
 
 
 def test_the_sign_in_survives_a_restart_and_a_rotated_token_is_kept_before_it_is_used():

@@ -90,7 +90,9 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     a = ap.parse_args(argv)
     store = store or KeychainSecrets()
     out = say or print
-    say = lambda text: out(scrub(str(text), store))                       # noqa: E731
+    # everything printed: stored secrets replaced, then printable characters only (a broker's text never reaches the
+    # terminal with an escape sequence in it), line by line
+    say = lambda text: out("\n".join(core.printable(line, 600) for line in scrub(str(text), store).split("\n")))  # noqa: E731
     ask = ask or getpass.getpass
     open_browser = open_browser or webbrowser.open
     now = datetime.now(timezone.utc)

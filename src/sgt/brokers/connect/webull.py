@@ -37,6 +37,7 @@ from sgt.brokers.connect.core import (
     Secrets,
     Status,
     clean_secret,
+    printable,
 )
 from sgt.brokers.webull_client import WebullClient
 from sgt.core.interfaces import BrokerAuthError, BrokerError, BrokerRejectedError, BrokerUnavailableError
@@ -44,11 +45,12 @@ from sgt.core.interfaces import BrokerAuthError, BrokerError, BrokerRejectedErro
 NAME = "webull"
 PORTAL = "https://developer.webull.com"
 P_CREATE, P_CHECK = "/auth/tokens/create", "/auth/tokens/check"
+TOKEN_CALLS = (P_CREATE, P_CHECK)       # the only paths this module sends through the client's generic ``call``
 POLL_S, APPROVE_S = 5.0, 300.0
 ENV = {False: "live", True: "sandbox (simulated; quotes 15 minutes delayed)"}
-APP_STEPS = (f"In Webull (web): your avatar -> Developer Console -> Access Credentials -> API Keys -> Apply for API "
-             f"Service (needs an opened Webull brokerage account; review takes 1 to 2 business days). When approved, "
-             f"Generate Key: the key and secret are shown ONCE. Then run: broker_setup.py connect webull")
+APP_STEPS = ("In Webull (web): your avatar -> Developer Console -> Access Credentials -> API Keys -> Apply for API "
+             "Service (needs an opened Webull brokerage account; review takes 1 to 2 business days). When approved, "
+             "Generate Key: the key and secret are shown ONCE. Then run: broker_setup.py connect webull")
 SANDBOX_STEPS = ("In the Developer Console switch to paperTrade -> Apply for OpenAPI for PaperTrade (approved in a "
                  "few minutes), generate its key. Then run: broker_setup.py connect webull --sandbox")
 Factory = Callable[..., WebullClient]
@@ -109,13 +111,13 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
         c = _client(store, False, factory, token=None)
         try:
             try:
-                tok = await c.call("POST", P_CREATE, body={"token": store.get("webull_access_token")} if store.get("webull_access_token") else {})
+                tok = await _token_call(c, P_CREATE, body={"token": store.get("webull_access_token")} if store.get("webull_access_token") else {})
             except BrokerAuthError:
                 say("Webull refused the app key or secret (HTTP 401/403). Nothing more was stored. If they were typed "
                     "wrongly: broker_setup.py disconnect webull --forget-app, then connect again.")
                 return False
             except BrokerRejectedError as exc:
-                say(f"Webull did not create a token ({str(exc)[-60:]}). If verification is switched off for your "
+                say(f"Webull did not create a token ({printable(str(exc)[-60:])}). If verification is switched off for your "
                     "app no token is needed: run broker_setup.py verify webull.")
                 return False
             except BrokerError as exc:
@@ -131,7 +133,7 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
                 await sleep(POLL_S)
                 waited += POLL_S
                 try:
-                    got = await c.call("POST", P_CHECK, body={"token": tok["token"]})
+                    got = await _token_call(c, P_CHECK, body={"token": tok["token"]})
                 except BrokerUnavailableError:
                     continue                             # a blip while waiting is not a refusal
                 except BrokerError:
@@ -141,7 +143,7 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
                 if tok["status"] in ("EXPIRED", "INVALID"):
                     break
             if tok["status"] != "NORMAL":
-                say(f"The token was not approved (Webull says: {str(tok['status'])[:20]}). Nothing was stored. Run "
+                say(f"The token was not approved (Webull says: {printable(tok['status'], 20)}). Nothing was stored. Run "
                     "connect again and approve it in the app within 5 minutes.")
                 return False
             store.put("webull_access_token", str(tok["token"]))
@@ -151,6 +153,13 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
         finally:
             await c.close()
     return asyncio.run(go())
+
+
+async def _token_call(c: WebullClient, path: str, body: dict) -> Any:
+    """The client's own guard refuses only the order paths. This module is stricter: the token endpoints, nothing else."""
+    if path not in TOKEN_CALLS:
+        raise PermissionError("only the two token endpoints are ever sent through the generic call")
+    return await c.call("POST", path, body=body)
 
 
 def _first_account(accounts: Any) -> str | None:
@@ -181,7 +190,7 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
                               "Webull refused the key, the signature or the token (HTTP 401/403)",
                               f"Run: broker_setup.py connect webull{' --sandbox' if sandbox else ''}", st.expires_at)
             except BrokerUnavailableError as exc:
-                return Status(NAME, st.stage, ENV[sandbox], f"could not be verified now: {str(exc)[-40:]}",
+                return Status(NAME, st.stage, ENV[sandbox], f"could not be verified now: {printable(str(exc)[-40:])}",
                               "Try again later: broker_setup.py verify webull", st.expires_at, {"checked": NOT_VERIFIED})
             acct = _first_account(accounts)
             n = len(accounts) if isinstance(accounts, list) else len((accounts or {}).get("data") or []) if isinstance(accounts, dict) else 0
@@ -197,7 +206,7 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
                     caps[name] = f"{UNAVAILABLE}: refused (HTTP 401/403)" + (
                         "; stock quotes need the Nasdaq Basic non-display subscription for OpenAPI" if name == "market data" else "")
                 except BrokerRejectedError as exc:
-                    caps[name] = f"{UNAVAILABLE}: {str(exc)[-50:]}" + (
+                    caps[name] = f"{UNAVAILABLE}: {printable(str(exc)[-50:])}" + (
                         "; stock quotes need the Nasdaq Basic non-display subscription for OpenAPI" if name == "market data" else "")
                 except BrokerUnavailableError:
                     caps[name] = NOT_VERIFIED + " (rate limit or outage)"

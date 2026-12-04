@@ -16,12 +16,13 @@ Rules:
 from __future__ import annotations
 
 import hmac
+import re
 import ssl
 import subprocess
 import tempfile
 import threading
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -83,6 +84,8 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
     done = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10                                    # an idle connection is dropped; it cannot hold the listener
+
         def log_message(self, *a):                      # nothing about a request is written anywhere
             pass
 
@@ -100,14 +103,17 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
             code, back, err = (q.get(k, [None])[0] for k in ("code", "state", "error"))
             if (u.path or "/") != path:
                 return self._say(404, b"Not found.")
-            if err:
-                got.reason = f"the broker reported: {str(err)[:60]}"
-                done.set()
-                return self._say(200, NO_PAGE)
-            wrong_state = (back is None and require_state) or (back is not None and not hmac.compare_digest(back, state))
-            if not code or wrong_state:
+            try:
+                wrong_state = (back is None and require_state) or (back is not None and not hmac.compare_digest(back, state))
+            except TypeError:                           # a state that is not plain text is not ours
+                wrong_state = True
+            if wrong_state or not (code or err):        # nothing is believed, not even an error, without our state
                 got.refused += 1
                 return self._say(400, NO_PAGE)
+            if err:
+                got.reason = "the broker reported: " + re.sub(r"[^a-zA-Z0-9_ .-]", "?", str(err))[:60]
+                done.set()
+                return self._say(200, NO_PAGE)
             if got.code is not None:
                 if hmac.compare_digest(code, got.code):
                     got.duplicates += 1
@@ -119,7 +125,8 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
             return self._say(200, OK_PAGE)
 
     try:
-        server = HTTPServer((LOOPBACK, port), Handler)
+        server = ThreadingHTTPServer((LOOPBACK, port), Handler)
+        server.daemon_threads = True
     except OSError as exc:
         return Result(None, f"port {port} on this machine is in use ({type(exc).__name__})")
     with tempfile.TemporaryDirectory() as tmp:
@@ -128,7 +135,9 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
                 key, crt = make_cert(Path(tmp))
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 ctx.load_cert_chain(str(crt), str(key))
-                server.socket = ctx.wrap_socket(server.socket, server_side=True)
+                # the handshake runs in the request's own thread, not in accept(): a connection that never speaks
+                # cannot stall the listener
+                server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
             server.timeout = 0.5
             stop = threading.Event()
 
