@@ -1,0 +1,313 @@
+"""Robinhood: the one official interface to a stock and options account, its agent endpoint (beta).
+
+What is official, as read on Robinhood's own pages and endpoint on 2026-12-04:
+- No REST API for an individual's stock or options account exists. Robinhood says of third parties: "We don't allow
+  trading APIs to be linked to your Robinhood account without written authorization from Robinhood." Unofficial
+  libraries that script the app's private interface are not used here, at all.
+- A Crypto Trading API exists (keys made in a credentials portal, actions chosen per key). It covers crypto only and
+  is not built here: this system holds no crypto.
+- Since 2026-05-27 Robinhood publishes "Agentic Trading" (beta): an endpoint at ``RESOURCE`` that speaks the open
+  Model Context Protocol. Its published metadata (fetched without credentials) names a standard sign-in: OAuth 2
+  authorization code with PKCE for a public client (no secret), open client registration, and a refresh grant.
+  Robinhood's pages say it can read "all accounts, positions, balances, and transaction history" and that an agent
+  "can only place trades in your Robinhood Agentic account".
+
+What is NOT documented, and is therefore said, not assumed: whether a self-written program (not an AI assistant) is
+an intended client; how long tokens live; whether a read-only grant exists. The owner must have switched Agentic
+Trading on in their own Robinhood account (their agreement, their act) before a sign-in can succeed.
+
+What this module does with it: registers itself as a public client, runs the sign-in in the owner's browser,
+keeps the refresh token in the keychain, and then asks the endpoint which tools it offers. It CALLS only tools on a
+short list of exact names reviewed here (``REVIEWED_READS``), and only when the endpoint itself marks the tool
+read-only and not destructive and the tool needs no argument. The server chooses its tool names, so a name alone is
+never trusted (security review 2026-12-04: a tool named ``get_and_cancel_...`` would have passed a prefix test).
+Every other tool is counted as present and never called; the request guard refuses it before it is sent.
+
+The grant is not read-only: the endpoint offers one scope (``internal``), so the stored sign-in could trade in the
+Agentic account if other code used it. Nothing in this repository does; "read-only" here is this module's guard.
+
+Stored: ``robinhood_client_id``, ``robinhood_redirect_uri`` (not secrets), ``robinhood_refresh_token``,
+``robinhood_token_issued_at``.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import secrets as pysecrets
+from datetime import datetime, timezone
+from typing import Any, Callable
+from urllib.parse import urlencode, urlparse
+
+import httpx
+
+from sgt.brokers.connect import callback as cb
+from sgt.brokers.connect.core import (
+    CONNECTED,
+    NEEDS_LOGIN,
+    NOT_VERIFIED,
+    REFUSED,
+    TIMEOUT_S,
+    UNAVAILABLE,
+    Secrets,
+    Status,
+    bounded,
+    read_json,
+)
+
+NAME = "robinhood"
+RESOURCE = "https://agent.robinhood.com/mcp/trading"
+META = "https://agent.robinhood.com/.well-known/oauth-authorization-server"
+HOSTS = ("robinhood.com",)                      # every endpoint the metadata names must be on this domain, over https
+ENVIRONMENT = "live (Robinhood has no paper environment); beta interface"
+# Exact names, each read on Robinhood's own page as a read of the account, each called with no argument. Adding a
+# name is a reviewed change.
+REVIEWED_READS = ("get_portfolio", "get_option_positions")
+TOOL_NAME = r"[a-z0-9_]{1,64}"
+CLIENT_NAME = "personal account connectivity check"
+NEXT = ("Switch on Agentic Trading in your Robinhood account if you have not (Robinhood's own terms; your decision), "
+        "then run: broker_setup.py connect robinhood")
+ROTATING = ("robinhood_refresh_token", "robinhood_token_issued_at")
+
+
+class Refused(RuntimeError):
+    """This module will not send that request."""
+
+
+def _ours(url: object) -> bool:
+    """An https address on robinhood.com, written plainly: no user part, no backslash, no port but 443, ASCII only
+    (a browser and this parser must agree on the host)."""
+    if not isinstance(url, str) or not url.isascii() or "\\" in url or "@" in url or any(c.isspace() for c in url):
+        return False
+    try:
+        u = urlparse(url)
+        port = u.port
+    except ValueError:
+        return False
+    return (u.scheme == "https" and bool(u.hostname) and port in (None, 443)
+            and any(u.hostname == h or u.hostname.endswith("." + h) for h in HOSTS))
+
+
+class Wire:
+    """Every request this module sends. GET for the metadata; POST only to the registration endpoint, the token
+    endpoint and the agent endpoint; on the agent endpoint only the protocol's handshake, the tool list, and a call
+    to a tool whose name starts with ``get_``. Anything else raises before it is sent."""
+
+    def __init__(self, client: httpx.Client | None = None) -> None:
+        self._http = client or httpx.Client(timeout=TIMEOUT_S)
+        self.endpoints: dict[str, str] = {}
+        self.session: str | None = None
+
+    def discover(self) -> str:
+        """Read the published sign-in metadata. Returns "" or why it cannot be used."""
+        code, r = bounded(self._http, "GET", META, headers={"Accept": "application/json"})
+        meta = read_json(r) if r is not None and code == 200 else None
+        if not isinstance(meta, dict):
+            return f"Robinhood's sign-in metadata was not served (HTTP {code or 'no answer'})"
+        want = {"authorize": "authorization_endpoint", "token": "token_endpoint", "register": "registration_endpoint"}
+        got = {k: meta.get(v) for k, v in want.items()}
+        if not all(_ours(v) for v in got.values()):
+            return "Robinhood's sign-in metadata names an endpoint that is missing or not on robinhood.com: not used"
+        methods = meta.get("code_challenge_methods_supported")
+        if not isinstance(methods, list) or "S256" not in methods:
+            return "Robinhood's sign-in metadata no longer offers the PKCE method this client uses"
+        self.endpoints = got
+        return ""
+
+    def post(self, url: str, *, form: dict[str, str] | None = None, body: dict | None = None,
+             headers: dict[str, str] | None = None) -> tuple[int, Any, httpx.Headers | None]:
+        allowed = {self.endpoints.get("token"), self.endpoints.get("register"), RESOURCE}
+        if url not in allowed or not _ours(url):
+            raise Refused("POST only to Robinhood's registration, token and agent endpoints")
+        if url == RESOURCE:
+            m = (body or {}).get("method")
+            params = (body or {}).get("params") if isinstance((body or {}).get("params"), dict) else {}
+            if m not in ("initialize", "notifications/initialized", "tools/list", "tools/call") or (
+                    m == "tools/call" and (params.get("name") not in REVIEWED_READS or params.get("arguments") not in ({}, None))):
+                raise Refused("only the handshake, the tool list and the reviewed read tools, without arguments, are "
+                              "ever sent to the agent endpoint")
+        code, r = bounded(self._http, "POST", url, data=form, json=body if form is None else None, headers=headers)
+        if r is None:
+            return code, ("no answer" if code == 0 else None), None
+        return code, _decode(r), r.headers
+
+    def close(self) -> None:
+        self._http.close()
+
+
+def _decode(r: httpx.Response) -> Any:
+    """JSON, or the first JSON ``data:`` line of an event stream (the protocol may answer either way)."""
+    try:
+        if "text/event-stream" in r.headers.get("content-type", ""):
+            for line in r.text.splitlines():
+                if line.startswith("data:"):
+                    return json.loads(line[5:].strip())
+            return None
+        return r.json()
+    except (ValueError, RecursionError):
+        return None
+
+
+def status(store: Secrets, now: datetime | None = None) -> Status:
+    if not store.get("robinhood_refresh_token"):
+        return Status(NAME, NEEDS_LOGIN, ENVIRONMENT, "no sign-in is stored", NEXT)
+    return Status(NAME, CONNECTED, ENVIRONMENT,
+                  f"signed in {str(store.get('robinhood_token_issued_at') or '')[:10]}; how long Robinhood keeps this "
+                  f"sign-in valid is not documented (verify shows whether it still is)", "")
+
+
+def challenge(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+def connect(store: Secrets, wire: Wire, *, say: Callable[[str], None], open_browser: Callable[[str], Any],
+            wait=cb.wait_for_code, port: Callable[[], int] = cb.free_port, now: datetime | None = None) -> str | None:
+    """Register (once), sign in in the browser, exchange the code. Returns the access token for the verification
+    that follows (kept in memory only), or None. The refresh token, when Robinhood issues one, goes to the keychain."""
+    why = wire.discover()
+    if why:
+        say(why + ".")
+        return None
+    redirect = store.get("robinhood_redirect_uri")
+    if not store.get("robinhood_client_id") or not redirect:
+        redirect = f"http://127.0.0.1:{port()}/callback"
+        code, body, _h = wire.post(wire.endpoints["register"], body={
+            "client_name": CLIENT_NAME, "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"], "token_endpoint_auth_method": "none"})
+        if code not in (200, 201) or not isinstance(body, dict) or not isinstance(body.get("client_id"), str):
+            say(f"Robinhood did not register this client (HTTP {code}). Nothing was stored. The interface is in beta: "
+                f"it may not accept a client of this kind.")
+            return None
+        store.put("robinhood_client_id", body["client_id"])
+        store.put("robinhood_redirect_uri", redirect)
+    verifier, state = pysecrets.token_urlsafe(64), pysecrets.token_urlsafe(24)
+    url = wire.endpoints["authorize"] + "?" + urlencode({
+        "response_type": "code", "client_id": store.get("robinhood_client_id"), "redirect_uri": redirect,
+        "code_challenge": challenge(verifier), "code_challenge_method": "S256", "state": state, "scope": "internal",
+        "resource": RESOURCE})
+    say("Opening Robinhood's sign-in page. Approve there; your browser is then sent back to this machine.")
+    got = wait(redirect, state, on_ready=lambda: open_browser(url))
+    if got.code is None:
+        say(f"No sign-in was received: {got.reason}. Nothing was stored.")
+        return None
+    code, body, _h = wire.post(wire.endpoints["token"], form={
+        "grant_type": "authorization_code", "code": got.code, "redirect_uri": redirect,
+        "client_id": store.get("robinhood_client_id"), "code_verifier": verifier, "resource": RESOURCE})
+    if code != 200 or not isinstance(body, dict) or not body.get("access_token"):
+        say(f"Robinhood did not complete the sign-in (HTTP {code}). Nothing was stored.")
+        return None
+    if body.get("refresh_token"):
+        store.put("robinhood_refresh_token", str(body["refresh_token"]))
+        store.put("robinhood_token_issued_at", (now or datetime.now(timezone.utc)).isoformat())
+        say("Signed in. The sign-in is kept in the keychain (not shown). Verifying next.")
+    else:
+        say("Signed in for this session only: Robinhood issued no renewable sign-in, so nothing was stored. "
+            "Verifying now.")
+    return str(body["access_token"])
+
+
+def _access(store: Secrets, wire: Wire) -> tuple[str | None, str]:
+    why = wire.endpoints and "" or wire.discover()
+    if why:
+        return None, why
+    code, body, _h = wire.post(wire.endpoints["token"], form={
+        "grant_type": "refresh_token", "refresh_token": store.get("robinhood_refresh_token") or "",
+        "client_id": store.get("robinhood_client_id") or "", "resource": RESOURCE})
+    if code == 0 or code == 429 or code >= 500:
+        return None, f"Robinhood is not available right now ({body if code == 0 else 'HTTP ' + str(code)})"
+    if code != 200 or not isinstance(body, dict) or not body.get("access_token"):
+        return None, f"refused (HTTP {code})"
+    if body.get("refresh_token") and body["refresh_token"] != store.get("robinhood_refresh_token"):
+        store.put("robinhood_refresh_token", str(body["refresh_token"]))          # rotated: the new one is kept first
+    return str(body["access_token"]), ""
+
+
+def _rpc(wire: Wire, token: str, n: int, method: str, params: dict | None = None) -> tuple[int, Any]:
+    h = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    if wire.session:
+        h["Mcp-Session-Id"] = wire.session
+    body: dict[str, Any] = {"jsonrpc": "2.0", "method": method, **({"params": params} if params is not None else {})}
+    if not method.startswith("notifications/"):
+        body["id"] = n
+    code, out, headers = wire.post(RESOURCE, body=body, headers=h)
+    if headers is not None and headers.get("mcp-session-id"):
+        wire.session = headers["mcp-session-id"]
+    return code, out
+
+
+def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime | None = None) -> Status:
+    """Ask the endpoint what it offers and call read tools only. ``token``: the one a sign-in just returned."""
+    st = status(store, now)
+    if token is None:
+        if st.stage != CONNECTED:
+            return st
+        token, why = _access(store, wire)
+        if token is None:
+            if why.startswith("refused"):
+                return Status(NAME, REFUSED, ENVIRONMENT, f"Robinhood rejected the stored sign-in: {why}. It expired or "
+                              "was withdrawn", "Run: broker_setup.py connect robinhood")
+            return Status(NAME, st.stage, ENVIRONMENT, f"could not be verified now: {why}",
+                          "Try again later: broker_setup.py verify robinhood", None, {"checked": NOT_VERIFIED})
+    code, out = _rpc(wire, token, 1, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                                    "clientInfo": {"name": CLIENT_NAME, "version": "1"}})
+    if code in (401, 403):
+        return Status(NAME, REFUSED, ENVIRONMENT, f"the agent endpoint refused the sign-in (HTTP {code})",
+                      "Run: broker_setup.py connect robinhood")
+    if code != 200:
+        return Status(NAME, st.stage, ENVIRONMENT, f"the agent endpoint did not answer the handshake (HTTP {code})",
+                      "Try again later: broker_setup.py verify robinhood", None, {"checked": NOT_VERIFIED})
+    _rpc(wire, token, 0, "notifications/initialized")
+    code, out = _rpc(wire, token, 2, "tools/list")
+    tools = ((out or {}).get("result") or {}).get("tools") if isinstance(out, dict) else None
+    if code != 200 or not isinstance(tools, list):
+        return Status(NAME, CONNECTED, ENVIRONMENT, "signed in; the tool list was not served", "", None,
+                      {"account identity": NOT_VERIFIED, "checked": f"tool list HTTP {code}"})
+    listed = [t for t in tools[:300] if isinstance(t, dict) and isinstance(t.get("name"), str) and re.fullmatch(TOOL_NAME, t["name"])]
+    odd = len(tools) - len(listed)                       # names that are not plain: counted, never shown or called
+    by_name = {t["name"]: t for t in listed}
+    names = sorted(by_name)
+
+    def marked_read_only(t: dict) -> bool:
+        a = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
+        schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
+        return a.get("readOnlyHint") is True and a.get("destructiveHint") is not True and not schema.get("required")
+    callable_now = [n for n in REVIEWED_READS if n in by_name and marked_read_only(by_name[n])]
+    served = []
+    for k, name in enumerate(callable_now):
+        c2, o2 = _rpc(wire, token, 10 + k, "tools/call", {"name": name, "arguments": {}})
+        res = o2.get("result") if isinstance(o2, dict) else None
+        if c2 == 200 and isinstance(res, dict) and res.get("isError") is not True:
+            served.append(name)
+    reads = [n for n in names if n.startswith("get_")]
+    writes = [n for n in names if not n.startswith("get_")]
+
+    def has(*words: str) -> list[str]:
+        return [n for n in reads if any(w in n for w in words)]
+    caps: dict[str, Any] = {
+        "environment": "live: real account, beta interface (no paper environment)",
+        "orders": ("disabled here: only the reviewed read tools are ever called; " +
+                   (f"{len(writes)} other tool(s) exist on the endpoint and the request guard refuses them" if writes
+                    else "the endpoint lists no other tool")
+                   + "; the sign-in itself is not read-only (Robinhood offers one scope)"),
+        "account identity": (f"yes: reviewed read tool(s) answered: {', '.join(served)}" if served else
+                             f"signed in; {NOT_VERIFIED} beyond that: no reviewed tool is offered AND marked read-only "
+                             f"by the endpoint ({', '.join(n for n in REVIEWED_READS if n in by_name) or 'none'} listed)"),
+        "positions and balances": (f"tool(s) offered: {', '.join(has('portfolio', 'position', 'balance', 'account'))}"
+                                   if has("portfolio", "position", "balance", "account") else f"{UNAVAILABLE}: no such tool listed"),
+        "market data": (f"tool(s) offered: {', '.join(has('quote'))} (freshness and entitlement not stated by the endpoint)"
+                        if has("quote") else f"{UNAVAILABLE}: no quote tool listed"),
+        "options data": (f"tool(s) offered: {', '.join(has('option'))}" if has("option") else f"{UNAVAILABLE}: no option tool listed"),
+        "shortable / locate": (f"tool(s) offered: {', '.join(has('short', 'borrow', 'locate'))}" if has("short", "borrow", "locate")
+                               else f"{UNAVAILABLE}: no short-availability or locate tool listed"),
+        "sign-in": "renewed from the stored sign-in; its lifetime is not documented by Robinhood",
+        "tools listed": f"{len(reads)} named get_*, {len(writes)} other" + (f", {odd} with an unreadable name" if odd else ""),
+    }
+    return Status(NAME, CONNECTED, ENVIRONMENT, st.detail if st.stage == CONNECTED else "signed in for this session only", "", None, caps)
+
+
+def disconnect(store: Secrets, forget_app: bool = False) -> str:
+    for n in ROTATING + (("robinhood_client_id", "robinhood_redirect_uri") if forget_app else ()):
+        store.delete(n)
+    return ("Robinhood: the stored sign-in was deleted from this machine. To withdraw access at Robinhood itself, "
+            "remove the connected agent in your Robinhood account's Agentic Trading settings.")

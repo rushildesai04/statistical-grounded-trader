@@ -1,0 +1,336 @@
+"""Broker connections, Webull and Robinhood, the one command, and the isolation of the whole package (2026-12-04)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+
+from sgt.brokers.connect import callback as cb
+from sgt.brokers.connect import core, robinhood, webull
+from sgt.brokers.connect.core import MemorySecrets
+from sgt.brokers.webull_client import PROD_HOST, SANDBOX_HOST, WebullClient
+
+ROOT = Path(__file__).resolve().parents[2]
+NOW = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)
+KEYS = {"webull_app_key": "WK" * 16, "webull_app_secret": "WS" * 16}
+SANDBOX_KEYS = {"webull_sandbox_app_key": "PK" * 16, "webull_sandbox_app_secret": "PS" * 16}
+TOKEN = "T" * 48
+
+
+class Webull:
+    """Webull's side: which host was asked, with which key, and a script for the token's status."""
+
+    def __init__(self, statuses=("PENDING", "NORMAL"), auth=200, snapshot=200, reads=200):
+        self.statuses, self.auth, self.snap, self.reads, self.seen = list(statuses), auth, snapshot, reads, []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append((request.method, request.url.host, request.url.path, request.headers.get("x-app-key"),
+                          request.headers.get("x-access-token")))
+        if self.auth != 200:
+            return httpx.Response(self.auth, json={})
+        path = request.url.path
+        if path in (webull.P_CREATE, webull.P_CHECK):
+            return httpx.Response(200, json={"token": TOKEN, "expires": 1797000000000, "status": self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]})
+        if request.method != "GET":
+            return httpx.Response(405)
+        if path == "/market-data/stocks/snapshots/list":
+            return httpx.Response(self.snap, json=[{"symbol": "AAPL"}] if self.snap == 200 else {"message": "no subscription"})
+        if self.reads != 200:
+            return httpx.Response(self.reads, json={})
+        if path == "/trading/accounts/list":
+            return httpx.Response(200, json=[{"account_id": "ACC123456789"}])
+        return httpx.Response(200, json={"ok": True})
+
+
+def factory_for(server):
+    def make(**kw):
+        return WebullClient(**kw, http_client=httpx.AsyncClient(transport=httpx.MockTransport(server)))
+    return make
+
+
+async def no_sleep(_s):
+    return None
+
+
+def test_webull_stages_and_the_token_is_stored_only_when_webull_marks_it_normal():
+    assert webull.status(MemorySecrets(), NOW).stage == core.NEEDS_APP
+    assert "one of the two" in webull.status(MemorySecrets({"webull_app_key": "x" * 8}), NOW).detail
+    assert webull.status(MemorySecrets(KEYS), NOW).stage == core.NEEDS_LOGIN
+    store, server, said, typed = MemorySecrets(), Webull(("PENDING", "PENDING", "NORMAL")), [], ["WK" * 16, "WS" * 16]
+    ok = webull.connect(store, ask=lambda p: typed.pop(0), say=said.append, factory=factory_for(server), sleep=no_sleep)
+    assert ok and store.get("webull_access_token") == TOKEN and store.get("webull_token_expires") == "1797000000000"
+    assert [p for _m, _h, p, _k, _t in server.seen] == [webull.P_CREATE, webull.P_CHECK, webull.P_CHECK]
+    assert all(h == PROD_HOST for _m, h, _p, _k, _t in server.seen)
+    text = " ".join(said)
+    assert "approve the API token request" in text and TOKEN not in text and "WS" * 16 not in text
+    assert webull.status(store, NOW).stage == core.CONNECTED
+    late = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    assert webull.status(MemorySecrets({**KEYS, "webull_access_token": TOKEN, "webull_token_expires": "1797000000000"}), late).stage == core.EXPIRED
+
+
+@pytest.mark.parametrize("statuses,words", [(("PENDING", "EXPIRED"), "was not approved (Webull says: EXPIRED)"),
+                                            (("PENDING",), "was not approved (Webull says: PENDING)")])
+def test_a_token_nobody_approved_is_not_stored(statuses, words):
+    store, said = MemorySecrets(KEYS), []
+    ok = webull.connect(store, ask=lambda p: "", say=said.append, factory=factory_for(Webull(statuses)), sleep=no_sleep, approve_s=15)
+    assert not ok and store.get("webull_access_token") is None and words in " ".join(said)
+
+
+def test_wrong_keys_and_an_outage_are_told_apart_and_store_nothing_more():
+    store, said = MemorySecrets(KEYS), []
+    assert not webull.connect(store, ask=lambda p: "", say=said.append, factory=factory_for(Webull(auth=401)), sleep=no_sleep)
+    assert "refused the app key or secret" in said[-1] and store.get("webull_access_token") is None
+    assert not webull.connect(store, ask=lambda p: "", say=said.append, factory=factory_for(Webull(auth=503)), sleep=no_sleep)
+    assert "not reachable right now" in said[-1]
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(auth=429)))
+    assert st.stage == core.CONNECTED and st.capabilities == {"checked": "not verified"}          # a rate limit is not a refusal
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(auth=401)))
+    assert st.stage == core.REFUSED and "connect webull" in st.next_action                        # revoked or reset key
+
+
+def test_webull_verify_is_read_only_names_what_is_missing_and_never_mixes_sandbox_and_live_keys():
+    store = MemorySecrets({**KEYS, **SANDBOX_KEYS, "webull_access_token": TOKEN})
+    live = Webull(snapshot=403)
+    st = webull.verify(store, NOW, factory=factory_for(live))
+    assert st.stage == core.CONNECTED and st.environment == "live"
+    assert st.capabilities["account identity"] == "yes: 1 account(s) answered (ids not shown)"
+    assert st.capabilities["positions and balances"] == "yes: balance and positions served"
+    assert st.capabilities["market data"].startswith("unavailable: refused") and "Nasdaq Basic" in st.capabilities["market data"]
+    assert st.capabilities["shortable / locate"].startswith("unavailable") and "refuses place, replace and cancel" in st.capabilities["orders"]
+    assert all(m == "GET" and h == PROD_HOST and k == "WK" * 16 and t == TOKEN for m, h, _p, k, t in live.seen)
+    paper = Webull()
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(paper))
+    assert st.environment.startswith("sandbox") and "15 minutes delayed" in st.capabilities["market data"]
+    assert all(h == SANDBOX_HOST and k == "PK" * 16 and t is None for _m, h, _p, k, t in paper.seen)   # never the live key or token
+    assert "ACC123456789" not in json.dumps(st.capabilities)
+    c = factory_for(Webull())(app_key="a", app_secret="b", sandbox=False, orders="none")
+    with pytest.raises(Exception, match="switched off"):
+        asyncio.run(c.call("POST", "/trading/orders/place", body={}))
+
+
+def test_webull_disconnect_keeps_or_forgets_the_app_as_asked():
+    store = MemorySecrets({**KEYS, **SANDBOX_KEYS, "webull_access_token": TOKEN, "webull_token_expires": "1"})
+    webull.disconnect(store)
+    assert set(store.values) == set(KEYS) | set(SANDBOX_KEYS)
+    webull.disconnect(store, sandbox=True)
+    assert set(store.values) == set(KEYS)
+    webull.disconnect(store, forget_app=True)
+    assert store.values == {}
+
+
+# --- Robinhood: the published agent endpoint ---------------------------------------------------------------------------
+
+META = {"authorization_endpoint": "https://robinhood.com/oauth", "token_endpoint": "https://api.robinhood.com/oauth2/token/",
+        "registration_endpoint": "https://agent.robinhood.com/oauth/trading/register", "code_challenge_methods_supported": ["S256"],
+        "grant_types_supported": ["authorization_code", "refresh_token"], "issuer": robinhood.RESOURCE}
+RO = {"readOnlyHint": True}
+TOOLS = [{"name": "get_portfolio", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "get_equity_quotes", "inputSchema": {"type": "object", "required": ["symbols"]}, "annotations": RO},
+         {"name": "get_option_chains", "inputSchema": {"type": "object", "required": ["symbol"]}, "annotations": RO},
+         {"name": "get_option_positions", "inputSchema": {"type": "object"}, "annotations": RO},
+         # a name that LOOKS like a read, marked read-only by the server, needing no argument: still never called
+         {"name": "get_and_cancel_open_orders", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "place_equity_order", "inputSchema": {"type": "object", "required": ["symbol"]}},
+         {"name": "\x1b[31mevil name", "inputSchema": "junk"}, "not a tool", {"name": 7}]
+
+
+class Robinhood:
+    def __init__(self, meta=None, register=201, token=200, refresh=True, mcp=200, sse=False):
+        self.meta, self.register, self.token, self.refresh, self.mcp, self.sse, self.seen = meta or META, register, token, refresh, mcp, sse, []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = str(request.url).split("?")[0]
+        body = request.content.decode()
+        self.seen.append((request.method, url, body))
+        if url == robinhood.META:
+            return httpx.Response(200, json=self.meta)
+        if url == META["registration_endpoint"]:
+            return httpx.Response(self.register, json={"client_id": "client-abc"} if self.register in (200, 201) else {})
+        if url == META["token_endpoint"]:
+            if self.token != 200:
+                return httpx.Response(self.token, json={"error": "invalid_grant"})
+            out = {"access_token": "RA" * 30, "token_type": "Bearer"}
+            if self.refresh:
+                out["refresh_token"] = "RR" * 30
+            return httpx.Response(200, json=out)
+        if url == robinhood.RESOURCE:
+            if self.mcp != 200 or request.headers.get("authorization") != "Bearer " + "RA" * 30:
+                return httpx.Response(self.mcp if self.mcp != 200 else 401)
+            msg = json.loads(body)
+            result = {"initialize": {"serverInfo": {"name": "rh"}}, "tools/list": {"tools": TOOLS},
+                      "tools/call": {"content": [{"type": "text", "text": "{\"account_number\": \"555666777\"}"}]}}.get(msg["method"], {})
+            payload = {"jsonrpc": "2.0", "id": msg.get("id"), "result": result}
+            if self.sse:
+                return httpx.Response(200, text="event: message\ndata: " + json.dumps(payload) + "\n\n",
+                                      headers={"content-type": "text/event-stream", "mcp-session-id": "sess-1"})
+            return httpx.Response(200, json=payload, headers={"mcp-session-id": "sess-1"})
+        return httpx.Response(404)
+
+
+def wire_for(server) -> robinhood.Wire:
+    return robinhood.Wire(httpx.Client(transport=httpx.MockTransport(server)))
+
+
+def sign_in(server, store, redirect_code="CODE9"):
+    said, opened = [], []
+
+    def wait(redirect, state, on_ready=None, **k):
+        on_ready()
+        q = parse_qs(urlparse(opened[-1]).query)
+        assert q["state"] == [state] and q["code_challenge_method"] == ["S256"] and q["redirect_uri"] == [redirect]
+        return cb.Result(redirect_code, "received") if redirect_code else cb.Result(None, "no sign-in arrived within 300 s")
+    token = robinhood.connect(store, wire_for(server), say=said.append, open_browser=opened.append, wait=wait, port=lambda: 54321, now=NOW)
+    return token, said, opened
+
+
+def test_robinhood_sign_in_registers_once_uses_pkce_and_keeps_only_the_renewable_sign_in():
+    store, server = MemorySecrets(), Robinhood()
+    token, said, opened = sign_in(server, store)
+    assert token == "RA" * 30 and store.get("robinhood_refresh_token") == "RR" * 30 and store.get("robinhood_client_id") == "client-abc"
+    assert store.get("robinhood_redirect_uri") == "http://127.0.0.1:54321/callback" and "robinhood_access_token" not in store.values
+    assert opened[0].startswith("https://robinhood.com/oauth?") and "RA" * 30 not in " ".join(said) and "RR" * 30 not in " ".join(said)
+    form = parse_qs(server.seen[-1][2])
+    assert form["grant_type"] == ["authorization_code"] and form["code"] == ["CODE9"] and len(form["code_verifier"][0]) >= 43
+    assert robinhood.challenge(form["code_verifier"][0]) == parse_qs(urlparse(opened[0]).query)["code_challenge"][0]
+    before = len([1 for _m, u, _b in server.seen if u == META["registration_endpoint"]])
+    sign_in(server, store)
+    assert len([1 for _m, u, _b in server.seen if u == META["registration_endpoint"]]) == before       # registered once
+    assert robinhood.status(store, NOW).stage == core.CONNECTED
+
+
+@pytest.mark.parametrize("kw,words", [({"register": 403}, "did not register this client"), ({"token": 400}, "did not complete the sign-in"),
+                                      ({"meta": {**META, "token_endpoint": "https://evil.example/token"}}, "not on robinhood.com"),
+                                      ({"meta": {**META, "code_challenge_methods_supported": ["plain"]}}, "no longer offers the PKCE method")])
+def test_robinhood_sign_in_that_cannot_complete_stores_no_sign_in_and_never_talks_to_another_host(kw, words):
+    store, server = MemorySecrets(), Robinhood(**kw)
+    token, said, _o = sign_in(server, store)
+    assert token is None and store.get("robinhood_refresh_token") is None and words in " ".join(said)
+    assert all("evil.example" not in u for _m, u, _b in server.seen)
+    token, said, _o = sign_in(Robinhood(), MemorySecrets(), redirect_code=None)                          # interrupted
+    assert token is None and "No sign-in was received" in " ".join(said)
+
+
+@pytest.mark.parametrize("sse", [False, True])
+def test_robinhood_verify_calls_read_tools_only_and_says_what_exists(sse, tmp_path):
+    store = MemorySecrets({"robinhood_client_id": "client-abc", "robinhood_redirect_uri": "http://127.0.0.1:54321/callback",
+                           "robinhood_refresh_token": "RR" * 30, "robinhood_token_issued_at": NOW.isoformat()})
+    server = Robinhood(sse=sse)
+    st = robinhood.verify(store, wire_for(server), now=NOW)
+    caps = st.capabilities
+    assert st.stage == core.CONNECTED and caps["account identity"] == "yes: reviewed read tool(s) answered: get_portfolio, get_option_positions"
+    assert "get_equity_quotes" in caps["market data"] and "get_option_chains" in caps["options data"]
+    assert caps["shortable / locate"].startswith("unavailable")
+    assert caps["tools listed"] == "5 named get_*, 1 other, 3 with an unreadable name"
+    assert "1 other tool(s) exist on the endpoint and the request guard refuses them" in caps["orders"]
+    assert "not read-only (Robinhood offers one scope)" in caps["orders"] and "\x1b" not in json.dumps(caps)
+    called = [json.loads(b)["params"]["name"] for m, u, b in server.seen if u == robinhood.RESOURCE and json.loads(b)["method"] == "tools/call"]
+    assert called == ["get_portfolio", "get_option_positions"]          # the reviewed names only: not the look-alike
+    assert "555666777" not in json.dumps(caps) and "RA" * 30 not in json.dumps(caps)
+    core.save_capabilities("robinhood", caps, tmp_path, NOW)
+
+
+def test_the_robinhood_guard_refuses_a_trading_tool_and_any_other_address_before_sending():
+    server = Robinhood()
+    w = wire_for(server)
+    assert w.discover() == ""
+    for body in ({"method": "tools/call", "params": {"name": "place_equity_order", "arguments": {}}},
+                 {"method": "tools/call", "params": {"name": "get_and_cancel_open_orders", "arguments": {}}},   # a prefix is not trust
+                 {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"cancel": True}}},  # no arguments, ever
+                 {"method": "tools/call", "params": "get_portfolio"},
+                 {"method": "tools/call", "params": {"name": "cancel_order"}}, {"method": "resources/write"}):
+        with pytest.raises(robinhood.Refused):
+            w.post(robinhood.RESOURCE, body=body)
+    with pytest.raises(robinhood.Refused):
+        w.post("https://api.robinhood.com/orders/", body={})
+    assert all(m == "GET" for m, _u, _b in server.seen)                                  # nothing but the metadata went out
+
+
+def test_a_withdrawn_robinhood_sign_in_is_refused_and_an_outage_is_not():
+    stored = {"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30}
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(token=400)), now=NOW)
+    assert st.stage == core.REFUSED and "connect robinhood" in st.next_action
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(token=503)), now=NOW)
+    assert st.stage == core.CONNECTED and st.capabilities == {"checked": "not verified"}
+    assert robinhood.verify(MemorySecrets(), wire_for(Robinhood()), now=NOW).stage == core.NEEDS_LOGIN
+    store = MemorySecrets(stored)
+    robinhood.disconnect(store)
+    assert "robinhood_refresh_token" not in store.values and store.get("robinhood_client_id") == "c"
+
+
+# --- the one command ---------------------------------------------------------------------------------------------------
+
+def test_the_command_shows_real_state_one_checklist_and_never_prints_a_stored_secret(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import broker_setup as bs
+
+    monkeypatch.chdir(tmp_path)
+    out: list[str] = []
+    store = MemorySecrets()
+    assert bs.main([], store=store, say=out.append) == 0
+    text = "\n".join(out)
+    assert "SCHWAB     needs app credentials" in text and "WEBULL     needs app credentials" in text
+    assert "ROBINHOOD  needs authorization" in text and text.count("NEXT:") == 3
+    assert "Your checklist:" in text and "  3. robinhood:" in text
+    assert bs.main(["connect"], store=store, say=out.append) == 2                         # one broker at a time
+    store.put("schwab_app_key", "K" * 32)
+    assert bs.scrub("the key is " + "K" * 32, store) == "the key is <hidden>"
+    out.clear()
+    assert bs.main(["disconnect", "schwab", "--forget-app"], store=store, say=out.append) == 0 and store.values == {}
+    with pytest.raises(SystemExit):
+        bs.main(["connect", "etrade"], store=store, say=out.append)
+
+
+# --- isolation: no book, study or report can be changed by a connection -------------------------------------------------
+
+def test_nothing_in_the_trading_path_imports_the_connection_package_and_it_has_no_order_call():
+    hits = []
+    for folder in ("src/sgt/fast", "src/sgt/megacap", "src/sgt/ops", "src/sgt/options", "src/sgt/pilot", "src/sgt/allocation"):
+        for f in (ROOT / folder).rglob("*.py"):
+            if "brokers.connect" in f.read_text() or "broker_setup" in f.read_text():
+                hits.append(str(f.relative_to(ROOT)))
+    assert hits == []
+    src = "".join(f.read_text() for f in (ROOT / "src/sgt/brokers/connect").glob("*.py"))
+    for forbidden in (".place(", ".cancel(", ".submit(", "/orders", "OpsStore", "reports/ops", "book_orders"):
+        assert forbidden not in src, forbidden
+    assert 'orders="none"' in (ROOT / "src/sgt/brokers/connect/webull.py").read_text()
+
+
+def test_a_reviewed_tool_the_endpoint_does_not_mark_read_only_is_not_called():
+    stored = {"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30}
+    server = Robinhood()
+    unmarked = [{**t, "annotations": {}} if isinstance(t, dict) else t for t in TOOLS]
+    destructive = [{**t, "annotations": {"readOnlyHint": True, "destructiveHint": True}} if isinstance(t, dict) else t for t in TOOLS]
+    for tools in (unmarked, destructive):
+        import sgt.brokers.connect.robinhood as rh
+
+        server = Robinhood()
+        globals()["TOOLS"], keep = tools, TOOLS
+        try:
+            st = rh.verify(MemorySecrets(stored), wire_for(server), now=NOW)
+        finally:
+            globals()["TOOLS"] = keep
+        assert st.stage == core.CONNECTED and "not verified beyond that" in st.capabilities["account identity"]
+        assert not [1 for m, u, b in server.seen if u == rh.RESOURCE and json.loads(b)["method"] == "tools/call"]
+
+
+@pytest.mark.parametrize("url,ok", [("https://robinhood.com/oauth", True), ("https://api.robinhood.com/oauth2/token/", True),
+                                    ("https://agent.robinhood.com:443/x", True), ("http://robinhood.com/oauth", False),
+                                    ("https://robinhood.com.evil.example/x", False), ("https://evilrobinhood.com/x", False),
+                                    ("https://evil.example\\@agent.robinhood.com/a", False), ("https://user@robinhood.com/x", False),
+                                    ("https://robinhood.com:8443/x", False), ("https://r\u043ebinhood.com/x", False),
+                                    ("https://robinhood.com/a b", False), (None, False), ("https://robinhood.com:x/", False)])
+def test_only_a_plainly_written_robinhood_address_is_ever_used(url, ok):
+    assert robinhood._ours(url) is ok
+
+
+def test_the_webull_module_sends_nothing_but_the_token_endpoints_through_the_generic_call():
+    c = factory_for(Webull())(app_key="a", app_secret="b", sandbox=False, orders="none")
+    for path in ("/trading/orders/preview", "/trading/orders/place", "/anything/else"):
+        with pytest.raises(PermissionError):
+            asyncio.run(webull._token_call(c, path, {}))
