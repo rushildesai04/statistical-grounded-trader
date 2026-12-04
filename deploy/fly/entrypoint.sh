@@ -8,7 +8,7 @@ if [ "$(id -u)" = "0" ]; then
   exec setpriv --reuid=sgt --regid=sgt --init-groups "$0" "$@"
 fi
 cd "${SGT_HOME:?}"
-mkdir -p reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
+mkdir -p reports/feed_trial reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
   log="$1"; shift
@@ -25,6 +25,13 @@ run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
 optstep() {  # optstep <step>: one step of the options data recorder; logged like run(), never texted, never fails the job
   { echo "=== $(date '+%F %T %Z') python /app/scripts/options_recorder.py $1"
     python /app/scripts/options_recorder.py "$1" || echo "!!! exit $?"; } >> reports/options_recorder/run.log 2>&1
+}
+
+trialstep() {  # trialstep <step>: the full-tape trial capture; logged like run(), never texted, never fails the job
+  # Inactive (no ON file, or an OFF file): nothing is started at all, not even python, and nothing is logged.
+  if [ ! -f reports/feed_trial/ON ] || [ -f reports/feed_trial/OFF ]; then return 0; fi
+  { echo "=== $(date '+%F %T %Z') python /app/scripts/feed_trial.py $1"
+    nice -n 19 python /app/scripts/feed_trial.py "$1" || echo "!!! exit $?"; } >> reports/feed_trial/run.log 2>&1
 }
 
 if [ "${1:-}" = "job" ]; then
@@ -77,6 +84,11 @@ if [ "${1:-}" = "job" ]; then
     # quality only, GET requests, no order, no option price kept. Like the SMS poll it never texts: a failed step is
     # logged ("!!! exit") and listed by the nightly report, which reads every reports/*/run.log. A file named OFF in
     # reports/options_recorder stops it at the next run.
+    # Full-tape trial capture (2026-12-04; proposal_realtime_feed_shadow_2026-11-27.md section 5 and its amendment).
+    # INACTIVE unless a file named ON is in reports/feed_trial (the owner's go, after the entitlement) and no file
+    # named OFF is: without ON it makes no request. A separate process at the lowest priority, its own files, the
+    # operations database opened read-only. It never texts; the nightly report carries its health line.
+    feedtrial) trialstep run ;;
     optprepare) optstep prepare ;;
     optcapture) optstep capture ;;
     optafter)   optstep after ;;
@@ -156,6 +168,9 @@ fi
 # 2026-12-02: and the next-open recovery, for a machine that was down at 09:20. Outside 09:15 to 09:28 ET of a
 # session it writes nothing (it says so when a book needed it and the window has passed).
 "$0" job modelrecover || true
+# 2026-12-04: the trial capture again after a restart inside a session, in the background (it runs to the close).
+# Without its ON file it prints one line and ends at once.
+( ( "$0" job feedtrial || true ) & )         # detached twice: it is nobody's child to reap when it ends
 # Fast alert-fade listener (2026-11-03): only with its own Telegram session secret; restarted on exit.
 # Health shows in the digest (heartbeat), not pages, so a Telegram outage cannot flood SMS.
 if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then

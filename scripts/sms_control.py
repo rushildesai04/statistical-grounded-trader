@@ -497,6 +497,17 @@ def coverage_line(db: OpsStore, day: date) -> str | None:
         return None
 
 
+def trial_line(day: date) -> str | None:
+    """The full-tape trial capture's health line (sgt.fast.feed_trial); None while the trial is inactive."""
+    try:
+        from sgt.fast import feed_trial
+
+        return feed_trial.report_line(day)
+    except Exception:  # noqa: BLE001 - logged; the report is sent without the line
+        log.exception("feed trial line unavailable")
+        return None
+
+
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
@@ -508,7 +519,8 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/fade_brain")),
                                   digest.challenger_research(Path("reports/fade_tod")),
                                   digest.challenger_research(Path("reports/learning")),
-                                  options_line(now.date()), coverage_line(db, now.date())])
+                                  options_line(now.date()), coverage_line(db, now.date()),
+                                  trial_line(now.date())])
     sms = Sms()
     try:
         for part in digest.parts(text):             # 2026-11-09: one SMS cut the digest at SMS_MAX characters
