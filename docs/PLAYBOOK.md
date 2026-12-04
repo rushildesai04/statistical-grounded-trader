@@ -1104,6 +1104,71 @@ runner every weeknight at 21:12 ET (`scripts/borrow_scan.py record`, job `borrow
 night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
+
+### 2026-12-04: why alert trades fell (one on 12-03, none by noon on 12-04). No defect; three approved restrictions quantified
+
+Owner's question, answered from the alert tables, the decision log, the listener log and the official bars. Cutoff
+for 12-04: alerts posted before 12:00:00 ET (data read 12:06 to 12:12 ET). No result of any trade was read.
+
+**The flow is not down; the alert books' code did not change.** Alert messages received before noon on 11-25,
+11-27, 11-30, 12-01, 12-02: 40, 39, 28, 60, 34; on 12-03: 45; on 12-04: 37. All by live push, none recovered, no
+gap recorded; stored message ids cover 87% to 94% of each day's id span on every day (the rest are not alerts or
+were not seen: the channel cannot be read a second time to tell which, so "posted at the source" is known only
+through that continuity). Alert types are the same mix. No error, no lock wait above half a second, no rate
+refusal in the listener's log on 12-03 or 12-04. Between the commit that ran on 12-02 (three shorts) and the one
+running now, nothing under `src/sgt/fast` or `scripts/fade_live.py` differs.
+
+**Shorts, by stock (the best thing that happened to any of its alerts), six full sessions 11-25 to 12-03:**
+
+| | Stock-days | Share |
+|---|---|---|
+| Alerted that day | 107 | 100% |
+| Only outside the entry hours (09:30 to 15:44) | 52 | 49% |
+| Price outside $1 to $50 | 9 | 8% |
+| Repeat within 7 days (F8) | 11 | 10% |
+| Company news (F6) | 6 | 6% |
+| Beta 3 or more (F7) | 5 | 5% |
+| No shares on the lending list | 1 | 1% |
+| **Reached the entry step** | **23** | **21%** |
+| of those: entered | 12 | |
+| of those: no free-feed print in the registered minute, or within five minutes | 11 | |
+
+Entered per session: 2, 3, 0, 3, 3, 1. Reached the entry step: 3, 6, 3, 4, 4, 3. So 12-03 was one of three where
+the usual day is two or three of three to six; 11-30 was none of three. On 12-03 the other two were CHSN and CCTG,
+both "resumed" alerts with no official bar in the entry minute either. Its ten repeat refusals before noon were
+two stocks: RETO alerted eight times (alerted 11-27, 11-30 and 12-02) and BIAF three (traded 12-01). On 12-04
+before noon the ten "no shares to borrow" refusals were one stock, GOVX, alerted ten times, absent from a lending
+list that was healthy (about 19,000 names, a snapshot every 15 minutes) and not shortable at the paper broker.
+Two stocks reached the entry step: JAGX (no official bar in the entry minute or the five after) and OFAL.
+
+**What the one-exchange feed costs at the entry step.** Of the 13 entry-step skips in the seven sessions, the
+official tape had traded in the registered entry minute in four (AEHL 11-27, DDC 11-30, WFF 11-30, OFAL 12-04:
+48,398 shares in 397 prints while our feed printed nothing). Under the owner's rule of 2026-11-25 a live short is
+decided inside the registered minute or not at all, so these are recorded and not shorted. That rate (about one in
+six stocks that reach the step) did not change this week. The remedy is the full real-time tape, a paid
+entitlement that is not authorized; the rule itself is the registration's.
+
+**Longs: the baseline moved on 11-19, by decision.** The live long book opened 3 to 5 longs a day from 11-11 to
+11-20 and 0 to 3 a day since 11-23, because on 2026-11-19 it stopped taking the one-minute setups (which fill on
+most alerts and lost the most) and takes the base break and the bull flag, which are rare. Since 11-25: about 8
+watches a session, 10 setups detected in all, 6 opened, 4 not opened under the 1% cost cap (XLAB, BRAI, GLAS,
+BIAF). On 12-02 no setup formed on our feed in 8 watches; on 12-03 one did and the cost cap held it. Checked
+against the cached official bars, presence only, 54 watches: 43 none on both, 5 a setup on both, 5 a setup only on
+our feed's sparser candles, 1 only on the official bars (BFRG 12-02). The book is not missing setups in bulk.
+
+**Classes for 12-03 and 12-04.** Expected under unchanged rules: entry hours, price, news, beta, repeat, borrow,
+no entry bar. Expected under an authorized change: OFAL (registered minute, 11-25); the cost-capped long (11-20).
+Defect: none found. Unresolved: whether the source posted alerts we never received (not checkable beyond id
+continuity); the four long watches of 12-04 that ended with no setup (official bars are cached at night).
+
+**Decisions this puts to the owner (nothing was changed).** (1) The full real-time tape: it would have let four of
+13 skipped shorts be decided inside their minute; cost and terms are in the vendor message. (2) The long cost cap
+removes four of ten detected setups; it was adopted on a held-out result (-1.58% a trade above the cap) and stays
+unless the owner reopens it. (3) The base-break-only long book trades about once a session: that is the rule
+working, and "four or five trades a day" was the one-minute setups, which were dropped for losing.
+
+Daily model books are separate from all of the above and were not affected: their decisions were applied at the
+close on 12-03 as on every session that week.
 - **The long book replayed as the bot (2026-11-19 night, `long_bot_replay_2026-11-19.md`, `scripts/long_bot_replay.py`).**
   The live code run alert by alert on free-feed candles with official results; it reproduces the live book's 21
   trades (same setup 21 of 21, identical result 17). Old logic -1.29% / -1.83% / -2.54% a trade (training / later /
