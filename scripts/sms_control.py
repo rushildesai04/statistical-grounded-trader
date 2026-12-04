@@ -485,6 +485,18 @@ def options_line(day: date) -> str | None:
         return None
 
 
+def coverage_line(db: OpsStore, day: date) -> str | None:
+    """Entry coverage of the alert books over the last sessions, counts only (sgt.fast.coverage, owner 2026-12-04).
+    A line in the nightly report; it never breaks the report."""
+    try:
+        from sgt.fast import coverage
+
+        return coverage.line(db, day)
+    except Exception:  # noqa: BLE001 - logged; the report is sent without the line
+        log.exception("entry coverage line unavailable")
+        return None
+
+
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
@@ -496,7 +508,7 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/fade_brain")),
                                   digest.challenger_research(Path("reports/fade_tod")),
                                   digest.challenger_research(Path("reports/learning")),
-                                  options_line(now.date())])
+                                  options_line(now.date()), coverage_line(db, now.date())])
     sms = Sms()
     try:
         for part in digest.parts(text):             # 2026-11-09: one SMS cut the digest at SMS_MAX characters
