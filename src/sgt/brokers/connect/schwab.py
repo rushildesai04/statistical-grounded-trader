@@ -41,9 +41,11 @@ PORTAL = "https://developer.schwab.com"
 ROTATING = ("schwab_refresh_token", "schwab_refresh_issued_at", "schwab_login_at")
 APP = ("schwab_app_key", "schwab_app_secret")
 SOON = timedelta(hours=36)
-APP_STEPS = (f"At {PORTAL}: register as an Individual Developer, create an app, add the products \"Accounts and "
-             f"Trading Production\" and \"Market Data Production\", set the callback URL to exactly {DEFAULT_CALLBACK}, "
-             "and wait until the app's status reads \"Ready For Use\". Then run: broker_setup.py connect schwab")
+APP_STEPS = (f"At {PORTAL} (sign in with your Schwab login): register as an individual developer and create an app for "
+             f"the Trader API with both its account and its market-data product (use the names the portal shows: the "
+             f"portal refuses automated reading, so they are not verified here). Callback URL, exactly: {DEFAULT_CALLBACK} "
+             "(it must be HTTPS). Wait until the portal shows the app as approved and ready (this can take days). "
+             "Then run: broker_setup.py connect schwab")
 
 
 def _when(raw: str | None) -> datetime | None:
@@ -205,7 +207,11 @@ def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symb
                             "orders": "disabled here: this check sends no order request"}
     code, body = http.get("/trader/v1/accounts/accountNumbers", headers=h)
     n = len(body) if code == 200 and isinstance(body, list) else None
-    caps["account identity"] = f"yes: {n} account(s) linked to this sign-in (numbers not shown)" if n is not None else f"{UNAVAILABLE} (HTTP {code})"
+    # the last two digits only: enough for the owner to see it is the login they meant, never a number
+    ends = ", ".join(sorted("…" + str(a.get("accountNumber"))[-2:] for a in body if isinstance(a, dict) and a.get("accountNumber"))) \
+        if n else ""
+    caps["account identity"] = (f"yes: {n} account(s) linked to this sign-in" + (f", ending {ends}" if ends else "")
+                                + " (numbers not shown)") if n is not None else f"{UNAVAILABLE} (HTTP {code})"
     code, body = http.get("/trader/v1/accounts", headers=h, params={"fields": "positions"})
     if code == 200 and isinstance(body, list):
         accts = [a.get("securitiesAccount") or {} for a in body if isinstance(a, dict)]

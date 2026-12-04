@@ -73,7 +73,7 @@ def test_the_stage_is_read_from_what_is_stored_and_partial_setup_is_named():
     assert schwab.status(MemorySecrets(), NOW).stage == core.NEEDS_APP
     half = schwab.status(MemorySecrets({"schwab_app_key": "K" * 32}), NOW)
     assert half.stage == core.NEEDS_APP and "one of the app's two credentials" in half.detail
-    assert "Ready For Use" in half.next_action and "https://127.0.0.1:8182" in half.next_action
+    assert "https://127.0.0.1:8182" in half.next_action and "not verified here" in half.next_action
     st = schwab.status(MemorySecrets(APP), NOW)
     assert st.stage == core.NEEDS_LOGIN and st.next_action.startswith("Run: broker_setup.py connect schwab")
     ok = schwab.status(signed_in(1), NOW)
@@ -208,7 +208,7 @@ def test_verify_names_every_capability_and_sends_only_reads_and_one_token_reques
     st = schwab.verify(store, http_for(server), NOW, token_client=token_client(server))
     caps = st.capabilities
     assert st.stage == core.CONNECTED
-    assert caps["account identity"] == "yes: 1 account(s) linked to this sign-in (numbers not shown)"
+    assert caps["account identity"] == "yes: 1 account(s) linked to this sign-in, ending …78 (numbers not shown)"
     assert caps["positions and balances"] == "yes: 1 account(s), type MARGIN, 1 position(s)"
     assert caps["market data"] == "yes: quote served (real time; 2 s old)"
     assert caps["shortable / locate"] == "fields present on a quote: isShortable, isHardToBorrow (a broker's flag, not a locate)"
@@ -291,3 +291,25 @@ def test_redaction_hides_values_under_sensitive_names_and_the_capability_record_
     assert not list(tmp_path.glob("*.json"))
     with pytest.raises(ValueError):
         core.clean_secret("", "x")
+
+
+def test_the_sign_in_survives_a_restart_and_a_rotated_token_is_kept_before_it_is_used():
+    """A new process has only what the keychain holds. Schwab may hand back a new refresh token on a refresh: it is
+    stored at once, so the next process starts from the new one."""
+    store = signed_in(1)
+
+    def rotating(request):
+        if request.url.path == "/v1/oauth/token":
+            return httpx.Response(200, json={"access_token": ACCESS, "refresh_token": "N" * 60, "expires_in": 1800})
+        return Schwab()(request)
+    st = schwab.verify(store, http_for(rotating), NOW, token_client=token_client(rotating))
+    assert st.stage == core.CONNECTED and store.get("schwab_refresh_token") == "N" * 60
+    seen = []
+
+    def second_process(request):
+        if request.url.path == "/v1/oauth/token":
+            seen.append(parse_qs(request.content.decode())["refresh_token"][0])
+        return Schwab()(request)
+    again = MemorySecrets(dict(store.values))                                # what a restarted process reads
+    assert schwab.verify(again, http_for(second_process), NOW, token_client=token_client(second_process)).stage == core.CONNECTED
+    assert seen == ["N" * 60]

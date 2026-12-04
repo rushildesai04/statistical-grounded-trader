@@ -39,13 +39,23 @@ class Result:
     refused: int = 0
 
 
-def loopback_port(redirect_uri: str) -> int | None:
-    """The port to listen on for ``redirect_uri``, or None when it cannot be served here (not https, not loopback, no
-    explicit port, or a port a normal user may not bind)."""
+def loopback_port(redirect_uri: str, schemes: tuple[str, ...] = ("https",)) -> int | None:
+    """The port to listen on for ``redirect_uri``, or None when it cannot be served here (a scheme not in
+    ``schemes``, not loopback, no explicit port, or a port a normal user may not bind). Schwab requires https; a
+    public OAuth client with PKCE (Robinhood's agent endpoint) may use plain http on the loopback address."""
     u = urlparse(redirect_uri)
-    if u.scheme != "https" or u.hostname != LOOPBACK or u.port is None or not 1024 <= u.port <= 65535:
+    if u.scheme not in schemes or u.hostname != LOOPBACK or u.port is None or not 1024 <= u.port <= 65535:
         return None
     return u.port
+
+
+def free_port() -> int:
+    """A port on 127.0.0.1 that is free right now (for a callback address chosen at registration)."""
+    import socket
+
+    with socket.socket() as s:
+        s.bind((LOOPBACK, 0))
+        return s.getsockname()[1]
 
 
 def make_cert(folder: Path) -> tuple[Path, Path]:
@@ -58,11 +68,14 @@ def make_cert(folder: Path) -> tuple[Path, Path]:
     return key, crt
 
 
-def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on_ready=None, tls: bool = True,
+def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on_ready=None, tls: bool | None = None,
                   require_state: bool = True) -> Result:
     """Listen for the redirect and return its authorization code. ``on_ready()`` is called once the listener is
-    bound (open the browser there). ``tls=False`` is for tests only. Never raises for a bad request."""
-    port = loopback_port(redirect_uri) if tls else urlparse(redirect_uri).port
+    bound (open the browser there). TLS follows the address's scheme (https: a certificate made for this run; http:
+    none), unless ``tls`` says otherwise (tests). Never raises for a bad request."""
+    if tls is None:
+        tls = urlparse(redirect_uri).scheme == "https"
+    port = loopback_port(redirect_uri, ("https", "http"))
     if port is None:
         return Result(None, "this callback address cannot be served on this machine (it needs https://127.0.0.1 with a port)")
     path = urlparse(redirect_uri).path or "/"
