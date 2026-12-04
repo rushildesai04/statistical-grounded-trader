@@ -24,6 +24,12 @@ At the entry step a skip is one of:
   shares in its minute and is not marked so), so a split would undercount.
 - "no trade on the tape": the official tape had no regular-hours trade within five minutes either. Not an event.
 - "not replayed yet": the nightly replay has not looked (the latest session, before its night run).
+- "unknown, no official bars": the replay looked and had no official bars to read. Not a missed entry and not an
+  absent one: unknown, and counted as that.
+
+What the first class is, and is not (owner 2026-12-04): it measures missed ELIGIBILITY, an alert the registered rule
+would have entered and the live book could not decide. It is not a missed profitable trade: this module reads no
+result, and the registered record's own average is what says whether such entries make or lose money.
 - anything else (a restart, a late delivery, disarmed, the bell), by its own words.
 """
 from __future__ import annotations
@@ -40,6 +46,7 @@ FEED_MINUTE = "our feed silent, tape traded in the registered minute"
 FEED_LATER = "our feed silent, tape's first trade within 5 min"
 ABSENT = "no trade on the tape within 5 min"
 PENDING = "not replayed yet"
+UNKNOWN = "unknown, no official bars"
 OUTSIDE = "outside the entry hours"
 FEED = (FEED_MINUTE, FEED_LATER)
 GATES = {fade.REPEAT_REASON: "repeat", fade.NEWS_REASON: "news", fade.BETA_REASON: "beta",
@@ -61,7 +68,8 @@ def classify(r: dict) -> tuple[int, str]:
                 return 2, FEED_MINUTE
             if r.get("replayed"):
                 return 2, FEED_LATER
-            return 2, (ABSENT if r.get("wh_note") == would_have.NO_TRADE else PENDING)
+            note = r.get("wh_note")
+            return 2, (ABSENT if note == would_have.NO_TRADE else UNKNOWN if note else PENDING)
         return 2, reason[:60] or "skipped"
     if status == "filtered":
         if reason.startswith("outside "):
@@ -114,13 +122,14 @@ def line(db: OpsStore, day: date, n: int = SESSIONS) -> str | None:
         return None
     by, skips = k["by"], k["skips"]
     feed = skips[FEED_MINUTE] + skips[FEED_LATER]
-    other = Counter({a: b for a, b in skips.items() if a not in (*FEED, ABSENT, PENDING)})
+    other = Counter({a: b for a, b in skips.items() if a not in (*FEED, ABSENT, PENDING, UNKNOWN)})
     short = (f"shorts: {k['in_hours']} stock-days alerted in the entry hours; a gate stopped {k['gated']}"
              + (f" ({_parts(k['gates'])})" if k["gated"] else "")
              + f"; reached the entry step {k['entry_step']}: entered {by[ENTERED]}"
              + (f", waiting {by[WAITING]}" if by[WAITING] else "")
-             + f", our feed silent while the registered replay entered {feed}"
+             + f", eligibility missed (the registered replay entered, our feed had no print) {feed}"
              + f", no trade on the tape {skips[ABSENT]}"
+             + (f", unknown (no official bars) {skips[UNKNOWN]}" if skips[UNKNOWN] else "")
              + (f", not replayed yet {skips[PENDING]}" if skips[PENDING] else "")
              + (f", other {_parts(other)}" if other else ""))
     lg = k["longs"]
@@ -129,5 +138,5 @@ def line(db: OpsStore, day: date, n: int = SESSIONS) -> str | None:
     rest = Counter({a: b for a, b in lg.items() if a not in ("none", "open", "est_closed", "settled", "costly")})
     long_ = (f"longs: {watches} watches, {watches - lg['none']} with a setup: opened {opened}, over the cost cap "
              f"{lg['costly']}" + (f", {_parts(rest)}" if rest else ""))
-    return (f"entry coverage, last {k['sessions']} sessions ({k['from'][5:]} to {k['to'][5:]}; counts only, no "
-            f"results): {short}. {long_}")
+    return (f"entry coverage, last {k['sessions']} sessions ({k['from'][5:]} to {k['to'][5:]}; counts of "
+            f"eligibility, not of results): {short}. {long_}")
