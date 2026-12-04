@@ -94,6 +94,77 @@ written into the listener's requests), and the options recorder's feed is part o
 either to a paid feed is a reviewed code change made after the entitlement passes, recorded as a new version beside
 the old one, never a silent swap.
 
+## 5. Data access: what is verified, the one message, the smallest trial (2026-12-04)
+
+Why this section exists: the same missing-feed finding has come back three times (the late-seen stop of 12-02, the
+six model names with no usable quote at the options capture, seven of 23 short entry steps not decided). It is one
+bottleneck. Everything that can be settled without the vendor is settled here; what is left is one message.
+
+| Question | Answer | How it is known |
+|---|---|---|
+| What the keys in use have today | the free plan: real-time data from one exchange; the full tape only once it is 15 minutes old; recent full-tape requests are refused with "subscription does not permit querying recent SIP data" | read on the runner, 2026-12-04 13:45 ET |
+| The paid plan | "Algo Trader Plus", "$99 / month": stocks from "All US Stock Exchanges", unlimited streaming symbols, 10,000 history requests a minute; options on the exchange feed | vendor's market-data page (source 8) |
+| The free plan, for comparison | one exchange, 30 streaming symbols, 200 requests a minute; options on the indicative feed | source 8 |
+| What the indicative option feed is | quotes "are not actual OPRA quotes, they're just indicative derivatives"; trades "are also derivatives and they're delayed by 15 minutes" | vendor's option-data page (source 9) |
+| Option history | "since February 2024"; bars, trades and quotes | source 9 |
+| The option exchange feed for these keys | refused with "OPRA agreement is not signed": an agreement, apart from the plan | read on the runner, 2026-12-04 |
+| How to subscribe | dashboard, "Plans & Features" in the left sidebar, then "Upgrade to AlgoTrader Plus" in the Market Data box | vendor's market-data FAQ (source 10) |
+| Does the paid plan cover requests made with paper-trading keys | **not stated**; the pages say only that the free plan is the default "for both Paper and Live trading accounts" | question 1 |
+| Fees beyond $99; professional or non-professional category | **not stated** | question 2 |
+| Billing, activation time, cancelling, a partial month | **not stated** | question 3 |
+| Where the option agreement is signed, its cost, whether it needs the paid plan | **not stated**; the two support articles one would expect do not exist (HTTP 404) | question 5 |
+
+**The one message.** Destination: the vendor's support request form, https://alpaca.markets/support/request, sent
+by the owner while logged in to the account the questions are about (no support e-mail address is printed on the
+vendor's support or contact pages). It asks; it asserts nothing about the account. It replaces the 15-question
+draft of 12-03: four of those are answered above.
+
+> Subject: Questions before subscribing to Algo Trader Plus and using locates
+>
+> Hello. I would like written answers to the questions below, for the account this request is sent from.
+>
+> Market data plan
+> 1. Does an Algo Trader Plus subscription apply to market-data requests made with the paper-trading API keys of
+>    the same login, or only to live-trading keys? Can it be subscribed from an account that so far has only
+>    used paper trading?
+> 2. Beyond the $99 a month shown on your plans page, are there exchange, per-user or other fees? Is a
+>    professional or non-professional declaration required, what decides the category, and what does each cost?
+> 3. How is the subscription billed, how soon after upgrading is the entitlement active, can it be cancelled at any
+>    time, and is a partial month pro-rated or refunded?
+> 4. Is automated use by the account holder alone, with no display or redistribution to anyone else, permitted
+>    under the standard terms?
+>
+> Options data
+> 5. A request for the OPRA feed is refused with "OPRA agreement is not signed". Where is that agreement signed,
+>    does it carry any fee, is it available without Algo Trader Plus, and does it apply to paper-trading keys?
+> 6. With the OPRA feed, can historical quotes and trades of expired contracts be queried?
+>
+> Short locates (the locate quote and locate request endpoints in your API reference)
+> 7. Your documentation says hard-to-borrow short sales are restricted to eligible margin accounts. What makes an
+>    account eligible, and how is eligibility requested?
+> 8. Is there any charge, commitment or limit for calling the locate QUOTE endpoint without requesting a locate?
+>    What rate limit applies to it?
+> 9. During which hours are locate quotes served, and how fresh is the quantity and fee in a quote?
+> 10. How long does an accepted locate last, and is its fee charged when the locate is accepted or when it is used?
+> 11. Where can the stock borrow rate that applies to a held hard-to-borrow short position be read (API field or
+>     report) before the position is opened?
+>
+> Thank you.
+
+**The smallest useful trial (the owner's decision; nothing is subscribed).** One month of the paid plan, $99 by the
+plans page, plus whatever question 2 adds.
+
+| Step | When | What it settles |
+|---|---|---|
+| `scripts/entitlement_check.py` on the runner | the hour the plan is active | whether the entitlement reaches the keys the runner uses (question 1 answered by measurement if the vendor has not answered) |
+| The same check inside a session, three times | first session | 20 of 21 model names with a usable quote (today 14 to 15) |
+| A full-tape reader BESIDE the live path, deciding nothing | 20 consecutive alerts | how many entry steps and stop crossings the full tape would have let the book decide in time (today: seven of 23 entry steps not decided; a stop seen 15.5 minutes late) |
+| Report against the criteria of section 4 | after the 20th alert | pass or fail, by the criteria fixed before the purchase |
+| Cancel, or ask for the next decision | before the month renews | switching the live path's feed is a separate authorization and a reviewed change of its own; so is the option feed for the recorder |
+
+What the trial cannot show: that a timely stop or a decided entry makes the short book profitable. It removes a
+known measurement and execution gap; the economics are the registered cohort's to answer.
+
 ## Sources
 
 1. Vendor documentation, margin and short selling: https://docs.alpaca.markets/us/docs/margin-and-short-selling.md (read 2026-12-02)
@@ -103,3 +174,6 @@ the old one, never a silent swap.
 5. Vendor support page saying hard-to-borrow shorting is not yet available (older): https://alpaca.markets/support/short-selling-fees (as reported by the research pass)
 6. Second broker, API tick reference (page marked deprecated): https://interactivebrokers.github.io/tws-api/tick_types.html (read 2026-12-02)
 7. Vendor support request form: https://alpaca.markets/support/request (read 2026-12-02)
+8. Vendor documentation, market data plans: https://docs.alpaca.markets/docs/about-market-data-api (read 2026-12-04)
+9. Vendor documentation, historical option data: https://docs.alpaca.markets/docs/historical-option-data (read 2026-12-04)
+10. Vendor documentation, market data FAQ: https://docs.alpaca.markets/docs/market-data-faq (read 2026-12-04)

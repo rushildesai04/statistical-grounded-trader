@@ -1105,12 +1105,15 @@ night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
 
-### 2026-12-04: why alert trades fell (one on 12-03, none by noon on 12-04). No defect; three approved restrictions quantified
+### 2026-12-04: why alert trades fell (one on 12-03, none by noon on 12-04). No intake regression found; no defect; three approved restrictions quantified
 
 Owner's question, answered from the alert tables, the decision log, the listener log and the official bars. Cutoff
 for 12-04: alerts posted before 12:00:00 ET (data read 12:06 to 12:12 ET). No result of any trade was read.
 
-**The flow is not down; the alert books' code did not change.** Alert messages received before noon on 11-25,
+**No intake regression found; the alert books' code did not change.** (Corrected 12-04 afternoon, owner: the
+first wording, "the flow is not down", claimed more than the evidence holds. Message-id gaps alone neither prove
+missed alerts nor establish complete delivery; this is looked at again only if independent evidence names an
+actual missing relevant alert.) Alert messages received before noon on 11-25,
 11-27, 11-30, 12-01, 12-02: 40, 39, 28, 60, 34; on 12-03: 45; on 12-04: 37. All by live push, none recovered, no
 gap recorded; stored message ids cover 87% to 94% of each day's id span on every day (the rest are not alerts or
 were not seen: the channel cannot be read a second time to tell which, so "posted at the source" is known only
@@ -1123,15 +1126,20 @@ running now, nothing under `src/sgt/fast` or `scripts/fade_live.py` differs.
 | | Stock-days | Share |
 |---|---|---|
 | Alerted that day | 107 | 100% |
-| Only outside the entry hours (09:30 to 15:44) | 52 | 49% |
+| Only outside the entry hours (09:30 to 15:44) | 45 | 42% |
 | Price outside $1 to $50 | 9 | 8% |
-| Repeat within 7 days (F8) | 11 | 10% |
-| Company news (F6) | 6 | 6% |
+| Repeat within 7 days (F8) | 12 | 11% |
+| Company news (F6) | 12 | 11% |
 | Beta 3 or more (F7) | 5 | 5% |
 | No shares on the lending list | 1 | 1% |
 | **Reached the entry step** | **23** | **21%** |
 | of those: entered | 12 | |
-| of those: no free-feed print in the registered minute, or within five minutes | 11 | |
+| of those: the registered replay entered on the official tape and our feed had no print to decide on | 7 | |
+| of those: no trade on the official tape within five minutes either | 4 | |
+
+(Corrected 12-04 afternoon. The first version of this table put a stock that was alerted before the open and
+again, and refused, inside the entry hours under "outside the entry hours": 52, news 6, repeat 11. A gate inside
+the hours is the further stage, and the nightly count below uses that order. The entry-step rows are unchanged.)
 
 Entered per session: 2, 3, 0, 3, 3, 1. Reached the entry step: 3, 6, 3, 4, 4, 3. So 12-03 was one of three where
 the usual day is two or three of three to six; 11-30 was none of three. On 12-03 the other two were CHSN and CCTG,
@@ -1141,12 +1149,17 @@ before noon the ten "no shares to borrow" refusals were one stock, GOVX, alerted
 list that was healthy (about 19,000 names, a snapshot every 15 minutes) and not shortable at the paper broker.
 Two stocks reached the entry step: JAGX (no official bar in the entry minute or the five after) and OFAL.
 
-**What the one-exchange feed costs at the entry step.** Of the 13 entry-step skips in the seven sessions, the
-official tape had traded in the registered entry minute in four (AEHL 11-27, DDC 11-30, WFF 11-30, OFAL 12-04:
-48,398 shares in 397 prints while our feed printed nothing). Under the owner's rule of 2026-11-25 a live short is
-decided inside the registered minute or not at all, so these are recorded and not shorted. That rate (about one in
-six stocks that reach the step) did not change this week. The remedy is the full real-time tape, a paid
-entitlement that is not authorized; the rule itself is the registration's.
+**What the one-exchange feed costs at the entry step.** Of the 11 stock-days that reached the entry step and were
+not entered in the six sessions, the nightly registered replay on the official tape entered 7 (AEHL, WFF, DDC,
+DCX, HXHX, AIXI, CCTG) and found no trade within five minutes for 4 (BGLC, RETO, APUS, CHSN). The first version of
+this paragraph counted only the four of 13 skips whose tape traded in the registered minute itself and so
+understated it. Seven of 23 stock-days that reach the entry step are not decided because our feed is silent while
+the tape trades: under the owner's rule of 2026-11-25 a live short is decided inside the registered minute or not
+at all, and that rule is the registration's. The rate did not change this week. The remedy is the full real-time
+tape, a paid entitlement that is not authorized; with it the entry code also has to learn that "no earlier trade"
+is then knowable (the tape's first trade within five minutes is the registered entry), a reviewed change of its
+own. From 12-04 the nightly report carries this count as one line over the last ten sessions, by stock-day, with
+no result in it (`sgt.fast.coverage`).
 
 **Longs: the baseline moved on 11-19, by decision.** The live long book opened 3 to 5 longs a day from 11-11 to
 11-20 and 0 to 3 a day since 11-23, because on 2026-11-19 it stopped taking the one-minute setups (which fill on
@@ -1159,10 +1172,13 @@ our feed's sparser candles, 1 only on the official bars (BFRG 12-02). The book i
 **Classes for 12-03 and 12-04.** Expected under unchanged rules: entry hours, price, news, beta, repeat, borrow,
 no entry bar. Expected under an authorized change: OFAL (registered minute, 11-25); the cost-capped long (11-20).
 Defect: none found. Unresolved: whether the source posted alerts we never received (not checkable beyond id
-continuity); the four long watches of 12-04 that ended with no setup (official bars are cached at night).
+continuity). The four long watches of 12-04 that had ended with no setup by noon (ELPW, OFAL, ABTS, GOVX) were
+checked the same afternoon against the official tape read directly: no base break and no bull flag there either.
 
-**Decisions this puts to the owner (nothing was changed).** (1) The full real-time tape: it would have let four of
-13 skipped shorts be decided inside their minute; cost and terms are in the vendor message. (2) The long cost cap
+**Decisions this puts to the owner (nothing was changed; owner 12-04: the cost cap and the long setups stay, and
+changing either needs a distinct economic hypothesis, not a wish for more trades).** (1) The full real-time tape:
+it is what would let the seven of 23 be decided; $99 a month by the vendor's plan page, the rest in the vendor
+message. (2) The long cost cap
 removes four of ten detected setups; it was adopted on a held-out result (-1.58% a trade above the cap) and stays
 unless the owner reopens it. (3) The base-break-only long book trades about once a session: that is the rule
 working, and "four or five trades a day" was the one-minute setups, which were dropped for losing.
