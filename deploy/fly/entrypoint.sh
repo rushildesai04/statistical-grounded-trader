@@ -28,6 +28,8 @@ optstep() {  # optstep <step>: one step of the options data recorder; logged lik
 }
 
 trialstep() {  # trialstep <step>: the full-tape trial capture; logged like run(), never texted, never fails the job
+  # Inactive (no ON file, or an OFF file): nothing is started at all, not even python, and nothing is logged.
+  if [ ! -f reports/feed_trial/ON ] || [ -f reports/feed_trial/OFF ]; then return 0; fi
   { echo "=== $(date '+%F %T %Z') python /app/scripts/feed_trial.py $1"
     nice -n 19 python /app/scripts/feed_trial.py "$1" || echo "!!! exit $?"; } >> reports/feed_trial/run.log 2>&1
 }
@@ -168,7 +170,7 @@ fi
 "$0" job modelrecover || true
 # 2026-12-04: the trial capture again after a restart inside a session, in the background (it runs to the close).
 # Without its ON file it prints one line and ends at once.
-( "$0" job feedtrial || true ) &
+( ( "$0" job feedtrial || true ) & )         # detached twice: it is nobody's child to reap when it ends
 # Fast alert-fade listener (2026-11-03): only with its own Telegram session secret; restarted on exit.
 # Health shows in the digest (heartbeat), not pages, so a Telegram outage cannot flood SMS.
 if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then

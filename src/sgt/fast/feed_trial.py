@@ -27,10 +27,13 @@ What it is not, and how that is kept true:
   a minute, a timeout on every request, a size cap on every answer and on the day's file, a floor of free disk;
 - it switches ITSELF off (writes OFF with the reason) after MAX_FAILS failed passes in a row, when the day's file or
   the disk passes its limit: off until a person has looked;
-- rollback: create OFF (no restart, no deploy), or remove ON. What was captured stays.
+- one capture at a time: a second start the same day (cron, a restart, a manual run) finds the first one's lock
+  and makes no request;
+- rollback: create OFF (no restart, no deploy). To END the trial also remove ON. What was captured stays.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import shutil
@@ -56,7 +59,9 @@ FULL, FREE = "sip", "iex"
 PASS_S, IDLE_S = 15.0, 30.0                      # a pass every 15 s while a book is looking at something; else idle
 MAX_SYMBOLS = 12
 MAX_PER_MINUTE = 24                              # requests; the paid plan allows 10,000 a minute, the free one 200
-TIMEOUT_S, MAX_BYTES = 5.0, 2_000_000
+TIMEOUT_S, MAX_BYTES = 5.0, 2_000_000           # per step of a request, and the most bytes of an answer that are read
+TOTAL_S = 8.0                                    # the whole request, however slowly its bytes arrive
+LOCK_NAME = ".run.lock"                          # one capture at a time (cron start, boot start, a manual run)
 MAX_FAILS = 8                                    # failed passes in a row before it switches itself off
 MAX_DAY_BYTES = 150_000_000
 MIN_FREE_BYTES = 500_000_000
@@ -85,14 +90,23 @@ class Reader:
         if len(self._sent) >= MAX_PER_MINUTE:
             raise Budget(path)
         self._sent.append(now)
+        started, raw = self._clock(), bytearray()
         try:
-            r = self._http.get(self._base + path, params={k: v for k, v in params.items() if v is not None})
+            # read as a stream: an answer over MAX_BYTES or slower than TOTAL_S is dropped before it is all in memory
+            with self._http.stream("GET", self._base + path,
+                                   params={k: v for k, v in params.items() if v is not None}) as r:
+                if r.status_code != 200:
+                    return r.status_code, None
+                for chunk in r.iter_bytes():
+                    raw += chunk
+                    if len(raw) > MAX_BYTES:
+                        return 413, None
+                    if self._clock() - started > TOTAL_S:
+                        return 0, None
         except httpx.HTTPError:
             return 0, None
-        if r.status_code != 200 or len(r.content) > MAX_BYTES:
-            return r.status_code if r.status_code != 200 else 413, None
         try:
-            body = r.json()
+            body = json.loads(bytes(raw))
         except ValueError:
             return 200, None
         return 200, body if isinstance(body, dict) else None
@@ -142,6 +156,7 @@ def watched(db_path: Path, now: datetime) -> tuple[list[dict], int]:
     c.row_factory = sqlite3.Row
     try:
         c.execute("PRAGMA query_only = ON")
+        c.execute("BEGIN")                               # one snapshot for the four reads below (a reader's lock only)
         out: dict[str, dict] = {}
 
         def add(symbol: str, rank: int, role: dict) -> None:
@@ -213,9 +228,10 @@ def refused(p: dict) -> int | None:
 
 
 def failed(p: dict) -> bool:
-    """A pass fails when any full-tape read of it did not answer. The one-exchange reads do not decide it."""
+    """A pass fails when any full-tape read of it did not answer, or when the minute's budget cut the pass short (a
+    read that was never sent is not a read that answered). The one-exchange reads do not decide it."""
     full = [r for r in p["reads"] if r.get("feed") == FEEDS[FULL]]
-    return not full or any(not r["ok"] for r in full)
+    return not full or any(not r["ok"] for r in full) or any(r.get("kind") == "budget" for r in p["reads"])
 
 
 def access(api: Reader, now_fn: Callable[[], datetime]) -> dict:
@@ -241,6 +257,22 @@ def run(api: Reader, root: Path = ROOT, db_path: Path = OPS_DB, *, now_fn: Calla
     b = cal.bounds(day)
     if now >= b.rth_close:
         return f"feed trial {day}: the session is over"
+    root.mkdir(parents=True, exist_ok=True)
+    lock = (root / LOCK_NAME).open("w")                 # held until this function returns; the kernel frees it if we die
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return f"feed trial {day}: another capture is already running: this one made no request"
+    try:
+        return _session(api, root, db_path, day, b, now_fn, sleep, max_passes)
+    finally:
+        lock.close()
+
+
+def _session(api: Reader, root: Path, db_path: Path, day: date, b, now_fn: Callable[[], datetime],
+             sleep: Callable[[float], None], max_passes: int | None) -> str:
+    now = now_fn()
     chk = access(api, now_fn)
     if not chk["entitled"]:
         _status(root, day, {"state": "not entitled", **chk, "passes": 0})
@@ -248,13 +280,16 @@ def run(api: Reader, root: Path = ROOT, db_path: Path = OPS_DB, *, now_fn: Calla
                 f"{chk['trade_http']}): nothing captured; no other feed was read in its place")
     path = root / f"{day}.capture.jsonl"
     n = fails = bad = dropped_max = 0
-    end = "the close"
+    end = "the pass limit of this run"                  # replaced below by whatever really ended it
+    torn = path.exists() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
     with path.open("a") as out:
-        out.write(json.dumps({"v": VERSION, "day": day.isoformat(), "start": iso(now), "access": chk,
-                              "feeds": FEEDS, "pass_s": PASS_S}) + "\n")
+        # a restart inside the session appends: a line the earlier run did not finish is closed first
+        out.write(("\n" if torn else "") + json.dumps({"v": VERSION, "day": day.isoformat(), "start": iso(now),
+                                                       "access": chk, "feeds": FEEDS, "pass_s": PASS_S}) + "\n")
         while max_passes is None or n < max_passes:
             now = now_fn()
             if now >= b.rth_close:
+                end = "the close"
                 break
             if state(root) != "on":
                 end = "switched off"
@@ -323,10 +358,18 @@ def report_line(day: date, root: Path = ROOT) -> str | None:
 
 
 def needs_line(day: date, root: Path = ROOT) -> str | None:
-    """The line again when it is something to act on: off, not entitled, no record, a stop other than the close, or
-    failed passes."""
+    """The line again when it is something to act on: it switched ITSELF off, it was not entitled, a session has no
+    record, a run ended otherwise than at the close, or passes failed. Nothing when the trial is inactive, when a
+    person switched it off (their act: the counts line says OFF), or on a clean day. Judged from the record, not
+    from the line's wording."""
     line = report_line(day, root)
     if line is None:
         return None
-    ok = "ended: the close" in line and ", 0 failed" in line
-    return None if ok else line
+    if state(root) == "off":
+        return line if "switched itself off" in line else None
+    try:
+        st = json.loads((root / f"{day}.status.json").read_text())
+    except (OSError, ValueError):
+        return line
+    clean = st.get("state") == "captured" and st.get("ended") == "the close" and st.get("failed_passes") == 0
+    return None if clean else line

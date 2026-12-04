@@ -12,23 +12,28 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-
-from sgt.fast import feed_trial as ft
+from pathlib import Path
 
 STEPS = ("status", "check", "run")
+FOLDER = Path("reports/feed_trial")          # = sgt.fast.feed_trial.ROOT (a test pins the two together)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=STEPS)
     args = ap.parse_args(argv)
+    if args.step == "run" and ((FOLDER / "OFF").exists() or not (FOLDER / "ON").exists()):
+        # The default, decided before anything heavy is imported (review 2026-12-04: the import costs about a second
+        # of the runner's throttled CPU every morning and at every boot). No request, no client, no module.
+        print("feed trial: " + ("off (an OFF file is present)" if (FOLDER / "OFF").exists() else
+                                "inactive (no ON file)") + ": no request made")
+        return 0
+    from sgt.fast import feed_trial as ft
+
     now = datetime.now(timezone.utc)
     day = now.astimezone(ft.fade.ET).date()
     if args.step == "status":
         print(f"feed trial: {ft.state()}; {ft.report_line(day) or 'no record today'}")
-        return 0
-    if args.step == "run" and ft.state() != "on":            # the default: not one request, not even a client
-        print(ft.run(None))                                  # type: ignore[arg-type]
         return 0
     api = ft.reader()
     try:

@@ -216,10 +216,53 @@ def test_the_trial_capture_runs_as_a_quiet_low_priority_job_and_its_command_pars
     assert "25 9 * * 1-5   /app/deploy/entrypoint.sh job feedtrial" in cron
     text = (ROOT / "deploy/fly/entrypoint.sh").read_text()
     assert "nice -n 19 python /app/scripts/feed_trial.py" in text and "trialstep run" in entry_cases()["feedtrial"]
-    assert '( "$0" job feedtrial || true ) &' in text[text.index("# Boot:"):]            # after a restart, in the background
+    assert '( ( "$0" job feedtrial || true ) & )' in text[text.index("# Boot:"):]        # after a restart, detached
+    assert "if [ ! -f reports/feed_trial/ON ] || [ -f reports/feed_trial/OFF ]; then return 0; fi" in text
     sys.path.insert(0, str(ROOT / "scripts"))
     import feed_trial as script
 
+    from sgt.fast import feed_trial as ft
+
+    assert script.FOLDER == ft.ROOT
     monkeypatch.chdir(tmp_path)                                                         # no ON file here: inactive
+
+    def never():
+        raise AssertionError("a client was built while the trial is inactive")
+    monkeypatch.setattr(ft, "reader", never)
     assert script.main(["run"]) == 0 and "no ON file" in capsys.readouterr().out
+    (tmp_path / "reports/feed_trial").mkdir(parents=True)
+    (tmp_path / "reports/feed_trial/ON").write_text("")
+    (tmp_path / "reports/feed_trial/OFF").write_text("")
+    assert script.main(["run"]) == 0 and "OFF file is present" in capsys.readouterr().out     # OFF wins, no client
+    (tmp_path / "reports/feed_trial/OFF").unlink()
+    (tmp_path / "reports/feed_trial/ON").unlink()
     assert script.main(["status"]) == 0 and "inactive" in capsys.readouterr().out
+
+
+def test_an_inactive_trial_starts_nothing_at_all_and_an_active_one_starts_one_process(tmp_path):
+    """Review 2026-12-04: while inactive not even the interpreter is started (the runner's CPU is throttled)."""
+    import os
+    import subprocess
+
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    calls.write_text("")
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+
+    def job():
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", "feedtrial"], env=env,
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        return calls.read_text().splitlines()
+    assert job() == []                                                       # no ON file
+    folder = next(home.rglob("feed_trial"))
+    (folder / "ON").write_text("")
+    (folder / "OFF").write_text("")
+    assert job() == []                                                       # OFF wins
+    (folder / "OFF").unlink()
+    assert job() == ["/app/scripts/feed_trial.py run"]
+    assert "=== " in (folder / "run.log").read_text()

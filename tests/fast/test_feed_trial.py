@@ -205,3 +205,88 @@ def test_outside_a_session_or_after_the_close_nothing_is_asked(box):
     late = Clock(datetime(2026, 12, 7, 21, 30, tzinfo=timezone.utc))
     assert "the session is over" in ft.run(api, root, path, now_fn=late.now, sleep=late.sleep)
     assert api.calls == []
+
+
+# --- review 2026-12-04 -------------------------------------------------------------------------------------------------
+
+def test_only_one_capture_runs_a_second_start_makes_no_request(box):
+    """A restart before the open starts one copy and cron starts another at 09:25: the second finds the lock."""
+    import fcntl
+
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "BFRG", "open", est_entry=3.03, est_entry_at=OPEN.isoformat())
+    held = (root / ft.LOCK_NAME).open("w")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)                 # the first copy, still running
+    try:
+        api, clock = Api(), Clock()
+        out = ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=1)
+        assert "another capture is already running: this one made no request" in out and api.calls == []
+    finally:
+        held.close()
+    api, clock = Api(), Clock()
+    assert "1 passes" in ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=1)   # lock freed
+
+
+def test_a_session_runs_to_the_close_and_a_clean_day_needs_nobody(box):
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "BFRG", "open", est_entry=3.03, est_entry_at=OPEN.isoformat())
+    api, clock = Api(), Clock(datetime(2026, 12, 7, 20, 58, 30, tzinfo=timezone.utc))      # 15:58:30 ET
+    out = ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep)                     # no pass limit: the close ends it
+    assert "ended: the close" in out and "0 failed" in out
+    st = json.loads((root / "2026-12-07.status.json").read_text())
+    assert st["state"] == "captured" and st["ended"] == "the close" and 1 <= st["passes"] <= 7
+    assert ft.report_line(OPEN.date(), root).startswith("feed trial capture (records only; decides nothing): ")
+    assert ft.needs_line(OPEN.date(), root) is None
+    (root / "OFF").write_text("stopped by hand")                     # a person's act: said in the counts line only
+    assert ft.report_line(OPEN.date(), root).endswith("OFF (stopped by hand)") and ft.needs_line(OPEN.date(), root) is None
+
+
+def test_a_run_stopped_by_its_pass_limit_does_not_claim_the_close_and_a_torn_line_is_closed_first(box):
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "BFRG", "open", est_entry=3.03, est_entry_at=OPEN.isoformat())
+    (root / "2026-12-07.capture.jsonl").write_text('{"pass": 9, "at": "half a li')          # the earlier run died here
+    api, clock = Api(), Clock()
+    out = ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=1)
+    assert "ended: the pass limit of this run" in out and ft.needs_line(OPEN.date(), root) is not None
+    raw = (root / "2026-12-07.capture.jsonl").read_text().splitlines()
+    assert raw[0] == '{"pass": 9, "at": "half a li' and json.loads(raw[1])["v"] == ft.VERSION and json.loads(raw[2])["pass"] == 1
+
+
+def test_a_pass_cut_short_by_the_budget_is_a_failed_pass_and_says_what_was_not_sent(box):
+    class Tight(Api):
+        def get(self, path, **params):
+            if len(self.calls) >= 3:
+                raise ft.Budget(path)
+            return super().get(path, **params)
+    p = ft.one_pass(Tight(), [{"symbol": "BFRG", "roles": [{"role": "long open"}]}], Clock().now)
+    assert [r["kind"] for r in p["reads"]] == ["trade", "quote", "trade", "budget"] and ft.failed(p)
+    assert "the rest of this pass was not sent" in p["reads"][-1]["note"]
+
+
+def test_the_reader_bounds_size_and_reports_every_kind_of_answer_as_it_was():
+    import httpx
+
+    def handler(request):
+        what = request.url.params["symbols"]
+        if what == "BIG":
+            return httpx.Response(200, content=b"x" * (ft.MAX_BYTES + 10))
+        if what == "NOPE":
+            return httpx.Response(403, json={"message": "subscription does not permit querying recent SIP data"})
+        if what == "TEXT":
+            return httpx.Response(200, content=b"not json")
+        if what == "LIST":
+            return httpx.Response(200, json=[1, 2])
+        if what == "DOWN":
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"trades": {"A": {"t": "x"}}})
+    r = ft.Reader("https://data.example", "k", "s", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    path = "/v2/stocks/trades/latest"
+    assert r.get(path, symbols="A", feed="sip") == (200, {"trades": {"A": {"t": "x"}}})
+    assert r.get(path, symbols="BIG", feed="sip") == (413, None)                     # over the cap: dropped, said
+    assert r.get(path, symbols="NOPE", feed="sip") == (403, None)
+    assert r.get(path, symbols="TEXT", feed="sip") == (200, None) and r.get(path, symbols="LIST", feed="sip") == (200, None)
+    assert r.get(path, symbols="DOWN", feed="sip") == (0, None)
+    r.close()
