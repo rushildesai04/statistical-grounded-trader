@@ -399,3 +399,43 @@ the owner's word.
 
 No purchase, subscription, feed switch, real order, size change, new entry or exit rule, or change to any
 registered calculation, cohort, frozen review or the H1 seal. Fade size stays 25%. Both alert books stay paper.
+
+## 10. Amendment of 2026-12-04, written before any paid data exists
+
+Owner 2026-12-04: "Reconcile the trial definition before activation ... Preserve already-fixed criteria, and explain
+any necessary amendment before examining trial results." No full-tape record of the trial exists; the entitlement
+has not been bought. Sections 5 to 8 stand. Four things change or are added, each with its reason.
+
+1. **The capture is a separate process, not a second reader inside the listener** (`feed-trial-capture-v1`,
+   `sgt.fast.feed_trial`). Reason: section 5 builds on the Stage 0 recorder, which taps the long book's reader and
+   has been switched off by the owner; it stays off. A separate process makes its own requests, opens the
+   operations database read-only and cannot run in a book's thread. Consequences for the measures, stated now:
+   M2 (candle delivery) is measured at the capture's own passes, every 15 s, which is the long book's cadence but
+   not its instants: it is reported as "a reader at the book's cadence", never as "the book's reader". M5 is
+   unchanged in method (the book's own pure functions on the captured frames). M10's "the book's pass duration
+   with the second reader on" becomes: the book's own cadence record on trial sessions against the sessions before,
+   plus the capture's requests per minute. The isolation rules of section 5 that concern a queue and a thread no
+   longer apply; the capture's own are in its module.
+2. **One measure is added: M11, the short book's entry step.** Reason: section 5 measures the long book's candles
+   and both books' stops and quotes, and has no line for the finding of 2026-12-04 (seven of 23 stock-days that
+   reached the short's entry step were not decided because the one-exchange feed had no print while the registered
+   replay entered). M11: for each alert that reaches the entry step, (a) whether a full-tape trade whose own time
+   stamp is inside the registered entry minute was RECEIVED by the capture before that minute ended, and (b) where
+   the tape did not trade in that minute, whether its first trade within five minutes was received within one pass
+   of its own time stamp. Criterion: reported with counts; **structural** only in this sense: a print stamped
+   more than one pass before the minute's end and not received before it is a feed or transport fault and is
+   listed. M11 counts eligibility that becomes decidable. It says nothing about what such entries make.
+3. **Three stages are named and kept apart**: entitlement and integration (the first session: M1, the forced
+   invalid-feed test of M9, well-formed records); operational reliability (the ten to twenty sessions of section
+   5, unchanged); the switch decision (section 6, unchanged). The first stage can only stop the trial early; it
+   passes nothing.
+4. **What the sample can support is stated before it is read.** Measures taken per look rest on thousands of looks
+   and support the percentiles their criteria name. Measures taken per alert do not: about 40 entry steps and about
+   10 stop crossings in ten sessions. With no failure in n events the failure rate is bounded at about 3/n at 95%
+   confidence (40 events: 7.5%; 10 events: 26%). M6's "at least 95% within one pass plus 2 s" and M11 are therefore
+   reported with their counts and that bound, and are called "not demonstrated" where the sample cannot carry the
+   criterion. The criterion's number is not changed to fit the sample, and a small clean sample is not a pass.
+
+Withdrawn the same day: the "20 consecutive alerts" and "within 5 seconds" lines proposed on 2026-12-02 in
+`locate_feasibility_2026-12-02.md`, which duplicated this proposal without reconciling with it.
+

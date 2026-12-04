@@ -12,7 +12,7 @@ import ops_notify  # noqa: E402
 
 # Jobs that never page by design (entrypoint.sh comments): the per-minute SMS poll (poll.log), and the options data
 # recorder's three steps, whose failures are listed by the nightly report from reports/options_recorder/run.log.
-SILENT = {"sms", "optprepare", "optcapture", "optafter"}
+SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial"}
 
 
 def cron_jobs() -> set[str]:
@@ -207,3 +207,19 @@ def test_every_sms_control_command_the_job_runner_uses_is_accepted_by_the_script
     assert sc.main(["lifecycle"]) == 0
     with pytest.raises(SystemExit):
         sc.main(["no-such-command"])
+
+
+# --- 2026-12-04: the full-tape trial capture is wired, quiet, low priority, and inactive by default --------------------
+
+def test_the_trial_capture_runs_as_a_quiet_low_priority_job_and_its_command_parses(tmp_path, monkeypatch, capsys):
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    assert "25 9 * * 1-5   /app/deploy/entrypoint.sh job feedtrial" in cron
+    text = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    assert "nice -n 19 python /app/scripts/feed_trial.py" in text and "trialstep run" in entry_cases()["feedtrial"]
+    assert '( "$0" job feedtrial || true ) &' in text[text.index("# Boot:"):]            # after a restart, in the background
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import feed_trial as script
+
+    monkeypatch.chdir(tmp_path)                                                         # no ON file here: inactive
+    assert script.main(["run"]) == 0 and "no ON file" in capsys.readouterr().out
+    assert script.main(["status"]) == 0 and "inactive" in capsys.readouterr().out

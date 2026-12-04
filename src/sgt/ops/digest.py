@@ -244,6 +244,19 @@ def options_needs(day: date, now_et: datetime) -> list[str]:
         return ["options recorder: tonight's mechanics check could not run"]
 
 
+def trial_needs(day: date) -> list[str]:
+    """The full-tape trial capture, when it is active and something is wrong with it (2026-12-04): off, not entitled,
+    no record for a session, failed passes, or a stop other than the close. Nothing when the trial is inactive."""
+    try:
+        from sgt.fast import feed_trial
+
+        line = feed_trial.needs_line(day)
+        return [line] if line else []
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("feed trial health check failed")
+        return ["feed trial capture: tonight's health check could not run"]
+
+
 def _etf_check(day: date, root: Path) -> list[str]:
     """The ETF price check while it fails (2026-12-03): one line EVERY night, with the night it began, the cause as
     far as it is known, and the night next month's weights are due. This line is what lets the job stop texting the
@@ -592,6 +605,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
               or "NO opening print" in r]
     needs += etf_needs(day)
     needs += options_needs(day, now_et)
+    needs += trial_needs(day)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")
     stuck = approvals.attention(db, now_et - timedelta(hours=24))

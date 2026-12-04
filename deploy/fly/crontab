@@ -107,6 +107,9 @@
 # nothing outside its own minute, so the 12:xx lines act only on a half day (13:00 close) and the 15:xx / 16:xx lines
 # only on a full day. prepare reads the contract lists BEFORE the 15:50 job; capture makes two requests at five
 # minutes before the close; after runs once the session is over.
+# 2026-12-04: full-tape trial capture, one process per session from 09:25 ET to the close. Inactive (one line, no
+# request) unless reports/feed_trial/ON exists and reports/feed_trial/OFF does not.
+25 9 * * 1-5   /app/deploy/entrypoint.sh job feedtrial
 40 12 * * 1-5  /app/deploy/entrypoint.sh job optprepare
 55 12 * * 1-5  /app/deploy/entrypoint.sh job optcapture
 20 13 * * 1-5  /app/deploy/entrypoint.sh job optafter

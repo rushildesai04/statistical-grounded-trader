@@ -39,9 +39,22 @@ does the locate cost"; the daily borrow fee on a held position is a second cost 
 ## 2. Exact owner actions that unblock it
 
 1. Send the vendor message (day audit, section 12). No commitment.
-2. Decide: open, or designate, a live margin account at that broker with at least $2,000 of equity, and say that
-   read-only keys for it may be put in the runner's secret store. Account, funding and agreements are the owner's
-   acts; the keys are entered by the owner, never pasted in chat.
+2. Decide, after the answers to questions 7 to 11: open, or designate, a live margin account at that broker, and
+   say that read-only keys for it may be put in the runner's secret store. $2,000 of equity is the documented
+   minimum to short at all; it is NOT shown to be enough for hard-to-borrow shorts or for the locate calls (table
+   below). Account, funding and agreements are the owner's acts; the keys are entered by the owner, never pasted
+   in chat.
+
+What a locate-capable account needs, five things kept apart (vendor pages read 2026-12-04; "not stated" means the
+pages are silent and the vendor message asks):
+
+| | What the vendor's pages say | Open |
+|---|---|---|
+| General margin and short selling | "All accounts are opened as margin accounts. Accounts with $2,000 or more equity will have access to margin trading and short selling." | - |
+| Hard-to-borrow eligibility | "Restricted to eligible margin accounts and requires an approved locate before a short-sale order can be submitted." "Eligible" is defined nowhere; no page ties it to the $2,000 | question 7 |
+| Access to the locate calls | part of the ordinary trading API ("full API support for locates for traders"); both calls: "not available in paper trading". Whether they must be enabled or requested: not stated | question 7 |
+| Charges | locate fee per share, in round lots of 100, "not credited back if you choose not to use the locate"; a daily borrow fee on a held position, at a rate the pages do not publish. Whether a QUOTE costs anything, and whether the locate fee is charged at acceptance or at use: not stated | questions 8, 10, 11 |
+| Approval and timing | locates offered from 8:00 PM ET Sunday to 8:00 PM ET Friday; "Active locates are single use". How long approval takes and how long a locate lasts: not stated | questions 9, 10 |
 3. After that: one word to start the record in section 3. No order permission is needed for it and none is asked.
 
 ## 3. The alert-time answer record (defined before any answer exists)
@@ -79,15 +92,19 @@ keys in use and prints no option price. Run on the runner at 00:15 ET on 2026-12
 (403 for each full-tape stock request and for the option feed, 404 for locate quotes on paper keys). Run it the
 hour an entitlement is approved, and again inside a session.
 
-Criteria, fixed now so they cannot be fitted to the result. Proposed by me; they become binding when the owner
-approves a purchase.
+**Criteria: the ones fixed on 2026-11-27 stand; mine of 12-02 are withdrawn (2026-12-04).** The paid-feed
+comparison was defined before any data in `proposal_realtime_feed_shadow_2026-11-27.md`, section 5
+(`feed-shadow-sip-v1`: ten full sessions, measures M1 to M10, each criterion labelled structural, measured or
+provisional). The table that stood here on 12-02 proposed "20 consecutive alerts" and a 5-second line for the same
+question without reconciling them with that text. Twenty alerts can show that a reader works; they cannot show
+reliability at a high percentile. No result existed when either was written. What remains of the 12-02 table:
 
-| Feed | Passes when | Measured today (free plan) |
+| Check | What it is | Status |
 |---|---|---|
-| Stock full tape | the check's three full-tape requests answer "yes"; and at three in-session runs (10:00, 13:00, 15:55 ET) at least 20 of the 21 model names have a usable quote (two-sided, at most 1% wide, at most 5 seconds old) | recent full-tape data refused (HTTP 403); on the one-exchange feed 14 of 21 names usable at one mid-afternoon read |
-| Stock full tape, the short book's question | on 20 consecutive alerts, the full tape's first print at or above the stop is seen by the live check within 5 seconds of the print (today: BFRG's stop crossing on 12-02 was seen 15.5 minutes late, by the official-candle check) | not measurable without the feed |
-| Option exchange feed | the check's two option requests answer "yes"; at the options recorder's capture second at least 20 of 21 selected contracts have a two-sided quote at most 5 seconds old on 5 consecutive sessions | refused (HTTP 403, agreement not signed) |
-| Locate quotes | section 3 | HTTP 404 on paper keys |
+| `scripts/entitlement_check.py`: the full-tape lines answer "yes" | the entitlement reaches the runner's keys (M1 of the 11-27 text) | kept, as the first-day check |
+| In-session count of model names with a usable quote (20 of 21) | an integration observation for the options recorder's stock side | kept as an observation; not a reliability criterion |
+| Option exchange feed: the check's two option lines "yes"; 20 of 21 selected contracts two-sided and at most 5 s old on 5 consecutive sessions | the option feed's own acceptance, a separate entitlement and a separate agreement | kept: it is the only criterion written for that feed, and it is the options plan's, not this trial's |
+| "20 consecutive alerts", "within 5 seconds" | - | **withdrawn**: replaced by M6 and by the measure added in the 11-27 text's amendment of 12-04 |
 
 What is NOT prepared on purpose: the live path's feed is not switched by a setting today (the one-exchange feed is
 written into the listener's requests), and the options recorder's feed is part of its registered record. Moving
@@ -131,8 +148,11 @@ draft of 12-03: four of those are answered above.
 >    professional or non-professional declaration required, what decides the category, and what does each cost?
 > 3. How is the subscription billed, how soon after upgrading is the entitlement active, can it be cancelled at any
 >    time, and is a partial month pro-rated or refunded?
-> 4. Is automated use by the account holder alone, with no display or redistribution to anyone else, permitted
->    under the standard terms?
+> 4. The data would be used by automated programs that the account holder runs on a cloud server, stored there,
+>    and shown to the account holder only: on a private web page behind a secret link that only the account holder
+>    opens, and in text messages to the account holder's own phone. Nobody else sees it and nothing is
+>    redistributed. Is that use (automated use, storage, and private display to the account holder alone) permitted
+>    under the standard terms, and does it change the subscriber category or the fees?
 >
 > Options data
 > 5. A request for the OPRA feed is refused with "OPRA agreement is not signed". Where is that agreement signed,
@@ -151,16 +171,22 @@ draft of 12-03: four of those are answered above.
 >
 > Thank you.
 
-**The smallest useful trial (the owner's decision; nothing is subscribed).** One month of the paid plan, $99 by the
-plans page, plus whatever question 2 adds.
+**The trial, in three stages that are not to be confused (owner 2026-12-04; nothing is subscribed).** One month of
+the paid plan, $99 by the plans page, plus whatever question 2 adds. The definition is the 11-27 text with its
+amendment of 12-04; this is its order of events.
 
-| Step | When | What it settles |
-|---|---|---|
-| `scripts/entitlement_check.py` on the runner | the hour the plan is active | whether the entitlement reaches the keys the runner uses (question 1 answered by measurement if the vendor has not answered) |
-| The same check inside a session, three times | first session | 20 of 21 model names with a usable quote (today 14 to 15) |
-| A full-tape reader BESIDE the live path, deciding nothing | 20 consecutive alerts | how many entry steps and stop crossings the full tape would have let the book decide in time (today: seven of 23 entry steps not decided; a stop seen 15.5 minutes late) |
-| Report against the criteria of section 4 | after the 20th alert | pass or fail, by the criteria fixed before the purchase |
-| Cancel, or ask for the next decision | before the month renews | switching the live path's feed is a separate authorization and a reviewed change of its own; so is the option feed for the recorder |
+| Stage | When | What it can show | What it cannot |
+|---|---|---|---|
+| 1. Entitlement and integration | the first session | the runner's keys are served the full tape (`entitlement_check.py`, `feed_trial.py check`); the capture writes well-formed records with both feed identifiers and the three time stamps; an invalid feed value raises the alarm and nothing falls back | anything about reliability |
+| 2. Operational reliability | ten full sessions, extended one at a time to at most twenty if fewer than 40 traded alerts were compared; nothing but the health counters is read before the last one ends | per-look measures (thousands of looks: candle delivery, freshness, failures) at the 95th to 99.5th percentile; per-alert measures (about 40 entry steps, about 10 stop crossings) only as counts with their interval | a high percentile for anything counted per alert: with no failure in n events the failure rate is bounded at about 3/n (40 events: 7.5%; 10: 26%). Such a measure is reported as "not demonstrated", never as passed |
+| 3. The switch decision | after the stage 2 report | whether a switch is worth proposing | the switch itself: a separate authorization, its own document and reviewed change |
+
+**Ready now, inactive.** The capture (`feed-trial-capture-v1`, `scripts/feed_trial.py`) is deployed switched off: it
+makes no request until a file named ON is put in its folder, which is done on the owner's word once the entitlement
+exists. It is its own process at the lowest priority, reads the operations database read-only, writes only its own
+files, records every read under its feed identifier (`sip-v1`, `iex-v0`) with the time sent, the time received and
+the vendor's own time stamp, and never fills a failed full-tape read from another feed. A refusal for entitlement
+stops it for the day and is said in the nightly report. Rollback: a file named OFF, no restart.
 
 What the trial cannot show: that a timely stop or a decided entry makes the short book profitable. It removes a
 known measurement and execution gap; the economics are the registered cohort's to answer.
