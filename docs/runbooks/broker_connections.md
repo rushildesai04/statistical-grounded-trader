@@ -27,6 +27,17 @@ Sources and exact quotes: `.claude/work` notes of the research are not shipped; 
 `src/sgt/brokers/connect/` carry what each claim rests on. Everything about Schwab's portal is unverified by us
 because the portal refuses automated reading: read its pages when you create the app.
 
+## The Mac and the cloud runner (checked 2026-12-05)
+
+| | Where it is | What that means |
+|---|---|---|
+| Keys and sign-ins | this Mac's keychain (service `sgt`), written only by `broker_setup.py` at hidden prompts | the runner has none: its secret list holds no Schwab, Webull or Robinhood name (listed by name 2026-12-05) |
+| Refresh | Schwab: access token 30 minutes, renewed by the one-writer token manager; sign-in again in the browser every 7 days. Webull: valid while used at least every 15 days. Robinhood: lifetime not documented | each renewal happens on the Mac, when a command runs. Nothing renews a sign-in while the Mac is off |
+| Local-only parts | the browser sign-in, the loopback listener that receives the broker's answer, the keychain | none of them can run on the runner as built |
+| What reads a connection | `broker_setup.py verify` and nothing else | no book, report or study; no order path |
+
+A sign-in completed on the Mac is a local read-only link. It is not an unattended integration. For the runner to use a broker, each of these is still to be built and separately approved: a secret on the runner per broker; for Schwab a weekly hand-over of the new sign-in (the token store for a headless host exists, `schwab_token_store`, and is not switched on); for Webull the token approval and the 15-day use; for Robinhood nothing is designed (a beta interface). Robinhood's sign-in page being found (`preflight`) is discovery, not a sign-in.
+
 ## What a connection proves, and what it does not
 
 `verify` asks the broker, read-only, and lists each capability as yes, unavailable (with the HTTP status) or not

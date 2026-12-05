@@ -109,6 +109,14 @@ def checklist(store, now, sandbox: bool, say) -> int:
     return len(todo)
 
 
+# The broker's own page for the step only the owner can do there. Opened in the browser on a typed "y", never read
+# by this program (Schwab's portal refuses automated reading; none of them is scraped).
+OFFICIAL = {"schwab": ("https://developer.schwab.com", "Schwab's developer portal (create the app; callback exactly "
+                       + schwab.DEFAULT_CALLBACK + ")"),
+            "webull": ("https://developer.webull.com", "Webull's developer site (apply for API service, generate the key)"),
+            "robinhood": ("https://robinhood.com", "Robinhood (switch on Agentic Trading in your account, if you accept its terms)")}
+WHERE = ("Where this lives: every key and sign-in is in THIS Mac's keychain. The cloud runner holds no broker key and "
+         "no book reads a broker: a connection made here is a local read-only link, not an unattended integration.")
 QUESTION = {core.NEEDS_APP: "Do you have this broker's approved app key and secret at hand now",
             core.NEEDS_LOGIN: "Sign in to this broker now (your browser or its app will ask you to approve)",
             core.EXPIRED: "The stored sign-in has expired. Sign in again now"}
@@ -127,6 +135,11 @@ def guided(store, now, sandbox: bool, *, ask, say, open_browser, confirm) -> int
                 show(do_verify(b, store, now, sandbox), say)
                 continue
             q = QUESTION.get(st.stage)
+            link, what = OFFICIAL[b]
+            if st.stage == core.NEEDS_APP or (b == "robinhood" and st.stage == core.NEEDS_LOGIN):
+                say(f"  the step that is yours: {what}")
+                if confirm(f"Open {link} in your browser now? [y/N] ").strip().lower() in ("y", "yes"):
+                    open_browser(link)
             if q is None or confirm(f"{q}? [y/N] ").strip().lower() not in ("y", "yes"):
                 if st.next_action:
                     say(f"  left as it is. NEXT: {st.next_action}")
@@ -151,9 +164,10 @@ def preflight(say) -> int:
     finally:
         wire.close()
     say("  robinhood  " + (f"NOT usable now: {why}" if why else
-                           "published sign-in metadata served; its three endpoints are on robinhood.com and it offers "
-                           "the PKCE method this client uses. Not checked: whether your account may register a client "
-                           "(known only when you sign in)."))
+                           "sign-in page found (discovery only; this is NOT a sign-in): the published sign-in metadata "
+                           "is served, its three endpoints are on robinhood.com and it offers the PKCE method this "
+                           "client uses. Not checked: whether your account may register a client (known only when you "
+                           "sign in). State stays: needs authorization."))
     say("  schwab     not checked: every call needs your approved app key; none is sent without it.")
     say("  webull     not checked: every call is signed with your app key; none is sent without it.")
     return 1 if why else 0
@@ -189,6 +203,7 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
                 show(st, say)
         checklist(store, now, a.sandbox, say)
         say("\nOne guided pass over all three: python scripts/broker_setup.py setup")
+        say(WHERE)
         return 0
     if a.action == "verify":
         rc = 0
