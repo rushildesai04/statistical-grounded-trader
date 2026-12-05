@@ -129,8 +129,11 @@ class FileSecrets:
     atomically. It answers only the names in ``NAMES``; anything else is not there (get) or refused (put)."""
 
     def __init__(self, root: Path) -> None:
+        # mkdir(parents=True) gives a missing PARENT the default mode, so the secret store itself is made first,
+        # private, when it does not exist yet (the token store of the order path makes it 0700 the same way)
+        Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
         self.root = Path(root) / FOLDER
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o700, exist_ok=True)
         os.chmod(self.root, 0o700)
 
     def _path(self, broker: str) -> Path:
@@ -207,8 +210,9 @@ def store_root() -> Path | None:
 def locked(root: Path) -> Iterator[None]:
     """One process at a time uses the links: the scheduled check, a hand-over and a removal never interleave (a
     renewal that is half done when a new sign-in arrives would store the older token over the newer one)."""
+    Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(root) / FOLDER
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, exist_ok=True)
     with os.fdopen(os.open(folder / ".lock", os.O_WRONLY | os.O_CREAT, 0o600), "w") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
@@ -267,8 +271,15 @@ def check(broker: str, store: FileSecrets, now: datetime, before: dict | None = 
 
 
 def looks_secret(text: str) -> bool:
-    """A long unbroken token-like run, or a long run of digits (an account number): never written to the state."""
-    return bool(re.search(r"[A-Za-z0-9_\-]{40,}", text) or re.search(r"\b\d{8,}\b", text))
+    """A token-like run, or a long run of digits (an account number): never written to the state.
+    Security review 2026-12-05 (low): the first form of this (40 plain characters in a row) missed 32-character app
+    keys, base64 with + / = and dotted tokens. Now: 32 plain characters in a row, or 24 of the wider token alphabet
+    in a row that mix upper case, lower case and a digit (what an encoded token looks like and a path, a host name
+    or a class name does not). It is a backstop: no raw value is ever put in a row."""
+    if re.search(r"[A-Za-z0-9_\-]{32,}", text) or re.search(r"\b\d{8,}\b", text):
+        return True
+    return any(re.search(r"[a-z]", m) and re.search(r"[A-Z]", m) and re.search(r"\d", m)
+               for m in re.findall(r"[A-Za-z0-9_\-+/=.]{24,}", text))
 
 
 def write_state(rows: dict[str, dict], now: datetime, path: Path = STATE) -> dict:

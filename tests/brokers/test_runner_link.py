@@ -92,6 +92,7 @@ def test_the_store_is_private_files_in_its_own_folder_and_a_renewal_never_create
     assert store.adopt("schwab", {**schwab_bundle(), "extra": "1"}) != "" and not store.linked("schwab")
     assert store.adopt("schwab", schwab_bundle()) == "" and store.linked("schwab")
     folder = tmp_path / "secrets" / runner.FOLDER
+    assert stat.S_IMODE((tmp_path / "secrets").stat().st_mode) == 0o700          # the store itself, made when missing
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700 and stat.S_IMODE((folder / "schwab.json").stat().st_mode) == 0o600
     assert sorted(p.name for p in folder.iterdir()) == ["schwab.json"]
     assert store.get("schwab_refresh_token") == REFRESH and store.get("webull_app_key") is None and store.get("nope") is None
@@ -196,6 +197,30 @@ def test_a_row_that_looks_like_it_holds_a_credential_is_never_written(tmp_path, 
     assert state["links"]["webull"]["fails"] == 2
     monkeypatch.setenv(runner.PILOT_ENV, "1")
     assert runner.write_state({}, NOW)["order_path"] == "on"          # said, never hidden
+
+
+@pytest.mark.parametrize("text,secret", [
+    ("K" * 32, True), ("aB3+dEf/gH1=jKl+mN0/pQr=sTu+vWx/", True), ("eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSMeKKF2Q", True),
+    ("account 123456789", True), ("Z" * 44, True),
+    ("2026-12-05T23:20:10+00:00", False), ("signed in 2026-12-05; the next sign-in is due by 2026-12-12 15:00 UTC", False),
+    ("Webull refused the key, the signature or the token (HTTP 401/403)", False),
+    ("the check stopped (BrokerUnavailableError)", False), ("reports/brokers/runner_link.json", False),
+    ("api.webull.com/openapi/account/list answered 503", False),
+])
+def test_the_backstop_knows_the_shapes_tokens_come_in_and_leaves_ordinary_words_alone(text, secret):
+    assert runner.looks_secret(text) is secret
+
+
+def test_every_row_the_real_checks_write_passes_the_backstop_unchanged(store):
+    """The backstop must not eat honest rows: a connected, an expired, a refused and an unverified row are written
+    as they are (a row it replaced would say "not written")."""
+    assert store.adopt("schwab", schwab_bundle()) == "" and store.adopt("webull", webull_bundle()) == ""
+    for s_kw, w_kw in (({}, {"statuses": ("NORMAL",)}), ({"token": 401}, {"statuses": ("NORMAL",), "auth": 401}),
+                       ({"token": 503}, {"statuses": ("NORMAL",), "reads": 503})):
+        state = runner.run(store, NOW, clients=clients(Schwab(**s_kw), Webull(**w_kw)))
+        assert not [r for r in state["links"].values() if "not written" in str(r.get("detail"))], state["links"]
+    assert store.adopt("schwab", schwab_bundle(8)) == ""
+    assert "not written" not in runner.run(store, NOW, only="schwab", clients=clients(Schwab()))["links"]["schwab"]["detail"]
 
 
 def test_with_no_link_the_check_asks_no_broker_anything(store, tmp_path):
