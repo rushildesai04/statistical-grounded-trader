@@ -277,7 +277,7 @@ def test_the_command_shows_real_state_one_checklist_and_never_prints_a_stored_se
     assert "SCHWAB     needs app credentials" in text and "WEBULL     needs app credentials" in text
     assert "ROBINHOOD  needs authorization" in text and text.count("NEXT:") == 3
     assert "Your checklist:" in text and "  3. robinhood:" in text
-    assert "The cloud runner holds no broker key" in text and "not an unattended integration" in text
+    assert "not an unattended integration, until it is handed to the cloud runner" in text and "No book reads a broker" in text
     assert bs.main(["connect"], store=store, say=out.append) == 2                         # one broker at a time
     store.put("schwab_app_key", "K" * 32)
     assert bs.scrub("the key is " + "K" * 32, store) == "the key is <hidden>"
@@ -288,8 +288,10 @@ def test_the_command_shows_real_state_one_checklist_and_never_prints_a_stored_se
 
 
 def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failure_never_stops_the_others(tmp_path, monkeypatch):
-    """Owner 2026-12-05: one streamlined flow for all three. It offers each step; it opens, asks and stores nothing
-    unless the owner types "y"; a broker that fails is said and the pass goes on."""
+    """Owner 2026-12-05: one streamlined flow for all three. It signs in, asks for a key and stores nothing unless the
+    owner types "y"; a broker that fails is said and the pass goes on. The broker's own page for the step that is the
+    owner's opens without a question (owner, same day: "do not repeatedly ask permission to open routine setup pages
+    already authorized"); --no-open leaves the browser alone. Nothing here reaches the cloud runner (no ``call``)."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import broker_setup as bs
 
@@ -299,10 +301,14 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     kw = dict(store=store, say=out.append, ask=lambda q: hidden.append(q) or "", open_browser=opened.append)
     assert bs.main(["setup"], confirm=lambda q: asked.append(q) or "n", **kw) == 1
     text = "\n".join(out)
-    assert len(asked) == 6 and opened == [] and hidden == [] and store.values == {}       # offered; nothing done
-    assert [q for q in asked if q.startswith("Open ")] == [
-        "Open https://developer.schwab.com in your browser now? [y/N] ",
-        "Open https://developer.webull.com in your browser now? [y/N] ", "Open https://robinhood.com in your browser now? [y/N] "]
+    assert len(asked) == 3 and hidden == [] and store.values == {}                        # offered; nothing signed in or stored
+    assert not [q for q in asked if q.startswith("Open ")]                                # a page is never a question
+    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]
+    assert text.count("in your browser.") == 3 and "Cloud runner links" not in text       # no way to the runner: not asked
+    opened.clear()
+    out_quiet: list[str] = []
+    assert bs.main(["setup", "--no-open"], confirm=lambda q: "n", **{**kw, "say": out_quiet.append}) == 1
+    assert opened == [] and "in your browser." not in "\n".join(out_quiet)
     assert "callback exactly https://127.0.0.1:8182" in text
     assert text.count("left as it is. NEXT:") == 3 and "Your checklist:" in text and "  3. robinhood:" in text
     assert [ln for ln in out if ln.startswith("\n--- ")] == [
@@ -322,7 +328,7 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     assert bs.main(["setup"], confirm=lambda q: "Y", **kw) == 1
     text = "\n".join(out)
     assert tried == ["schwab", "webull", "robinhood"] and "K" * 40 not in text
-    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]   # only on "y"
+    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]
     opened.clear()
     assert "schwab: stopped (RuntimeError); nothing was stored for it in this step. The others continue." in text
     # a connected broker is checked read-only, never signed in again

@@ -141,3 +141,26 @@ def test_fade_tape_never_shows_zero_dollars_when_it_could_not_draw_and_fits_a_ph
     assert 'id="s-usd">–</span>' in t and 'id="s-n">–</span>' in t and 'id="s-usd">$0' not in t
     assert "no figure above is a result" in t and 'setAttribute("role", "alert")' in t
     assert "grid-template-columns: minmax(0, 1fr); }" in t.split(".wrap {")[1].split("}")[0] + "}"
+
+
+def test_the_page_shows_what_this_server_holds_of_each_broker_and_a_link_that_needs_the_owner(tmp_path):
+    """Owner 2026-12-05: "show the actual connection state"; expiry and refusal are reported. The page reads the state
+    the scheduled check wrote (no secret in it); a missing or broken state is an empty table, never a stopped page."""
+    from datetime import datetime, timezone
+
+    from sgt.brokers import link_state
+
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)
+    rows, needs = books_page.broker_links(now, tmp_path)                       # never written: three "not linked" rows
+    assert [r["stage"] for r in rows[1:]] == [link_state.NOT_LINKED] * 3 and rows[0]["ever"] is False and needs == []
+    d = tmp_path / "brokers"
+    d.mkdir()
+    (d / "runner_link.json").write_text(json.dumps({"written_at": "2026-12-07T13:20:00+00:00", "order_path": "off", "links": {
+        "schwab": {"stage": "expired", "checked_at": "2026-12-07T13:20:00+00:00", "detail": "the weekly sign-in lapsed", "fails": 1}}}))
+    rows, needs = books_page.broker_links(now, tmp_path)
+    assert rows[1]["tone"] == "bad" and rows[1]["words"] == "expired" and len(needs) == 1 and needs[0].startswith("Charles Schwab runner link")
+    (d / "runner_link.json").write_text("{not json")
+    assert books_page.broker_links(now, tmp_path)[1] == []
+    t = (Path(books_page.__file__).parent / "templates" / "books.html").read_text()
+    for must in ('id="links-table"', "renderLinks()", "DATA.link_needs", "Order submission from this server is", "head.order_path"):
+        assert must in t, must

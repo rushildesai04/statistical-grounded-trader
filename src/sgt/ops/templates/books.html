@@ -276,10 +276,15 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   </section>
 
   <section class="sec" id="setup" hidden aria-label="Setup waiting on you">
-    <div class="sec-head"><h2>Setup waiting on you</h2><span class="small">not alerts: nothing here is failing</span></div>
+    <div class="sec-head"><h2>Setup and broker links</h2><span class="small">setup steps are not alerts; a link that needs you is also said at the top of this page</span></div>
     <div id="brokers-wrap" hidden><h3>Broker connections</h3>
       <div class="brokers" id="brokers"></div>
-      <p class="note">States are as last recorded in the repository: a sign-in lives in the Mac's keychain and this server cannot see it. One command walks all three: python scripts/broker_setup.py setup. A connection is for reading only; no order can be sent from it.</p></div>
+      <p class="note">The cards are setup steps as last recorded in the repository: a sign-in made on the Mac lives in its keychain and this server cannot see it. One command walks all three and offers the hand-over: python scripts/broker_setup.py setup.</p></div>
+    <div id="links-wrap" hidden><h3>Broker links on this server (read-only)</h3>
+      <div class="scroll"><table class="data cards" id="links-table">
+        <thead><tr><th>Broker</th><th>Link on this server</th><th>Last check</th><th>Sign-in due</th><th>What the last check could read</th></tr></thead>
+        <tbody id="links-rows"></tbody></table></div>
+      <p class="note" id="links-note"></p></div>
     <h3 id="setup-other-h" hidden>Other steps</h3>
     <ul class="plain" id="setup-list"></ul>
   </section>
@@ -642,7 +647,24 @@ function renderDetail(id) {
   sec.hidden = false; jump("detail");
 }
 
+function renderLinks() {                   // what THIS server holds and last verified; never a key, a sign-in or an account number
+  const all = DATA.links || [], head = all[0], list = all.slice(1);
+  if (!head || !list.length) return;
+  $("setup").hidden = false; $("links-wrap").hidden = false;
+  const tone = { ok: "on", wait: "waiting", bad: "bad", plain: "plain" };
+  list.forEach(r => { const tr = el("tr");
+    td(tr, "Broker", r.title);
+    const s = td(tr, "Link"); s.append(badge(r.words, tone[r.tone] || "plain")); if (r.detail) s.append(el("span", "sub", r.detail));
+    td(tr, "Last check", r.stage === "not linked" || r.stage === "not supported on the runner" ? "–" : (r.checked || "–"));
+    td(tr, "Sign-in due", r.due || "–");
+    td(tr, "Could read", (r.caps || []).length ? r.caps.map(c => c[0] + ": " + c[1]).join(" · ") : "–");
+    $("links-rows").append(tr); });
+  $("links-note").textContent = (head.ever ? "Last written " + (head.written || "at an unknown time") + " by the scheduled check on this server (08:20 and 18:20 ET, every day)." : "The scheduled check has not written a state yet.")
+    + " A link exists here only after a working sign-in was handed over from the Mac; the check then verifies and renews it, read-only. Order submission from this server is " + head.order_path
+    + ". No key, sign-in or account number is on this page.";
+}
 function renderSetup() {
+  renderLinks();
   const open = (DATA.setup || []).filter(s => s && !s.done);
   if (!open.length) return;
   $("setup").hidden = false;
@@ -670,6 +692,7 @@ function boot() {
   if (!DATA) problems.push("The page was built without its data. The next build replaces it.");
   else {
     (DATA.errors || []).forEach(x => problems.push(x));
+    (DATA.link_needs || []).forEach(x => problems.push(x));
     const age = sgtAge(DATA.asof);
     if (age && age.minutes > 80 * 60) problems.push("This snapshot was built " + age.text + " (" + DATA.generated + "): what it shows may be out of date.");
   }

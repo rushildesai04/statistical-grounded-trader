@@ -514,3 +514,23 @@ def test_headline_counts_trading_books_only(db):
     assert f"{bold(digest.usd(long_usd + new_usd))} today" in head
     assert "model tests" not in split and "yardsticks" not in split and f"long calls {digest.usd(long_usd)}" in split
     assert aside.startswith(f"{italic('not in the total:')} model tests -$") and "yardsticks -$300" in aside
+
+
+def test_a_broker_link_that_lapsed_is_an_alert_and_a_broker_never_linked_is_not(db, tmp_path):
+    """Owner 2026-12-05: "revocation, reconnect, expiry, and failure reporting" and "separate operational alerts from
+    owner setup actions". The report reads the state the runner's scheduled check wrote; never linked = no line."""
+    quiet = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    assert "runner link" not in quiet and "broker link" not in quiet                       # no state file at all
+    d = tmp_path / "reports" / "brokers"
+    d.mkdir(parents=True)
+    fresh = NOW.astimezone(timezone.utc).isoformat()
+    (d / "runner_link.json").write_text(json.dumps({"written_at": fresh, "links": {
+        "schwab": {"stage": "not linked"}, "webull": {"stage": "not linked"}, "robinhood": {"stage": "not supported on the runner"}}}))
+    assert "runner link" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    (d / "runner_link.json").write_text(json.dumps({"written_at": fresh, "links": {
+        "schwab": {"stage": "expired", "fails": 1}, "webull": {"stage": "connected"}}}))
+    loud = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    assert "\u2022 Charles Schwab runner link: the sign-in lapsed. On the Mac: python scripts/broker_setup.py connect schwab" in loud
+    assert bold('NEEDS YOU') in loud and "Webull" not in loud and "Nothing needs you" not in loud
+    (d / "runner_link.json").write_text("{broken")
+    assert "runner link" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])   # unreadable = no state
