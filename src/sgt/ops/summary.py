@@ -201,7 +201,7 @@ def build(db: OpsStore, day: date) -> str:
     except Exception:  # noqa: BLE001 - one informational line; said, never silent and never a pass
         lines.append("📡 feed recorder: not measured: the check could not be read")
     total = f["usd"] + lg["usd"] + sum(v for _, v in counted)     # the same books the nightly digest adds up
-    lines.append(f"🧾 Paper total (trading books): {bold(_usd(total))}")
+    lines.append(f"🧾 Paper total (separate trading books, summed): {bold(_usd(total))}")
     page = chartserver.link()
     if page:
         lines.append(f"📈 Charts: {page}")

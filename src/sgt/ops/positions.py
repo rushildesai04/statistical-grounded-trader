@@ -85,6 +85,42 @@ ALERT = {
     "scan": ("Scanner (paused by the owner)", "stock, short", EXPERIMENT,
              "stop 20% above the entry, or cover 60 minutes after it", "as the alert fade; five trades, then paused"),
 }
+# 2026-12-05 (owner: "show each book's allocated capital alongside its dollar P&L and percentage return"; "for
+# turn-of-month SPY, display the current $100,000 simulated allocation and distinguish the $2,000 pilot design. Do not
+# silently resize it"). Every book is its own simulated $100,000 (``sgt.ops.book.NAV0``; the alert books compound from
+# the same figure): nothing here changes a size, it only says the size each book already runs at. How much of that
+# capital a book uses is READ from its own records (``_use``), never restated from a rule in prose. The pilot figure
+# is the real-money design's (docs/research/live_pilot_schwab_2026-11-05.md, its table: "turn-of-month SPY | $2,000");
+# the pilot was never enabled, so no result on this site is at that size.
+PILOT = {"tom": {"usd": 2000.0, "note": "The real-money pilot design sizes this strategy at $2,000. The pilot is not "
+                 "enabled and this paper book was never resized to it: every figure here is on the simulated "
+                 "$100,000, which is why its days are large beside the other books'."}}
+
+
+def _use_daily(rows: list[dict]) -> dict:
+    """How much of its capital a daily book has had invested, from its own marks: gross weight at the last mark and
+    the most on any session, and the largest single holding ever."""
+    gross, top = [], 0.0
+    for r in rows:
+        h = [abs(v) for v in json.loads(r["holdings"] or "{}").values()]
+        gross.append(sum(h))
+        top = max([top] + h)
+    return {"kind": "holdings", "now": gross[-1] if gross else 0.0, "peak": max(gross, default=0.0), "largest": top}
+
+
+def _use_alert(rows: list[dict], walk: dict[int, dict]) -> dict:
+    """The share of the book each settled trade was booked at: the smallest, the largest and the latest."""
+    ws = [(r["weight"] if r["weight"] is not None else fade.WEIGHT) for r in rows if r["id"] in walk]
+    return {"kind": "per trade", "n": len(ws), "low": min(ws, default=None), "high": max(ws, default=None),
+            "last": ws[-1] if ws else None}
+
+
+# What the combined headline is, said on the page beside it (owner 2026-12-05). No ledger keeps one shared account
+# across the books (each ``book_nav`` chain and each alert book compounds alone), so no combined return exists.
+COMBINED = ("The headline adds the dollars of separate simulated books, each run on its own $100,000. It is not the "
+            "return of one shared account: no combined, capital-constrained account is kept, so the books never "
+            "compete for the same cash and no combined percentage is shown. A percentage on this page is always one "
+            "book's dollars on that book's own $100,000.")
 RELIABLE = [
     "Daily books: orders, marks and per-symbol dollars from each book's first session. Per-symbol dollars of sessions "
     "before 2026-11-15 were replayed from daily closes afterwards (each within $1 of the book).",
@@ -317,6 +353,7 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
         books.append({"key": s, "name": name, "category": category(s), "kind": "daily", "instrument": instrument,
                       "series": series, "headline": digest.group(s) not in digest.NOT_COUNTED,
                       "policy": policy, "cost": DAILY_COST, "state": "on", "value": last["nav"],
+                      "capital": NAV0, "ret": last["nav"] / NAV0 - 1, "use": _use_daily(rows), "pilot": PILOT.get(s),
                       "total": last["nav"] - NAV0, "since": rows[0]["session"], "last_mark": last["session"],
                       "mark_at": _iso(_close(cal, last["session"])),
                       "day": last["nav"] - last["nav"] / (1 + last["ret"]) if last["ret"] > -1 else None,
@@ -426,16 +463,21 @@ def booked(db: OpsStore, table: str) -> dict[int, dict]:
         w = fade.WEIGHT if r["weight"] is None else r["weight"]      # the book's own factor; never a guess for a zero
         usd = v * w * r["net"]
         late = r["session"] < newest                     # booked after a trade of a later session
-        out[r["id"]] = {"usd": usd, "base": v, "late": late, "note": None}
+        at = _dt(r.get("settled_at"))
+        # 2026-12-05 (owner: a late-booked trade's detail must tell apart its trade date, the date it was booked,
+        # the booked dollars and any reconstructed comparison): the facts, each on its own, beside the sentence
+        out[r["id"]] = {"usd": usd, "base": v, "late": late, "note": None, "session": r["session"],
+                        "booked_at": _iso(at), "alt_base": None, "alt_usd": None}
         if late:
             before = NAV0
             for q in rows:                               # the book's value before this trade's own day, as fade.nav(through)
                 if q["session"] < r["session"]:
                     before *= 1 + (fade.WEIGHT if q["weight"] is None else q["weight"]) * q["net"]
-            day = str(r.get("settled_at") or "")[:10]
+            day = f"{at.astimezone(ET):%Y-%m-%d %H:%M} ET" if at else ""
             other = before * w * r["net"]
+            out[r["id"]].update(alt_base=before, alt_usd=other)
             out[r["id"]]["note"] = (
-                f"booked late{f' ({day} UTC)' if day else ''}, after trades of later sessions: {_money(usd)} on the "
+                f"booked late{f' ({day})' if day else ''}, after trades of later sessions: {_money(usd)} on the "
                 f"book's value then (${v:,.2f}). On the book's value before its own day (${before:,.2f}) the same "
                 f"result is {_money(other)}, {_money(abs(usd - other))[1:]} apart")
         v += usd
@@ -490,6 +532,11 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
               "model": (modeled or {}).get((side, r["id"])) if key in ("fade", "long") and settled else None,
               "provenance": [f"{table} row {r['id']}"] + [f"{k}: {r[k]}" for k in (
                   "alert_type", "kind", "rules", "entry_rule", "calc", "via", "exit_reason") if k in have and r.get(k)]}
+        if settled:
+            bk = walk[r["id"]]
+            ep["booking"] = {"session": bk["session"], "booked_at": bk["booked_at"], "usd": bk["usd"], "base": bk["base"],
+                             "weight": w, "late": bk["late"], "alt_base": bk["alt_base"], "alt_usd": bk["alt_usd"],
+                             "record": str(r.get("reason") or "")[:300] or None}
         if settled and walk[r["id"]]["late"]:
             ep["flags"].append({"k": "booked late", "t": walk[r["id"]]["note"]})
             ep["provenance"].append(walk[r["id"]]["note"])
@@ -534,6 +581,7 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
             "series": series[-MAX_SERIES:], "headline": True,     # the nightly headline adds fade, longs and scanner
             "pending": sum(r["status"] in ("open", "est_closed") for r in rows),   # entered, not settled yet
             "cost": cost, "state": "paused" if key == "scan" else ("off" if off and off(db) else "on"), "value": v,
+            "capital": NAV0, "ret": v / NAV0 - 1, "use": _use_alert(rows, walk), "pilot": PILOT.get(key),
             "total": v - NAV0, "since": rows[0]["session"] if rows else None, "last_mark": last, "mark_at": None,
             "day": day.get(last) if last else None, "holdings": {}, "stale": None, "unbacked": None,
             "sessions": len(day), "trades": sum(r["status"] == "settled" for r in rows)}
@@ -598,6 +646,7 @@ def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dic
         out["episodes"] += e
         out["events"] += v
     out["headline"] = headline(out["books"])
+    out["capital"] = {"each": NAV0, "combined_account": False, "note": COMBINED}
     order = [TRADING, EXPERIMENT, YARDSTICK]
     out["books"].sort(key=lambda b: (order.index(b["category"]) if b.get("category") in order else 9,
                                      b.get("kind") != "alert", b.get("name") or ""))

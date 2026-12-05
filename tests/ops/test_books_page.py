@@ -119,3 +119,25 @@ def test_every_page_gets_the_one_design_system_and_no_marker_is_left_or_comes_fr
     # nothing pulses to suggest live data, and money is written once
     assert ".dot::after { content: none; animation: none; }" in polish
     assert "node.textContent = fmt(to);\n}" in main and "requestAnimationFrame(step)" not in main
+
+
+def test_the_page_shows_capital_and_return_per_book_and_how_a_trade_was_booked():
+    """Owner 2026-12-05: each book's allocated capital beside its dollars and its return; the headline is said to be a
+    sum of separate books; a late-booked trade's detail tells its four facts apart. Template-level: the sections and
+    the words exist, and every figure in them is written as text from the data (never a number typed into the page)."""
+    t = (Path(books_page.__file__).parent / "templates" / "books.html").read_text()
+    for must in ('id="capital"', 'id="cap-table"', 'id="cap-note"', "renderCapital()", "Allocated (simulated)", "Return on its own capital",
+                 'id="d-booking-wrap"', '"trade date"', '"booked dollars"', '"reconstructed comparison"', "not booked anywhere",
+                 "no total row is shown", "of its own"):
+        assert must in t, must
+    assert "cap.note" in t and "b.pilot.usd" in t and "b.pilot.note" in t          # the words come from the data
+    assert "$2,000" not in t.split("<script>")[1].replace("the pilot design's $2,000 is not applied", "")   # one stated sentence only
+
+
+def test_fade_tape_never_shows_zero_dollars_when_it_could_not_draw_and_fits_a_phone():
+    """Seen on the deployed page in a real browser, 2026-12-05: with the chart library blocked the tiles read "$0" and
+    "0 trades" (nothing had been counted), and at 390 px the one column was 16 px wider than the screen."""
+    t = (Path(books_page.__file__).parent / "templates" / "trade_charts.html").read_text()
+    assert 'id="s-usd">–</span>' in t and 'id="s-n">–</span>' in t and 'id="s-usd">$0' not in t
+    assert "no figure above is a result" in t and 'setAttribute("role", "alert")' in t
+    assert "grid-template-columns: minmax(0, 1fr); }" in t.split(".wrap {")[1].split("}")[0] + "}"

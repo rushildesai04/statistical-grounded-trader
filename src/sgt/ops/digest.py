@@ -654,7 +654,10 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     # a closed day is said first, from the calendar. Whatever the books still show for the date follows it unchanged
     # (normally $0), and so does every NEEDS YOU line, job failures included: closed is never a reason to hide one
     said = f"{bold(closed_words)}; " if open_day is False else ""
-    lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper, trading books)')}"
+    # 2026-12-05 (owner: "make clear that the combined headline sums separate simulated books; it is not the return
+    # of one shared, capital-constrained account"): each trading book is its own simulated $100,000; the total is
+    # their dollars added, and no combined account or combined percentage exists (site, Books page: capital table)
+    lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper; separate trading books, summed)')}"
              + (f"\n{split}" if split else "") + (f"\n{italic('not in the total:')} {not_counted}" if not_counted else "")]
     lines += ((["", f"\U0001F6A8 {bold('NEEDS YOU')}"] + [f"\u2022 {n}" for n in needs]) if needs else
               ["\u2705 Nothing needs you. Jobs OK (24h)."])
