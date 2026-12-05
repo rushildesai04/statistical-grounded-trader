@@ -277,6 +277,7 @@ def test_the_command_shows_real_state_one_checklist_and_never_prints_a_stored_se
     assert "SCHWAB     needs app credentials" in text and "WEBULL     needs app credentials" in text
     assert "ROBINHOOD  needs authorization" in text and text.count("NEXT:") == 3
     assert "Your checklist:" in text and "  3. robinhood:" in text
+    assert "The cloud runner holds no broker key" in text and "not an unattended integration" in text
     assert bs.main(["connect"], store=store, say=out.append) == 2                         # one broker at a time
     store.put("schwab_app_key", "K" * 32)
     assert bs.scrub("the key is " + "K" * 32, store) == "the key is <hidden>"
@@ -298,7 +299,11 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     kw = dict(store=store, say=out.append, ask=lambda q: hidden.append(q) or "", open_browser=opened.append)
     assert bs.main(["setup"], confirm=lambda q: asked.append(q) or "n", **kw) == 1
     text = "\n".join(out)
-    assert len(asked) == 3 and opened == [] and hidden == [] and store.values == {}       # offered; nothing done
+    assert len(asked) == 6 and opened == [] and hidden == [] and store.values == {}       # offered; nothing done
+    assert [q for q in asked if q.startswith("Open ")] == [
+        "Open https://developer.schwab.com in your browser now? [y/N] ",
+        "Open https://developer.webull.com in your browser now? [y/N] ", "Open https://robinhood.com in your browser now? [y/N] "]
+    assert "callback exactly https://127.0.0.1:8182" in text
     assert text.count("left as it is. NEXT:") == 3 and "Your checklist:" in text and "  3. robinhood:" in text
     assert [ln for ln in out if ln.startswith("\n--- ")] == [
         "\n--- SCHWAB: needs app credentials (no developer app is stored)",
@@ -317,6 +322,8 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     assert bs.main(["setup"], confirm=lambda q: "Y", **kw) == 1
     text = "\n".join(out)
     assert tried == ["schwab", "webull", "robinhood"] and "K" * 40 not in text
+    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]   # only on "y"
+    opened.clear()
     assert "schwab: stopped (RuntimeError); nothing was stored for it in this step. The others continue." in text
     # a connected broker is checked read-only, never signed in again
     checked = []
@@ -339,7 +346,8 @@ def test_preflight_sends_no_credential_and_says_what_it_did_not_check(tmp_path, 
     out: list[str] = []
     assert bs.main(["preflight"], store=MemorySecrets(), say=out.append) == 0
     text = "\n".join(out)
-    assert "robinhood  published sign-in metadata served" in text and "Not checked: whether your account may register" in text
+    assert "robinhood  sign-in page found (discovery only; this is NOT a sign-in)" in text and "State stays: needs authorization" in text
+    assert "Not checked: whether your account may register" in text
     assert "schwab     not checked" in text and "webull     not checked" in text
     assert [m for m, u, b in server.seen] == ["GET"] and all("authorization" not in str(b).lower() for m, u, b in server.seen)
 

@@ -39,6 +39,8 @@ ET = ZoneInfo("America/New_York")
 TRADING, EXPERIMENT, YARDSTICK = "Trading books", "Experiments and measurements", "Yardsticks"
 SETTLE_LAG = timedelta(hours=5)             # the nightly settle (20:50 ET) follows a 16:00 close by under five hours
 MAX_TIMELINE = 400                          # sessions on one position's timeline (a monthly ETF holding has ~250 a year)
+MAX_SERIES = 260                            # sessions of a book's value drawn on its card (about a year)
+HEADLINE_SESSIONS = 8                       # sessions in the page's "report headline by session" table
 DAILY_COST = f"the book's {COST_BP:g} bp on every change of weight, charged on the book's value before that day's mark"
 MODEL_POLICY = ("re-decided every session at 15:50 ET and filled at that close; kept while the day's valid live "
                 "decision still calls it; with no valid decision it is closed at the next session's official open "
@@ -97,9 +99,10 @@ RELIABLE = [
     "Execution model: each settled alert trade's line from the nightly model ledger (from 2026-11-22) is shown on "
     "the trade's detail, beside the settled result and never instead of it. A trade settled tonight is modeled later "
     "the same night.",
-    "Alert trades: dollars here walk the book in its own settlement order, so a book's trades add up to its value. "
-    "The Fade Tape cards size each trade on the book's value before its day. The two agree to a few dollars, except "
-    "on a day with a trade that was settled or restated later (largest day so far: about $43, on 2026-11-05).",
+    "Alert trades: dollars are what the book booked, in its own settlement order, so a book's trades add up to its "
+    "value and a figure never changes once booked. A trade settled or restated later than its day is flagged "
+    "\"booked late\" with both amounts (NTCL of 2026-11-05, booked 11-20: $45.00 apart). The Fade Tape cards show the "
+    "same booked figure since 2026-12-05; before that they used the book's value before the trade's day.",
 ]
 
 
@@ -309,7 +312,10 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
             except Exception:  # noqa: BLE001 - said on the page; never a silent pass
                 log.exception("lifecycle check failed for %s", s)
                 why = "the check that the holdings are backed by a decision could not run"
+        series = [[r["session"], r["nav"], (r["nav"] - r["nav"] / (1 + r["ret"])) if r["ret"] > -1 else None]
+                  for r in rows[-MAX_SERIES:]]
         books.append({"key": s, "name": name, "category": category(s), "kind": "daily", "instrument": instrument,
+                      "series": series, "headline": digest.group(s) not in digest.NOT_COUNTED,
                       "policy": policy, "cost": DAILY_COST, "state": "on", "value": last["nav"],
                       "total": last["nav"] - NAV0, "since": rows[0]["session"], "last_mark": last["session"],
                       "mark_at": _iso(_close(cal, last["session"])),
@@ -388,6 +394,53 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
 
 
 ENTERED = ("open", "est_closed", "settled")
+# the book's own settlement order, exactly as fade.nav / long_book.nav compound it
+BOOK_ORDER = {"fade_trades": ("status='settled'", "settled_at, id"),
+              "long_trades": ("status='settled' AND net IS NOT NULL", "id"),
+              "scan_trades": ("status='settled'", "settled_at, id")}      # as scanner.nav (review 2026-12-05)
+
+
+def _money(x: float) -> str:
+    return f"{'-' if x < 0 else '+'}${abs(x):,.2f}"
+
+
+def booked(db: OpsStore, table: str) -> dict[int, dict]:
+    """The dollars the book booked for each settled trade of an alert book: {trade id: {usd, base, late, note}}.
+
+    The book compounds its settled trades one after the other in its settlement order (``fade.nav`` /
+    ``long_book.nav``); ``base`` is the value it had reached when it booked this one, ``usd`` = base x weight x net.
+    These add up to the book's value exactly, and a trade's figure never changes once booked.
+
+    2026-12-05 (owner: "explain the approximately $43 ... using exact source amounts"): the Fade Tape cards used the
+    book's value before the trade's DAY instead. For a trade settled the same night the two differ by a few dollars.
+    For one settled later (NTCL, a short of 2026-11-05 restated on 11-20: -21.44% at 5%) they differ by the move of
+    the book in between: -$1,086.72 on $101,367.70 against the -$1,041.73 the book booked on $97,170.34, $45.00
+    apart; and every card of a later day moved when it was restated. Both pages now show the booked figure; a trade
+    booked late says so (``late``, ``note``) with both amounts."""
+    where, order = BOOK_ORDER[table]
+    with db.read() as c:
+        rows = [dict(r) for r in c.execute(
+            f"SELECT id, session, weight, net, settled_at FROM {table} WHERE {where} ORDER BY {order}")]  # noqa: S608 - fixed names
+    out, v, newest = {}, NAV0, ""
+    for r in rows:
+        w = fade.WEIGHT if r["weight"] is None else r["weight"]      # the book's own factor; never a guess for a zero
+        usd = v * w * r["net"]
+        late = r["session"] < newest                     # booked after a trade of a later session
+        out[r["id"]] = {"usd": usd, "base": v, "late": late, "note": None}
+        if late:
+            before = NAV0
+            for q in rows:                               # the book's value before this trade's own day, as fade.nav(through)
+                if q["session"] < r["session"]:
+                    before *= 1 + (fade.WEIGHT if q["weight"] is None else q["weight"]) * q["net"]
+            day = str(r.get("settled_at") or "")[:10]
+            other = before * w * r["net"]
+            out[r["id"]]["note"] = (
+                f"booked late{f' ({day} UTC)' if day else ''}, after trades of later sessions: {_money(usd)} on the "
+                f"book's value then (${v:,.2f}). On the book's value before its own day (${before:,.2f}) the same "
+                f"result is {_money(other)}, {_money(abs(usd - other))[1:]} apart")
+        v += usd
+        newest = max(newest, r["session"])
+    return out
 
 
 def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, exit_col: str, now: datetime,
@@ -399,16 +452,17 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
         rows = [dict(r) for r in c.execute(
             f"SELECT * FROM {table} WHERE status IN ('ask','pending','open','est_closed','settled','void') "  # noqa: S608
             f"ORDER BY {order_by}")]
-    v, eps, evs, day = NAV0, [], [], {}
-    for r in rows:                                   # the book's own order: each settled result on the value reached
+    walk = booked(db, table)                         # the one place the book's dollars are computed
+    v = NAV0 + sum(x["usd"] for x in walk.values())  # the book's value after every settled trade
+    eps, evs, day = [], [], {}
+    for r in rows:
         w = r["weight"] or fade.WEIGHT
-        settled = r["status"] == "settled" and r["net"] is not None
+        settled = r["id"] in walk
         est_at = r.get("est_entry_at") or r.get("entry_ts")
         est = None if settled else est_costs.net(side, r["symbol"], est_at, r.get("est_entry"), r.get("est_exit"))
-        usd = v * w * r["net"] if settled else (v * w * est if est is not None else None)
-        base = v
+        usd = walk[r["id"]]["usd"] if settled else (v * w * est if est is not None else None)
+        base = walk[r["id"]]["base"] if settled else v
         if settled:
-            v += usd
             day[r["session"]] = day.get(r["session"], 0.0) + usd
         # ask / pending: the alert has a row and no entry yet. That is not a position: shown as waiting, no dollars.
         status = {"settled": "closed", "est_closed": "closed", "void": "void", "ask": "waiting",
@@ -436,6 +490,9 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
               "model": (modeled or {}).get((side, r["id"])) if key in ("fade", "long") and settled else None,
               "provenance": [f"{table} row {r['id']}"] + [f"{k}: {r[k]}" for k in (
                   "alert_type", "kind", "rules", "entry_rule", "calc", "via", "exit_reason") if k in have and r.get(k)]}
+        if settled and walk[r["id"]]["late"]:
+            ep["flags"].append({"k": "booked late", "t": walk[r["id"]]["note"]})
+            ep["provenance"].append(walk[r["id"]]["note"])
         if r["status"] == "est_closed":
             ep["flags"].append({"k": "estimate", "t": "closed live; the official replay has not settled it yet"})
         if status == "open":
@@ -469,7 +526,13 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
                         "status": "filled" if settled else "estimate"})
     off = {"fade": fade.is_off, "long": long_book.is_off}.get(key)
     last = max((r["session"] for r in rows if r["status"] == "settled"), default=None)
+    run, series = NAV0, []
+    for d in sorted(day):                             # per session: the dollars of that session's settled trades
+        run += day[d]
+        series.append([d, run, day[d]])
     book = {"key": key, "name": name, "category": cat, "kind": "alert", "instrument": instrument, "policy": policy,
+            "series": series[-MAX_SERIES:], "headline": True,     # the nightly headline adds fade, longs and scanner
+            "pending": sum(r["status"] in ("open", "est_closed") for r in rows),   # entered, not settled yet
             "cost": cost, "state": "paused" if key == "scan" else ("off" if off and off(db) else "on"), "value": v,
             "total": v - NAV0, "since": rows[0]["session"] if rows else None, "last_mark": last, "mark_at": None,
             "day": day.get(last) if last else None, "holdings": {}, "stale": None, "unbacked": None,
@@ -503,6 +566,21 @@ def alerts(db: OpsStore, now: datetime, root: Path | None = None) -> tuple[list[
     return books, eps, evs
 
 
+def headline(books: list[dict], n: int = HEADLINE_SESSIONS) -> list[dict]:
+    """What each book the nightly report's headline adds made on each of the last ``n`` sessions, from the same
+    per-session figures the cards draw (owner 2026-12-05: "show its headline contribution explicitly"). A book with
+    no figure on a session is absent from that row (flat, or not marked), never a zero that was not booked. The
+    report's own formula adds the books outside "measurement only" and "yardsticks", the two alert books and the
+    scanner; nothing else is added here, and no group is ever added to another."""
+    mine = [b for b in books if b.get("headline") and b.get("series")]
+    days = sorted({s[0] for b in mine for s in b["series"]})[-n:]
+    out = []
+    for d in days:
+        parts = {b["key"]: s[2] for b in mine for s in b["series"] if s[0] == d and s[2] is not None}
+        out.append({"session": d, "parts": parts, "total": sum(parts.values())})
+    return out
+
+
 def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dict] | None = None) -> dict:
     """The Books page payload. A section that cannot be read is said so on the page; the rest still builds."""
     root = Path(root) if root is not None else Path(db.path).resolve().parent.parent
@@ -519,6 +597,7 @@ def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dic
         out["books"] += b
         out["episodes"] += e
         out["events"] += v
+    out["headline"] = headline(out["books"])
     order = [TRADING, EXPERIMENT, YARDSTICK]
     out["books"].sort(key=lambda b: (order.index(b["category"]) if b.get("category") in order else 9,
                                      b.get("kind") != "alert", b.get("name") or ""))

@@ -1,28 +1,9 @@
 <title>SGT Lab</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700;800&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<!--SGT-FONTS-->
 <style>
 /* The replay lab: a list of replays on the left, one big chart with switchable layers, then the trades the rules
    would take and a minute-by-minute list. Same palette as the Fade Tape page. */
-:root {
-  --bg: #eef1f5; --panel: #ffffff; --ink: #141a24; --muted: #5d6878; --rule: #d8dee7; --grid: #edf0f4;
-  --accent: #3346d3; --accent-soft: #3346d31a; --ema9: #0e8fa8; --ema21: #b4579a; --vwap: #8a6d1f; --up: #12875a;
-  --down: #cf3b2f; --alert: #c98500; --flag: #6a48c9; --struct: #0b7a8c;
-  --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
-  --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
-  --accent: #8a9bff; --accent-soft: #8a9bff1f; --ema9: #4cc6dc; --ema21: #e08ccb; --vwap: #d9b85a; --up: #34c486;
-  --down: #ff6a5c; --alert: #f0b43a; --flag: #b39cff; --struct: #58cfe0; color-scheme: dark } }
-:root[data-theme="dark"] {
-  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
-  --accent: #8a9bff; --accent-soft: #8a9bff1f; --ema9: #4cc6dc; --ema21: #e08ccb; --vwap: #d9b85a; --up: #34c486;
-  --down: #ff6a5c; --alert: #f0b43a; --flag: #b39cff; --struct: #58cfe0; color-scheme: dark }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.45; }
+/*SGT-TOKENS*/
 .wrap { max-width: 1480px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-left, 0px)) 40px; display: grid; gap: 16px; }
 button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .top { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: end; justify-content: space-between; }
@@ -85,7 +66,9 @@ td.name { font-family: var(--body); min-width: 210px; }
 .k.spike { background: var(--down); }
 .empty { color: var(--muted); padding: 24px 16px; }
 .foot { color: var(--muted); font-size: 13px; max-width: 110ch; }
+/*SGT-POLISH*/
 </style>
+<script>/*SGT-THEME-EARLY*/</script>
 </head>
 <body>
 <div class="wrap">

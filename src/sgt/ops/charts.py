@@ -296,11 +296,14 @@ def render(views: list[dict], generated: datetime, title: str = "SGT Fade Tape",
            scan_views: list[dict] | None = None, overview: dict | None = None,
            book_views: list[dict] | None = None, alerts: list[dict] | None = None,
            gates: list[dict] | None = None) -> str:
+    from sgt.ops import theme            # presentation only: the shared design system (tokens, fonts, polish)
+
     data = {"title": title, "generated": generated.astimezone(ET).strftime("%a %b %-d, %-I:%M %p ET"),
+            "asof": generated.astimezone(ET).isoformat(timespec="seconds"),   # the status pill's "built ... ago"
             "trades": views, "learning": learning_rows(learning), "models": models, "journal": journal or [],
             "scan_views": scan_views or [], "overview": overview, "book_views": book_views or [],
             "alerts": alerts or [],                      # every alert and what the agent did (ops.alert_feed, 2026-11-16)
             "gates": gates or []}                        # what each gate stopped and what it would have made (2026-11-18)
     payload = json.dumps(finite(data), allow_nan=False).replace("<", "\\u003c")   # untrusted text can never end the script
-    page = TEMPLATE.read_text().replace("/*TRADES*/null", payload, 1)
+    page = theme.apply(TEMPLATE.read_text()).replace("/*TRADES*/null", payload, 1)   # theme first: data never meets a marker
     return DOC_HEAD + page if standalone else page

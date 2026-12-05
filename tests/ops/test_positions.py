@@ -6,6 +6,7 @@ history and book totals agree."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -293,3 +294,57 @@ def test_the_execution_models_line_is_shown_beside_the_settled_result_and_a_bad_
     assert positions.exec_model(root / "nowhere") == {}
     (led / "ledger.jsonl").write_text("x" * (positions.MAX_LEDGER_BYTES + 1))
     assert positions.exec_model(root) == {} and positions.build(db, NOW, root)["errors"] == []
+
+
+def test_a_trade_booked_late_keeps_the_dollars_the_book_booked_and_says_both_amounts(env):
+    """Owner 2026-12-05: the Fade Tape card and the book differed by about $43 on 2026-11-05. The source: one short of
+    that day (NTCL) was restated on 11-20, so the book booked its loss on its value THEN, while the card used the
+    book's value before 11-05. One function now gives both pages the booked figure, and a late booking says so."""
+    db, root = env
+    fade_row(db, 1, "AAA", "2026-11-04", "settled", 10.0, 9.0, 0.10, settled_at="2026-11-05T01:40:00+00:00")
+    fade_row(db, 3, "CCC", "2026-11-06", "settled", 10.0, 12.0, -0.20, settled_at="2026-11-07T01:40:00+00:00")
+    fade_row(db, 2, "NTCL", "2026-11-05", "settled", 10.0, 12.1, -0.21, settled_at="2026-11-20T01:40:00+00:00")   # restated
+    got = positions.booked(db, "fade_trades")
+    v1 = NAV0 * (1 + 0.05 * 0.10)
+    v3 = v1 * (1 + 0.05 * -0.20)
+    assert [got[i]["late"] for i in (1, 3, 2)] == [False, False, True] and got[1]["note"] is None
+    assert got[2]["base"] == pytest.approx(v3) and got[2]["usd"] == pytest.approx(v3 * 0.05 * -0.21)   # on the value then
+    on_its_day = v1 * 0.05 * -0.21
+    assert got[2]["note"] == (f"booked late (2026-11-20 UTC), after trades of later sessions: -${-got[2]['usd']:,.2f} on the "
+                              f"book's value then (${v3:,.2f}). On the book's value before its own day (${v1:,.2f}) the same "
+                              f"result is -${-on_its_day:,.2f}, ${abs(got[2]['usd'] - on_its_day):,.2f} apart")
+    assert NAV0 + sum(x["usd"] for x in got.values()) == pytest.approx(fade.nav(db))       # adds up to the book, exactly
+    page = positions.build(db, NOW, root)
+    ep = {e["id"]: e for e in page["episodes"]}["fade:2"]
+    assert ep["result"] == pytest.approx(got[2]["usd"]) and [f["k"] for f in ep["flags"]] == ["booked late"]
+    assert got[2]["note"] in ep["provenance"]
+    # the Fade Tape card takes the same figure (it used the book's value before the trade's day)
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import trade_charts
+
+    row = {"id": 2, "status": "settled", "session": "2026-11-05", "weight": 0.05, "net": -0.21, "symbol": "NTCL"}
+    assert trade_charts.dollars(row, db, got) == pytest.approx(got[2]["usd"])
+    assert trade_charts.dollars(row, db) == pytest.approx(on_its_day)                      # the old figure, for the record
+    assert trade_charts.dollars({**row, "status": "est_closed", "id": 9}, db, got) == pytest.approx(on_its_day)   # an estimate: as before
+
+
+def test_the_headline_table_lists_each_counted_book_on_its_own_and_never_a_measured_one(env):
+    db, root = env
+    run_book(db, "tom", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 1.0)]})
+    run_book(db, "megacap_long", {"WMT": [100.0, 102.0, 101.0, 104.0]}, {"2026-11-17": [("WMT", 0.05)]})
+    run_book(db, "megacap", {"NVDA": [100.0, 110.0, 99.0, 90.0]}, {"2026-11-16": [("NVDA", 0.2)]})
+    run_book(db, "etf:B_6040", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 0.6)]})
+    fade_row(db, 1, "AAA", "2026-11-18", "settled", 10.0, 9.0, 0.10, settled_at="2026-11-19T01:40:00+00:00")
+    got = positions.build(db, NOW, root)
+    books = {b["key"]: b for b in got["books"]}
+    assert [books[k]["headline"] for k in ("tom", "megacap_long", "fade", "megacap", "etf:B_6040")] == [True, True, True, False, False]
+    assert books["tom"]["category"] == positions.TRADING and [s[0] for s in books["tom"]["series"]] == list(DAYS)
+    assert books["tom"]["series"][-1][1] == pytest.approx(books["tom"]["value"])
+    rows = {r["session"]: r for r in got["headline"]}
+    assert list(rows) == list(DAYS)
+    assert set(rows["2026-11-18"]["parts"]) == {"tom", "megacap_long", "fade"}             # never megacap or the ETF book
+    assert rows["2026-11-18"]["parts"]["fade"] == pytest.approx(NAV0 * 0.05 * 0.10)
+    assert rows["2026-11-18"]["parts"]["tom"] == pytest.approx(books["tom"]["series"][2][2])
+    assert all(r["total"] == pytest.approx(sum(r["parts"].values())) for r in got["headline"])
+    assert "fade" not in rows["2026-11-17"]["parts"]                                       # no figure that day: absent, not zero

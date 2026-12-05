@@ -14,7 +14,7 @@ TEMPLATE = Path(books_page.TEMPLATE)
 def test_untrusted_text_can_never_end_the_script_and_bad_numbers_become_blanks():
     html = books_page.render({"books": [{"key": "x", "name": "</script><script>alert(1)</script>", "value": float("nan")}],
                               "episodes": [], "events": [], "errors": [], "reliable": [], "setup": []})
-    assert html.count("</script>") == 1 and "\\u003c/script>\\u003cscript>alert(1)" in html
+    assert html.count("</script>") == 2 and "\\u003c/script>\\u003cscript>alert(1)" in html   # the page's own two
     data = json.loads(re.search(r"const DATA = (\{.*?\});\n", html, re.S).group(1))
     assert data["books"][0]["value"] is None and html.startswith("<!doctype html>")
 
@@ -25,8 +25,9 @@ def test_the_template_writes_text_only_and_never_holds_the_secret_path():
         assert sink not in js, sink
     assert re.search(r"const el = \(tag, cls, text\) => \{[^}]*e\.textContent = text", js)
     # links to the other pages are built from the address the page was opened at; no token is ever written in it
-    assert 'location.pathname.replace(/\\/books\\/?$/, "")' in js and "fly.dev" not in js and "token" not in js.lower()
-    assert "/*BOOKS*/null" in js and js.count("<script") == 1                  # no script from another host
+    assert 'location.pathname.replace(/\\/books\\/?$/, "")' in js and "fly.dev" not in js
+    assert "token" not in js.lower().replace("/*sgt-tokens*/", "")             # the design-token marker is not a secret
+    assert "/*BOOKS*/null" in js and js.count("<script") == 2 and "<script src" not in js   # its own two; none from a host
     # a spreadsheet must never run an exported cell as a formula
     assert re.search(r"/\^\[=\+\\-@\\t\\r\]/\.test\(s\)\) s = \"'\" \+ s", js)
     for part in ('id="positions"', 'id="history"', 'id="detail"', 'id="f-book"', 'id="f-symbol"', 'id="f-from"', 'id="f-to"',
@@ -41,7 +42,8 @@ def test_the_setup_list_is_bounded_plain_and_drops_what_is_done(tmp_path):
         {"id": "b", "title": "done thing", "action": "y", "done": "2026-12-05"},
         *[{"id": f"n{i}", "title": f"t{i}", "action": "z"} for i in range(40)]]}))
     items = books_page.setup_items(p)
-    assert items[0] == {"id": "a", "title": "Schwab app", "action": "x" * 400, "since": "2026-12-04"}
+    assert items[0] == {"id": "a", "title": "Schwab app", "action": "x" * 400, "since": "2026-12-04", "kind": "action",
+                        "state": "", "link": ""}
     assert len(items) == 19 and all(i["title"] != "done thing" for i in items)          # 20 read, one of them done
     assert books_page.setup_line(p) == ("Setup waiting on you: 19 (not alerts; nothing is failing). "
                                         "List and steps: site, Books page.")
@@ -60,9 +62,13 @@ def test_a_missing_or_broken_setup_list_is_empty_and_never_raises(tmp_path):
 
 def test_the_shipped_setup_list_reads_and_names_no_credential_or_account():
     items = books_page.setup_items()
-    assert items and all(set(i) == {"id", "title", "action", "since"} for i in items)
-    text = json.dumps(items).lower()
-    for word in ("password", "token", "secret", "account number", "@", "http"):
+    assert items and all(set(i) == {"id", "title", "action", "since", "kind", "state", "link"} for i in items)
+    assert [i["title"] for i in items if i["kind"] == "broker"] == ["Charles Schwab", "Webull", "Robinhood"]
+    assert all(i["link"].startswith("https://") for i in items if i["kind"] == "broker")
+    rh = next(i for i in items if i["title"] == "Robinhood")
+    assert "not signed in" in rh["state"] and "is not a sign-in" in rh["action"]          # discovery is never called a login
+    text = json.dumps([{k: v for k, v in i.items() if k != "link"} for i in items]).lower().replace("https://127.0.0.1:8182", "")
+    for word in ("password", "secret", "account number", "@", "http"):
         assert word not in text, word
 
 
@@ -79,3 +85,37 @@ def test_the_setup_list_is_copied_into_the_runner_image_where_the_code_looks_for
     for src in re.findall(r"^COPY (?!--from)(.+?) /app/", docker, flags=re.M):
         for one in src.split():
             assert any(one == a or one.startswith(a.rstrip("/") + "/") for a in allowed), f"{one} is not let through .dockerignore"
+
+
+def test_a_setup_link_is_kept_only_when_it_is_an_official_https_address(tmp_path):
+    p = tmp_path / "owner_setup.json"
+    links = ["https://developer.schwab.com", "https://developer.webull.com/apply", "https://robinhood.com",
+             "http://developer.schwab.com", "https://evil.example/x", "javascript:alert(1)", "https://robinhood.com.evil.example",
+             "https://developer.schwab.com/?next=//evil", "https://user@robinhood.com", "/secret/books", ""]
+    p.write_text(json.dumps({"items": [{"id": f"i{k}", "kind": "broker", "title": "t", "action": "a", "state": "s" * 300, "link": x}
+                                      for k, x in enumerate(links)]}))
+    got = books_page.setup_items(p)
+    assert [i["link"] for i in got] == links[:3] + [""] * 8 and all(len(i["state"]) == 120 and i["kind"] == "broker" for i in got)
+
+
+def test_every_page_gets_the_one_design_system_and_no_marker_is_left_or_comes_from_data():
+    from sgt.ops import theme
+
+    tokens, polish = theme.parts()
+    assert "--accent:" in tokens and ':root[data-theme="light"]' in tokens and "prefers-reduced-motion" in polish
+    lab = (Path(theme.__file__).parents[1] / "lab" / "lab.html").read_text()
+    main = (Path(theme.__file__).with_name("templates") / "trade_charts.html").read_text()
+    for name, raw in (("books", TEMPLATE.read_text()), ("fade tape", main), ("lab", lab)):
+        for marker in ("<!--SGT-FONTS-->", "/*SGT-TOKENS*/", "/*SGT-POLISH*/", "/*SGT-THEME-EARLY*/"):
+            assert raw.count(marker) == 1, (name, marker)
+        assert not re.search(r"#[0-9a-fA-F]{6}\b", re.sub(r"<linearGradient.*?</linearGradient>", "", raw, flags=re.S)), name   # no colour of its own
+        done = theme.apply(raw)
+        assert "SGT-TOKENS" not in done and "SGT-POLISH" not in done and "SGT-FONTS" not in done and "SGT-THEME" not in done
+        assert done.count("Space+Grotesk") == 1 and "@keyframes ping" not in polish
+    # a marker inside the data is data: the payload goes in after the theme, escaped
+    html = books_page.render({"books": [{"key": "x", "name": "/*SGT-POLISH*/ <!--SGT-FONTS-->"}], "episodes": [], "events": [],
+                              "errors": [], "reliable": [], "setup": []})
+    assert html.count("/*SGT-POLISH*/") == 1 and "\\u003c!--SGT-FONTS-->" in html
+    # nothing pulses to suggest live data, and money is written once
+    assert ".dot::after { content: none; animation: none; }" in polish
+    assert "node.textContent = fmt(to);\n}" in main and "requestAnimationFrame(step)" not in main

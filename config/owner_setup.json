@@ -1,14 +1,17 @@
 {
-  "note": "Owner setup actions shown on the site's Books page and counted in one line of the nightly report. NOT alerts. An item leaves the list when its 'done' date is set here (a reviewed change), after the result was observed.",
+  "note": "Owner setup actions shown on the site's Books page and counted in one line of the nightly report. NOT alerts. A broker item's 'state' is what was last observed and recorded here (the runner cannot see the Mac's keychain). An item leaves the list when its 'done' date is set here (a reviewed change), after the result was observed.",
   "items": [
-    {"id": "vendor-message", "title": "data-vendor message", "since": "2026-12-04",
+    {"id": "schwab-app", "kind": "broker", "title": "Charles Schwab", "since": "2026-12-04",
+     "state": "awaiting your developer app", "link": "https://developer.schwab.com",
+     "action": "Create an individual developer app for the Trader API (callback exactly https://127.0.0.1:8182) and wait for Schwab's approval. Then on the Mac: python scripts/broker_setup.py setup."},
+    {"id": "webull-api", "kind": "broker", "title": "Webull", "since": "2026-12-04",
+     "state": "awaiting your API key", "link": "https://developer.webull.com",
+     "action": "In the Developer Console apply for API service (review takes 1 to 2 business days) and generate the key (shown once). Then on the Mac: python scripts/broker_setup.py setup, and approve the token in the Webull app."},
+    {"id": "robinhood-consent", "kind": "broker", "title": "Robinhood", "since": "2026-12-04",
+     "state": "sign-in page found; not signed in", "link": "https://robinhood.com",
+     "action": "Decide on Robinhood's Agentic Trading terms in your account. If you accept them, on the Mac: python scripts/broker_setup.py setup, and sign in on Robinhood's own page. Finding the sign-in page (checked 2026-12-05) is not a sign-in."},
+    {"id": "vendor-message", "title": "data-vendor message", "since": "2026-12-04", "link": "https://alpaca.markets/support/request",
      "action": "Send the 11-question message about the full-tape plan from your account at the vendor's support request form. One message, no commitment."},
-    {"id": "schwab-app", "title": "Schwab developer app", "since": "2026-12-04",
-     "action": "Create an individual developer app for the Trader API on Schwab's developer portal and wait for its approval; then run `python scripts/broker_setup.py setup` on the Mac."},
-    {"id": "webull-api", "title": "Webull API access", "since": "2026-12-04",
-     "action": "In Webull's Developer Console apply for API service (review takes 1 to 2 business days), generate the key (shown once); then run `python scripts/broker_setup.py setup` on the Mac."},
-    {"id": "robinhood-consent", "title": "Robinhood sign-in", "since": "2026-12-04",
-     "action": "Decide on Robinhood's Agentic Trading terms; if you accept them, run `python scripts/broker_setup.py setup` on the Mac and sign in on Robinhood's own page."},
     {"id": "capture-go", "title": "full-tape capture go-ahead", "since": "2026-12-04",
      "action": "The paid-feed comparison capture is installed and inactive. It starts only on your explicit word, after the account questions are answered."}
   ]
