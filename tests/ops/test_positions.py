@@ -262,3 +262,34 @@ def test_an_empty_ledger_builds_an_empty_page(env):
     got = positions.build(db, NOW, root)
     assert got["errors"] == [] and got["episodes"] == [] and got["events"] == []
     assert [b["key"] for b in got["books"]] == ["fade", "long", "scan"] and all(b["value"] == NAV0 for b in got["books"])
+
+
+def test_the_execution_models_line_is_shown_beside_the_settled_result_and_a_bad_ledger_is_just_no_line(env):
+    """Owner 2026-12-05: reconcile live estimates, the settled replay and the execution model. Each trade carries the
+    model's own line; nothing is replaced, pooled or chosen, and hostile or broken ledger bytes are skipped."""
+    db, root = env
+    fade_row(db, 1, "AAA", "2026-11-17", "settled", 10.0, 9.0, 0.091, est=(10.1, 9.2), settled_at="2026-11-18T01:40:00+00:00")
+    fade_row(db, 2, "BBB", "2026-11-18", "settled", 5.0, 6.0, -0.209, est=(5.0, 5.9), settled_at="2026-11-19T01:40:00+00:00")
+    fade_row(db, 3, "CCC", "2026-11-19", "est_closed", None, None, None, est=(4.0, 3.8))
+    led = root / "exec_model"
+    led.mkdir()
+    good = {"book": "short", "id": 1, "label": "MODELED", "flags": ["thin"], "written_at": "2026-11-18T02:25:00+00:00",
+            "model": {"status": "ok", "net": 0.07, "gross": 0.08, "entry": 9.95, "exit": 9.1,
+                      "entry_at": "2026-11-17T15:00:21+00:00", "exit_at": "2026-11-17T16:00:21+00:00"}}
+    (led / "ledger.jsonl").write_text("\n".join([
+        json.dumps({**good, "label": "UNRESOLVED", "model": {**good["model"], "net": 0.01}}),     # an older line: replaced
+        json.dumps(good), "{not json", json.dumps([1, 2]), json.dumps({"book": "short", "id": 2}),
+        json.dumps({**good, "id": 2, "label": "<b>EVIL</b>"}), json.dumps({**good, "id": True}),
+        json.dumps({**good, "book": "long", "id": 3, "model": "x"}),
+        json.dumps({**good, "id": 3, "label": "NO TRADE", "model": {"status": "no_trade", "net": float("nan")}})]))
+    got = positions.build(db, NOW, root)
+    eps = {e["id"]: e for e in got["episodes"]}
+    m = eps["fade:1"]["model"]
+    assert (m["label"], m["net"], m["entry"], m["exit"], m["flags"]) == ("MODELED", 0.07, 9.95, 9.1, ["thin"])
+    assert m["entry_at"] == "2026-11-17T10:00:21-05:00" and "an estimate" in m["means"]
+    assert eps["fade:1"]["result"] == pytest.approx(NAV0 * 0.05 * 0.091)             # the booked result is untouched
+    assert eps["fade:2"]["model"] is None                                            # only unusable lines: no line
+    assert eps["fade:3"]["model"] is None                                            # not settled: never modeled here
+    assert positions.exec_model(root / "nowhere") == {}
+    (led / "ledger.jsonl").write_text("x" * (positions.MAX_LEDGER_BYTES + 1))
+    assert positions.exec_model(root) == {} and positions.build(db, NOW, root)["errors"] == []
