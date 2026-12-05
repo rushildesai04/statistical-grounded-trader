@@ -74,3 +74,8 @@ def test_the_setup_list_is_copied_into_the_runner_image_where_the_code_looks_for
     rel = books_page.SETUP.relative_to(root).as_posix()
     assert rel == "config/owner_setup.json" and f"COPY {rel} /app/{rel}" in docker
     assert "COPY src /app/src" in docker and "COPY scripts /app/scripts" in docker      # the page, its template, its script
+    # the build context is an allow-list: a file the image copies must be let through it, or the build itself fails
+    allowed = [ln[1:].strip() for ln in (root / ".dockerignore").read_text().splitlines() if ln.startswith("!")]
+    for src in re.findall(r"^COPY (?!--from)(.+?) /app/", docker, flags=re.M):
+        for one in src.split():
+            assert any(one == a or one.startswith(a.rstrip("/") + "/") for a in allowed), f"{one} is not let through .dockerignore"
