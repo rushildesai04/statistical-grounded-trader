@@ -3,5 +3,6 @@
 !scripts
 !deploy/fly
 !config/models
+!config/owner_setup.json
 !docs/PLAYBOOK.md
 **/__pycache__
