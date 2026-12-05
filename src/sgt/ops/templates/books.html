@@ -379,6 +379,10 @@ function renderDetail(id) {
     : b.kind === "daily" ? "none recorded: the book marks the whole holding to each close and keeps no separate figure for a partial reduction" : "none until it closes");
   if (num(e.gross)) fact(k, "Price move", pct(e.gross, 2) + (num(e.net) ? " · after costs " + pct(e.net, 2) : ""));
   if (e.live && (num(e.live.entry) || num(e.live.exit))) fact(k, "Live estimate (not the result)", "in " + px(e.live.entry) + " " + when(e.live.entry_at) + " · out " + px(e.live.exit) + " " + when(e.live.exit_at));
+  if (e.model) { const m = e.model;
+    fact(k, "Execution model (not the booked result)", m.label + (num(m.net) ? ": " + pct(m.net, 2) + " after costs" : "") + (num(m.entry) ? " · in " + px(m.entry) + (num(m.exit) ? " · out " + px(m.exit) : "") : ""));
+    fact(k, "What that label means", m.means + ((m.flags || []).length ? " · flags: " + m.flags.join(", ") : ""));
+  } else if ((b.key === "fade" || b.key === "long") && e.status === "closed") fact(k, "Execution model", e.result_kind === "realized (official)" ? "no line for this trade yet (the model runs after the nightly settle)" : "not modeled until the trade is settled");
   fact(k, "Cost treatment", e.cost); fact(k, "Exit policy", e.policy); fact(k, "Last decision", e.last_decision);
   if (b.kind === "daily") fact(k, "Sessions held", String(e.sessions));
   const head = $("d-head"), rows = $("d-rows"); head.replaceChildren(); rows.replaceChildren();

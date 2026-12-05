@@ -94,10 +94,58 @@ RELIABLE = [
     "starts 2026-11-23; trades before it show their prices and times only.",
     "No broker record exists: every book here is paper. Shares are not recorded by the daily books (they keep "
     "target weights), so none are shown for them.",
+    "Execution model: each settled alert trade's line from the nightly model ledger (from 2026-11-22) is shown on "
+    "the trade's detail, beside the settled result and never instead of it. A trade settled tonight is modeled later "
+    "the same night.",
     "Alert trades: dollars here walk the book in its own settlement order, so a book's trades add up to its value. "
     "The Fade Tape cards size each trade on the book's value before its day. The two agree to a few dollars, except "
     "on a day with a trade that was settled or restated later (largest day so far: about $43, on 2026-11-05).",
 ]
+
+
+EXEC_LEDGER = Path("exec_model") / "ledger.jsonl"      # scripts/exec_ledger.py --append, nightly; read-only here
+MAX_LEDGER_BYTES, MAX_LEDGER_LINES = 5_000_000, 20_000
+MODEL_LABELS = {
+    "MODELED": "priced by the execution model (an estimate: latency, queue position and depth are assumed)",
+    "UNRESOLVED": "priced, but kept out of the modeled average: short-sale restriction, no borrow, no data, or an exit "
+                  "with no trade",
+    "NO TRADE": "no trade under the model: the order would not have been sent",
+}
+
+
+def exec_model(root: Path) -> dict[tuple[str, int], dict]:
+    """The execution model's own line for each settled alert trade (docs/findings/exec_model_2026-11-21.md), keyed by
+    (book, trade id); the last line written for a trade wins. Shown beside the settled result, never instead of it
+    and never added up here. A missing or unreadable ledger is an empty answer (logged): the page then says a trade
+    is not modeled. Bounded, and every field checked: a line of another shape is skipped."""
+    path = Path(root) / EXEC_LEDGER
+    out: dict[tuple[str, int], dict] = {}
+    try:
+        if path.stat().st_size > MAX_LEDGER_BYTES:
+            raise ValueError("too large")
+        lines = path.read_text(errors="replace").splitlines()[-MAX_LEDGER_LINES:]
+    except FileNotFoundError:
+        return out
+    except (OSError, ValueError):
+        log.warning("execution-model ledger %s unreadable", path)
+        return out
+    num = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x else None  # noqa: E731
+    for line in lines:
+        try:
+            r = json.loads(line)
+            book, tid, label, m = r["book"], r["id"], r["label"], r["model"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if book not in ("short", "long") or not isinstance(tid, int) or isinstance(tid, bool) \
+                or label not in MODEL_LABELS or not isinstance(m, dict):
+            continue
+        flags = r.get("flags") if isinstance(r.get("flags"), list) else []
+        out[(book, tid)] = {"label": label, "means": MODEL_LABELS[label], "net": num(m.get("net")),
+                            "gross": num(m.get("gross")), "entry": num(m.get("entry")), "exit": num(m.get("exit")),
+                            "entry_at": _iso(_dt(m.get("entry_at"))), "exit_at": _iso(_dt(m.get("exit_at"))),
+                            "flags": [str(f)[:24] for f in flags[:8]],
+                            "written": _iso(_dt(r.get("written_at")))}
+    return out
 
 
 def category(strategy: str) -> str:
@@ -343,7 +391,8 @@ ENTERED = ("open", "est_closed", "settled")
 
 
 def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, exit_col: str, now: datetime,
-                journal: dict[int, list[dict]]) -> tuple[dict, list[dict], list[dict]]:
+                journal: dict[int, list[dict]], modeled: dict[tuple[str, int], dict] | None = None,
+                ) -> tuple[dict, list[dict], list[dict]]:
     name, instrument, cat, policy, cost = ALERT[key]
     with db.read() as c:
         have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}  # noqa: S608 - fixed names
@@ -383,6 +432,8 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
               "live": {"entry": r.get("est_entry"), "entry_at": _iso(_dt(est_at)), "exit": r.get("est_exit"),
                        "exit_at": _iso(_dt(r.get("est_exit_at")))},
               "waiting_note": "waiting for its entry (an approval, or a first price)" if status == "waiting" else None,
+              # the execution model's line for this trade, beside the settled result (None: not modeled, or not yet)
+              "model": (modeled or {}).get((side, r["id"])) if key in ("fade", "long") and settled else None,
               "provenance": [f"{table} row {r['id']}"] + [f"{k}: {r[k]}" for k in (
                   "alert_type", "kind", "rules", "entry_rule", "calc", "via", "exit_reason") if k in have and r.get(k)]}
         if r["status"] == "est_closed":
@@ -426,7 +477,8 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
     return book, eps, evs
 
 
-def alerts(db: OpsStore, now: datetime) -> tuple[list[dict], list[dict], list[dict]]:
+def alerts(db: OpsStore, now: datetime, root: Path | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    modeled = exec_model(root) if root is not None else {}
     with db.read() as c:
         j: dict[str, dict[int, list[dict]]] = {"short": {}, "long": {}}
         for r in c.execute("SELECT at, book, ref, state_from, state_to, reason FROM decisions WHERE ref IS NOT NULL "
@@ -439,7 +491,7 @@ def alerts(db: OpsStore, now: datetime) -> tuple[list[dict], list[dict], list[di
                                                   ("long", "long_trades", "long", "id", "exit", "long"),
                                                   ("scan", "scan_trades", "short", "id", "cover", "")):
         try:
-            b, e, v = _alert_book(db, key, table, side, order, exit_col, now, j.get(jk, {}))
+            b, e, v = _alert_book(db, key, table, side, order, exit_col, now, j.get(jk, {}), modeled)
         except Exception:  # noqa: BLE001 - one book failing never blanks the page; logged and said on the page
             log.exception("alert book %s failed", key)
             books.append({"key": key, "name": ALERT[key][0], "category": ALERT[key][2], "kind": "alert",
@@ -457,7 +509,7 @@ def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dic
     _seen.clear()
     out = {"generated": now.astimezone(ET).strftime("%a %b %-d, %-I:%M %p ET"), "asof": _iso(now), "books": [],
            "episodes": [], "events": [], "errors": [], "reliable": RELIABLE, "setup": setup or []}
-    for label, fn in (("daily books", lambda: daily(db, now, root)), ("alert books", lambda: alerts(db, now))):
+    for label, fn in (("daily books", lambda: daily(db, now, root)), ("alert books", lambda: alerts(db, now, root))):
         try:
             b, e, v = fn()
         except Exception:  # noqa: BLE001 - logged; the page names the section that is missing
