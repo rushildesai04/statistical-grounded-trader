@@ -397,7 +397,7 @@ ENTERED = ("open", "est_closed", "settled")
 # the book's own settlement order, exactly as fade.nav / long_book.nav compound it
 BOOK_ORDER = {"fade_trades": ("status='settled'", "settled_at, id"),
               "long_trades": ("status='settled' AND net IS NOT NULL", "id"),
-              "scan_trades": ("status='settled' AND net IS NOT NULL", "id")}
+              "scan_trades": ("status='settled'", "settled_at, id")}      # as scanner.nav (review 2026-12-05)
 
 
 def _money(x: float) -> str:
@@ -423,7 +423,7 @@ def booked(db: OpsStore, table: str) -> dict[int, dict]:
             f"SELECT id, session, weight, net, settled_at FROM {table} WHERE {where} ORDER BY {order}")]  # noqa: S608 - fixed names
     out, v, newest = {}, NAV0, ""
     for r in rows:
-        w = r["weight"] or fade.WEIGHT
+        w = fade.WEIGHT if r["weight"] is None else r["weight"]      # the book's own factor; never a guess for a zero
         usd = v * w * r["net"]
         late = r["session"] < newest                     # booked after a trade of a later session
         out[r["id"]] = {"usd": usd, "base": v, "late": late, "note": None}
@@ -431,7 +431,7 @@ def booked(db: OpsStore, table: str) -> dict[int, dict]:
             before = NAV0
             for q in rows:                               # the book's value before this trade's own day, as fade.nav(through)
                 if q["session"] < r["session"]:
-                    before *= 1 + (q["weight"] or fade.WEIGHT) * q["net"]
+                    before *= 1 + (fade.WEIGHT if q["weight"] is None else q["weight"]) * q["net"]
             day = str(r.get("settled_at") or "")[:10]
             other = before * w * r["net"]
             out[r["id"]]["note"] = (

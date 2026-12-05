@@ -1105,6 +1105,19 @@ night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
 
+### 2026-12-05: the dollars of an alert trade are what the book booked (one figure on every page)
+
+Audit of the site against the ledgers. Every book reconciles to its own ledger. One display inconsistency was found and removed: the Fade Tape cards sized a settled trade on the book's value before its DAY; the book compounds its settled trades in settlement order. For a trade settled the same night the two differ by a few dollars. For a trade restated later they differ by the move of the book in between, and every later card moved when the old trade was restated.
+
+| Trade | Booked | Card showed | Apart |
+|---|---|---|---|
+| NTCL short, session 11-05, restated 11-20 (-21.4412% at 5%) | -$1,041.73 on $97,170.34 | -$1,086.72 on $101,367.70 | $45.00 |
+| OMH short, session 11-09, restated 11-20 | -$1,019.41 on $96,128.61 | -$1,048.77 on $98,897.15 | $29.36 |
+
+The other four shorts of 11-05 differed by +$2.40 together, which is the $42.60 day gap first reported as "about $43". Since 2026-12-05 both pages take the booked figure from one function (`positions.booked`), which adds up to the book's value exactly; a trade booked late is flagged with both amounts. No stored record changed, and the book's value is the same under either order (a product does not depend on order).
+
+Turn-of-month SPY: checked against its specification (pre-registered test passed; listed as a strategy that trades; tested books trade automatically by the owner's word of 11-09). It stays in the report's headline, now under its own name instead of "books". Its paper size is 100% of a $100,000 book: 11-27 -$50.00, 11-30 +$631.27, 12-01 +$841.24, 12-02 -$26.07, 12-03 -$6.78, total +$1,389.66.
+
 ### 2026-12-04: why alert trades fell (one on 12-03, none by noon on 12-04). No intake regression found; no defect; three approved restrictions quantified
 
 Owner's question, answered from the alert tables, the decision log, the listener log and the official bars. Cutoff
