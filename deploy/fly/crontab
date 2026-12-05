@@ -81,6 +81,11 @@
 # Replay lab page (owner 2026-11-17): rebuilt five minutes after each chart build, and once after the nightly settle.
 5-55/10 9-16 * * 1-5 /app/deploy/entrypoint.sh job lab
 58 20 * * 1-5  /app/deploy/entrypoint.sh job lab
+# Books page (owner 2026-12-05): positions and history of every book. Through the day (recovery orders at 09:20, the
+# 15:50 orders, alert trades), and twice after the nightly settle has booked the closes (20:50 job).
+2-52/10 9-16 * * 1-5 /app/deploy/entrypoint.sh job books
+59 20 * * 1-5  /app/deploy/entrypoint.sh job books
+31 21 * * 1-5  /app/deploy/entrypoint.sh job books
 # AI trade analyst (owner 2026-11-09): trades + owner notes -> distilled lessons (dormant without openai_key).
 58 22 * * 1-5  /app/deploy/entrypoint.sh job analyst
 # Daily models trade LIVE (2026-11-09): decide at 15:50 ET from bars to 15:49, fill at today's close, text the calls.

@@ -1,6 +1,8 @@
 """One command for the three broker connections: Charles Schwab, Webull, Robinhood. Connectivity only.
 
     python scripts/broker_setup.py                         # where each connection stands, and the one next step
+    python scripts/broker_setup.py setup                   # ONE guided pass over all three: does what can be done now
+    python scripts/broker_setup.py preflight               # what can be checked before any key exists (no credential)
     python scripts/broker_setup.py connect schwab          # sign in (your browser opens the broker's own page)
     python scripts/broker_setup.py connect webull          # store the app key, approve the token in the Webull App
     python scripts/broker_setup.py connect webull --sandbox
@@ -81,9 +83,86 @@ def do_verify(broker: str, store, now, sandbox: bool, token: str | None = None) 
     return st
 
 
-def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_browser=None) -> int:
+def do_connect(broker: str, store, now, sandbox: bool, *, ask, say, open_browser) -> tuple[bool, str | None]:
+    """Run one broker's sign-in. (connected, the Robinhood access token for the check that follows or None)."""
+    if broker == "schwab":
+        http = ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
+        try:
+            return schwab.connect(store, http, ask=ask, say=say, open_browser=open_browser, now=now), None
+        finally:
+            http.close()
+    if broker == "webull":
+        return webull.connect(store, ask=ask, say=say, sandbox=sandbox), None
+    wire = robinhood.Wire()
+    try:
+        token = robinhood.connect(store, wire, say=say, open_browser=open_browser, now=now)
+    finally:
+        wire.close()
+    return token is not None, token
+
+
+def checklist(store, now, sandbox: bool, say) -> int:
+    todo = [st for st in statuses(store, now, sandbox) if st.next_action]
+    say("\nYour checklist: " + ("nothing; every connection is in place." if not todo else ""))
+    for k, st in enumerate(todo, 1):
+        say(f"  {k}. {st.broker}: {st.next_action}")
+    return len(todo)
+
+
+QUESTION = {core.NEEDS_APP: "Do you have this broker's approved app key and secret at hand now",
+            core.NEEDS_LOGIN: "Sign in to this broker now (your browser or its app will ask you to approve)",
+            core.EXPIRED: "The stored sign-in has expired. Sign in again now"}
+
+
+def guided(store, now, sandbox: bool, *, ask, say, open_browser, confirm) -> int:
+    """One pass over the three brokers, in order. A broker that is connected is checked (read-only). One that can
+    move forward now is offered, and done only on a typed "y": nothing is opened, asked or stored otherwise. One
+    that waits on the broker (an approval) is left with its next step. A broker that fails never stops the others."""
+    say("Guided setup: Schwab, then Webull, then Robinhood. Connectivity only; no order can be sent from here.")
+    for b in BROKERS:
+        st = {s.broker: s for s in statuses(store, now, sandbox)}[b]
+        say(f"\n--- {b.upper()}: {st.stage}" + (f" ({st.detail})" if st.detail else ""))
+        try:
+            if st.stage == core.CONNECTED:
+                show(do_verify(b, store, now, sandbox), say)
+                continue
+            q = QUESTION.get(st.stage)
+            if q is None or confirm(f"{q}? [y/N] ").strip().lower() not in ("y", "yes"):
+                if st.next_action:
+                    say(f"  left as it is. NEXT: {st.next_action}")
+                continue
+            ok, token = do_connect(b, store, now, sandbox, ask=ask, say=say, open_browser=open_browser)
+            show(do_verify(b, store, now, sandbox, token) if ok else
+                 {s.broker: s for s in statuses(store, now, sandbox)}[b], say)
+        except Exception as exc:  # noqa: BLE001 - one broker's failure is said and the pass goes on to the next
+            say(f"  {b}: stopped ({type(exc).__name__}); nothing was stored for it in this step. The others continue.")
+    return 0 if checklist(store, now, sandbox, say) == 0 else 1
+
+
+def preflight(say) -> int:
+    """What can be checked before any key or sign-in exists. No credential is sent, and no made-up one: a broker
+    whose first reachable call needs a key is said to be unchecked, not probed."""
+    say("Preflight (no credential is sent; nothing is stored):")
+    wire = robinhood.Wire()
+    try:
+        why = wire.discover()
+    except Exception as exc:  # noqa: BLE001 - reported as the result of the check
+        why = f"the request failed ({type(exc).__name__})"
+    finally:
+        wire.close()
+    say("  robinhood  " + (f"NOT usable now: {why}" if why else
+                           "published sign-in metadata served; its three endpoints are on robinhood.com and it offers "
+                           "the PKCE method this client uses. Not checked: whether your account may register a client "
+                           "(known only when you sign in)."))
+    say("  schwab     not checked: every call needs your approved app key; none is sent without it.")
+    say("  webull     not checked: every call is signed with your app key; none is sent without it.")
+    return 1 if why else 0
+
+
+def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_browser=None, confirm=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", nargs="?", default="status", choices=("status", "connect", "verify", "disconnect"))
+    ap.add_argument("action", nargs="?", default="status",
+                    choices=("status", "setup", "preflight", "connect", "verify", "disconnect"))
     ap.add_argument("broker", nargs="?", choices=BROKERS + ("all",), default="all")
     ap.add_argument("--sandbox", action="store_true", help="Webull only: the simulated (paperTrade) environment")
     ap.add_argument("--forget-app", action="store_true", help="disconnect: also delete the app's key and secret")
@@ -99,15 +178,17 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     if a.action in ("connect", "disconnect") and a.broker == "all":
         say(f"Name one broker: {', '.join(BROKERS)}.")
         return 2
+    if a.action == "preflight":
+        return preflight(say)
+    if a.action == "setup":
+        return guided(store, now, a.sandbox, ask=ask, say=say, open_browser=open_browser, confirm=confirm or input)
     if a.action == "status":
         say("Broker connections (what is stored on this machine; nothing was asked of a broker).")
         for st in statuses(store, now, a.sandbox):
             if a.broker in ("all", st.broker):
                 show(st, say)
-        todo = [st for st in statuses(store, now, a.sandbox) if st.next_action]
-        say("\nYour checklist: " + ("nothing; every connection is in place." if not todo else ""))
-        for k, st in enumerate(todo, 1):
-            say(f"  {k}. {st.broker}: {st.next_action}")
+        checklist(store, now, a.sandbox, say)
+        say("\nOne guided pass over all three: python scripts/broker_setup.py setup")
         return 0
     if a.action == "verify":
         rc = 0
@@ -121,22 +202,7 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
              "webull": lambda: webull.disconnect(store, a.forget_app, a.sandbox),
              "robinhood": lambda: robinhood.disconnect(store, a.forget_app)}[a.broker]())
         return 0
-    token = None
-    if a.broker == "schwab":
-        http = ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
-        try:
-            ok = schwab.connect(store, http, ask=ask, say=say, open_browser=open_browser, now=now)
-        finally:
-            http.close()
-    elif a.broker == "webull":
-        ok = webull.connect(store, ask=ask, say=say, sandbox=a.sandbox)
-    else:
-        wire = robinhood.Wire()
-        try:
-            token = robinhood.connect(store, wire, say=say, open_browser=open_browser, now=now)
-        finally:
-            wire.close()
-        ok = token is not None
+    ok, token = do_connect(a.broker, store, now, a.sandbox, ask=ask, say=say, open_browser=open_browser)
     if not ok:
         show({"schwab": schwab.status(store, now), "webull": webull.status(store, now, a.sandbox),
               "robinhood": robinhood.status(store, now)}[a.broker], say)

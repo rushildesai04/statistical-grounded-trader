@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 PAGE = Path("reports/charts/fade_tape.html")
 LAB = Path("reports/charts/lab.html")
+BOOKS = Path("reports/charts/books.html")          # 2026-12-05: positions and history of every book (sgt.ops.books_page)
 PORT = 8080
 MIN_TOKEN = 32
 MAX_PAGE = 8 * 1024 * 1024
@@ -51,6 +52,9 @@ EMPTY = (b"<!doctype html><meta charset=utf-8><title>Fade Tape</title>"
 
 EMPTY_LAB = (b"<!doctype html><meta charset=utf-8><title>SGT Lab</title>"
              b"<p style='font-family:system-ui'>No lab page yet. It is rebuilt every 10 minutes during market hours.</p>")
+EMPTY_BOOKS = (b"<!doctype html><meta charset=utf-8><title>SGT Books</title>"
+               b"<p style='font-family:system-ui'>No books page yet. It is rebuilt every 10 minutes during market hours "
+               b"and after the nightly settle.</p>")
 
 
 MAX_BODY = 16 * 1024
@@ -82,12 +86,14 @@ def valid_token(token: str | None) -> bool:
     return bool(token) and len(token) >= MIN_TOKEN and bool(TOKEN_RE.fullmatch(token))
 
 
-def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | None = None, lab: Path = LAB):
+def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | None = None, lab: Path = LAB,
+                 books: Path = BOOKS):
     if not valid_token(token):
         raise ValueError(f"charts_token must be >= {MIN_TOKEN} URL-safe characters")
     want = f"/{token}/".encode()
     bare = want[:-1]                                   # 2026-11-05: owner's pasted link dropped the trailing slash
     lab_path = f"/{token}/lab".encode()                # 2026-11-17: the replay lab, a second static page
+    books_path = f"/{token}/books".encode()            # 2026-12-05: positions and history, a third static page
     api = f"/{token}/api/notes".encode()
     allowed_origin = (origin or os.environ.get("SGT_CHARTS_BASE", "https://sgt-runner.fly.dev")).rstrip("/")
     bucket, reads = _Bucket(WRITES_PER_MIN), _Bucket(READS_PER_MIN)
@@ -119,6 +125,8 @@ def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | N
                 src, empty = page, EMPTY
             elif hmac.compare_digest(path, lab_path) | hmac.compare_digest(path, lab_path + b"/"):
                 src, empty = lab, EMPTY_LAB
+            elif hmac.compare_digest(path, books_path) | hmac.compare_digest(path, books_path + b"/"):
+                src, empty = books, EMPTY_BOOKS
             else:
                 self._send(404, b"not found")
                 return

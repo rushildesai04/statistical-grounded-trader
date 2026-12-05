@@ -148,6 +148,9 @@ if [ "${1:-}" = "job" ]; then
     # Replay lab page (2026-11-17, owner decision 5): every alerted stock of the last two sessions replayed with the
     # books' own rules; served by sgt.ops.chartserver at /<token>/lab. Read-only: bars in, one file out.
     lab)       run reports/charts/run.log python /app/scripts/lab.py --site --out reports/charts/lab.html ;;
+    # Books page (owner 2026-12-05): what every book holds now, what it traded, how each position changed; served by
+    # sgt.ops.chartserver at /<token>/books. Read-only on the operations database, no network: one file out.
+    books)     run reports/charts/run.log python /app/scripts/books_page.py --out reports/charts/books.html ;;
     # Midnight day summary (owner request 2026-11-05): trades, count, $ made/lost, $ traded.
     summary)   run reports/ops/run.log python /app/scripts/sms_control.py summary ;;
     preflight) run reports/ops/run.log python /app/scripts/preflight.py ;;
@@ -194,5 +197,6 @@ if [ "${#CHARTS_TOKEN}" -ge 32 ]; then
       sleep 10
     done ) &
   "$0" job charts || true
+  "$0" job books || true
 fi
 exec supercronic -passthrough-logs /app/deploy/crontab

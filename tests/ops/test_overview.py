@@ -47,6 +47,24 @@ def test_books_show_state_result_and_holding(env):
     assert {x["name"]: x["state"] for x in ov.books(db, root)}["Alert long book"] == "off"
 
 
+def test_the_alert_books_line_follows_the_switch_and_the_turn_of_month_book_is_listed(env):
+    """Audit 2026-12-05: both alert books read "off since 11-12" / "measure-only since 11-13" beside an ON badge, and
+    the turn-of-month book (traded 11-27 to 12-03) was on no page."""
+    db, root = env
+    with db.tx() as c:
+        c.execute("INSERT INTO book_nav(strategy, session, nav, ret, holdings) VALUES ('tom','2026-12-03',101389.66,-0.0001,'{}')")
+    b = {x["name"]: x for x in ov.books(db, root)}
+    assert b["Alert fade (shorts)"]["state"] == "on" and b["Alert fade (shorts)"]["verdict"].startswith("on, paper (owner 11-16)")
+    assert b["Alert long book"]["verdict"].startswith("on, paper (owner 11-18)")
+    tom = b["Turn-of-month SPY"]
+    assert tom["group"] == "model" and tom["holdings"] == {} and tom["total"] == pytest.approx(0.0138966)
+    db.set_flag(fade.OFF_FLAG, "1")
+    db.set_flag(long_book.OFF_FLAG, "1")
+    b = {x["name"]: x for x in ov.books(db, root)}
+    assert b["Alert fade (shorts)"]["verdict"].startswith("switched off") and b["Alert long book"]["verdict"].startswith("switched off")
+    assert not any("since 11-12" in x.get("verdict", "") or "measure-only" in x.get("verdict", "") for x in b.values())
+
+
 def test_calls_are_the_latest_decision_with_tested_and_forward_records(env):
     _, root = env
     (c,) = ov.calls(root, STATS)

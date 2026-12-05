@@ -1,0 +1,449 @@
+<title>SGT Books</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700;800&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Books page (2026-12-05): what each book holds now, what it traded, how each position changed. Same palette and type as the
+   Fade Tape page (trade_charts.html): cobalt is the agent's colour; green / red / amber are results and alerts only. */
+:root {
+  --bg: #eef1f5; --panel: #ffffff; --ink: #141a24; --muted: #5d6878; --rule: #d8dee7; --grid: #edf0f4;
+  --accent: #3346d3; --accent-soft: #3346d31a; --up: #12875a; --down: #cf3b2f; --alert: #c98500;
+  --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
+  --accent: #8a9bff; --accent-soft: #8a9bff1f; --up: #34c486; --down: #ff6a5c; --alert: #f0b43a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
+  --accent: #8a9bff; --accent-soft: #8a9bff1f; --up: #34c486; --down: #ff6a5c; --alert: #f0b43a; color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.45; }
+.wrap { max-width: 1160px; margin: 0 auto; padding-block: 18px 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; min-width: 0; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mark { width: 42px; height: 42px; flex: none; }
+.mark rect { fill: var(--accent); }
+.mark path { fill: none; stroke: var(--panel); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mark circle { fill: var(--panel); }
+.who { display: grid; line-height: 1.05; }
+.who b { font: 800 24px var(--display); letter-spacing: .01em; }
+.who span { font: 500 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.status { margin-left: auto; font: 500 12px var(--mono); color: var(--muted); border: 1px solid var(--rule);
+  background: var(--panel); border-radius: 999px; padding: 6px 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--rule); }
+.tabs a { font: 600 14px var(--body); color: var(--muted); text-decoration: none; padding: 8px 14px; border-bottom: 2px solid transparent; }
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+h1 { font: 800 clamp(34px, 6vw, 52px)/1 var(--display); letter-spacing: -.005em; margin: 0; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--accent); }
+h2 { margin: 0; font: 700 clamp(18px, 4.5vw, 22px)/1.1 var(--display); letter-spacing: .01em; }
+.lede { color: var(--muted); margin: 6px 0 0; max-width: 72ch; }
+.sec { display: grid; gap: 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
+  padding: 16px; min-width: 0; }
+.sec-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; justify-content: space-between; }
+.small { font: 400 12.5px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.note { margin: 0; font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.warn { border-color: color-mix(in srgb, var(--alert) 55%, var(--rule)); }
+.warn h2 { color: var(--alert); }
+.group { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.books { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.book { display: grid; gap: 3px; text-align: left; font: inherit; color: inherit; background: var(--panel); cursor: pointer;
+  border: 1px solid var(--rule); border-left: 3px solid var(--muted); border-radius: 10px; padding: 11px 13px; min-width: 0; }
+.book.on { border-left-color: var(--up); }
+.book:hover, .book[aria-pressed="true"] { border-color: var(--accent); border-left-color: var(--accent); }
+.book[aria-pressed="true"] { background: var(--accent-soft); }
+.brow { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.bname { font: 700 16px var(--display); letter-spacing: .01em; }
+.badge { font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px;
+  color: var(--muted); background: var(--grid); white-space: nowrap; }
+.badge.on, .badge.open { color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); }
+.badge.flag { color: var(--alert); background: color-mix(in srgb, var(--alert) 16%, transparent); }
+.badge.bad { color: var(--down); background: color-mix(in srgb, var(--down) 15%, transparent); }
+.num { font: 600 14px var(--mono); font-variant-numeric: tabular-nums; }
+.win { color: var(--up); } .loss { color: var(--down); }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; min-width: 0; }
+table { width: 100%; border-collapse: collapse; font: 400 12.5px var(--mono); font-variant-numeric: tabular-nums; }
+th { text-align: left; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  padding: 6px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+td { padding: 7px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.r, th.r { text-align: right; white-space: nowrap; }
+td.nw { white-space: nowrap; }
+td.bk { min-width: 130px; }
+td.r .sub { white-space: normal; }
+td.src { min-width: 110px; overflow-wrap: anywhere; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--accent-soft); }
+td b { font: 700 14px var(--display); letter-spacing: .03em; }
+.sub { display: block; color: var(--muted); font-size: 11.5px; }
+.filters { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; }
+.filters label { display: grid; gap: 3px; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.filters input, .filters select { font: 500 13px var(--mono); color: var(--ink); background: var(--panel);
+  border: 1px solid var(--rule); border-radius: 8px; padding: 7px 9px; min-width: 0; width: 100%; }
+.btn { font: 600 13px var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+  border-radius: 999px; padding: 7px 13px; cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: default; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.kv { display: grid; gap: 6px 18px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.kv div { display: grid; gap: 1px; min-width: 0; }
+.kv span { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.kv b { font: 500 13.5px var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.flags { display: flex; flex-wrap: wrap; gap: 5px; }
+ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.setup li { color: var(--ink); }
+.setup li b { font-weight: 600; }
+[hidden] { display: none !important; }
+/* phone: a table row becomes a small card; every cell carries its own label */
+@media (max-width: 720px) {
+  table.cards thead { display: none; }
+  table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; width: 100%; }
+  table.cards tr { border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+  table.cards td { border: 0; padding: 3px 0; text-align: left !important; white-space: normal !important;
+    display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; }
+  table.cards td::before { content: attr(data-l); font: 500 10.5px var(--mono); letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+  table.cards td:has(> .v:empty) { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 42 42" aria-hidden="true">
+      <rect width="42" height="42" rx="10"></rect>
+      <path d="M8 30 L15 24 L19 26 L24 11 L28 22 L34 31"></path>
+      <circle cx="24" cy="11" r="2.4"></circle>
+    </svg>
+    <div class="who"><b>Rushil's Agent</b><span>SGT · statistically grounded trader</span></div>
+    <div class="status" id="generated">paper books</div>
+  </div>
+
+  <nav class="tabs" aria-label="Pages">
+    <a id="nav-tape" href="#">Fade Tape</a>
+    <a id="nav-books" href="#top" aria-current="page">Books: positions and history</a>
+    <a id="nav-lab" href="#">Lab</a>
+  </nav>
+
+  <div id="top">
+    <h1>All <em>books</em></h1>
+    <p class="lede">What each book holds now, what it traded before, and how every position changed. Paper only: no
+      broker record exists. A change is an order the book filled; a day a position was simply kept is shown as
+      renewed or carried, never as a purchase. Trading books, experiments and yardsticks are kept apart and never added together.</p>
+  </div>
+
+  <section class="sec warn" id="problems" hidden aria-label="Problems with this page"><h2>This page is incomplete</h2><ul class="plain" id="problem-list"></ul></section>
+
+  <section class="sec" id="setup" hidden aria-label="Setup waiting on you">
+    <div class="sec-head"><h2>Setup waiting on you</h2><span class="small">not alerts: nothing here is failing</span></div>
+    <ul class="plain setup" id="setup-list"></ul>
+  </section>
+
+  <section class="sec" aria-label="Books">
+    <div class="sec-head"><h2>Books</h2><span class="small">select a book to filter everything below · <a href="#" id="all-books">show all</a></span></div>
+    <div id="books"></div>
+  </section>
+
+  <section class="sec" id="positions" aria-label="Current positions">
+    <div class="sec-head"><h2>Current positions</h2><span class="small" id="pos-count"></span></div>
+    <div class="scroll"><table class="cards" id="pos-table">
+      <thead><tr><th>Book</th><th>Symbol</th><th>Direction</th><th class="r">Allocation</th><th>Entry</th><th>Latest mark</th>
+        <th class="r">Result so far</th><th>Status</th><th>Last decision · exit policy</th></tr></thead>
+      <tbody id="pos-rows"></tbody></table></div>
+    <p class="note" id="pos-empty" hidden></p>
+    <p class="note">Result so far = the book's own figure to its last booked close, after the costs already charged; the exit's cost is not charged yet. Allocation = share of the book and its dollars at the last mark. The daily books keep weights, not shares. Open a row for the full exit policy, the timeline and every change.</p>
+  </section>
+
+  <section class="sec" id="detail" hidden aria-label="Position detail">
+    <div class="sec-head"><h2 id="d-title">Position</h2><button type="button" class="btn" id="d-close">Close detail</button></div>
+    <div class="flags" id="d-flags"></div>
+    <div class="kv" id="d-facts"></div>
+    <h2>Timeline</h2>
+    <p class="note" id="d-tl-note"></p>
+    <div class="scroll"><table class="cards" id="d-table"><thead id="d-head"></thead><tbody id="d-rows"></tbody></table></div>
+    <h2>Changes of this position</h2>
+    <div class="scroll"><table class="cards"><thead><tr><th>When (ET)</th><th>Change</th><th class="r">Weight</th><th class="r">Dollars moved</th>
+      <th class="r">Price</th><th class="r">Cost</th><th class="r">Result</th></tr></thead><tbody id="d-changes"></tbody></table></div>
+    <h2>Provenance</h2>
+    <ul class="plain" id="d-prov"></ul>
+  </section>
+
+  <section class="sec" id="history" aria-label="Trade and position history">
+    <div class="sec-head"><h2>Trade and position history</h2><span class="small" id="hist-count"></span></div>
+    <div class="filters">
+      <label>Book<select id="f-book"><option value="">all books</option></select></label>
+      <label>Symbol<input id="f-symbol" type="search" placeholder="e.g. NVDA" autocomplete="off" spellcheck="false"></label>
+      <label>From<input id="f-from" type="date"></label>
+      <label>To<input id="f-to" type="date"></label>
+      <label>Direction<select id="f-side"><option value="">long and short</option><option value="long">long</option><option value="short">short</option></select></label>
+      <label>Change<select id="f-kind"><option value="">every change</option><option value="open">open</option><option value="increase">increase</option>
+        <option value="reduce">reduce</option><option value="close">close</option><option value="reversal">reversal</option>
+        <option value="waiting">waiting for its fill</option><option value="estimate">live estimate</option><option value="void">void</option></select></label>
+    </div>
+    <div class="bar">
+      <span class="small" id="hist-range"></span>
+      <span><button type="button" class="btn" id="f-reset">Reset to recent</button> <button type="button" class="btn" id="f-all">All dates</button>
+        <button type="button" class="btn" id="export">Export these rows (CSV)</button></span>
+    </div>
+    <div class="scroll"><table class="cards" id="hist-table">
+      <thead><tr><th>When (ET)</th><th>Book</th><th>Symbol</th><th>Change</th><th class="r">Weight</th><th class="r">Dollars moved</th>
+        <th class="r">Price</th><th class="r">Cost</th><th class="r">Result</th><th>Source</th></tr></thead>
+      <tbody id="hist-rows"></tbody></table></div>
+    <p class="note" id="hist-empty" hidden></p>
+    <div class="bar"><span class="small" id="page-label"></span>
+      <span><button type="button" class="btn" id="newer">Newer</button> <button type="button" class="btn" id="older">Older</button></span></div>
+  </section>
+
+  <section class="sec" aria-label="What these records cover">
+    <h2>What these records cover</h2>
+    <ul class="plain" id="reliable"></ul>
+  </section>
+</div>
+<script>
+"use strict";
+const DATA = /*BOOKS*/null;
+const PAGE = 50, RECENT_DAYS = 30;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const $ = id => document.getElementById(id);
+const num = x => typeof x === "number" && isFinite(x);
+const usd = (x, sign) => !num(x) ? "–" : (x < 0 ? "-" : sign ? "+" : "") + "$" + Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: Math.abs(x) < 1000 ? 2 : 0, minimumFractionDigits: Math.abs(x) < 1000 ? 2 : 0 });
+const pct = (x, d) => !num(x) ? "–" : (x * 100).toFixed(d == null ? 1 : d) + "%";
+const px = x => !num(x) ? "–" : "$" + (Math.abs(x) < 10 ? x.toFixed(4).replace(/0{1,2}$/, "") : x.toFixed(2));
+const wt = x => !num(x) ? "–" : (x === 0 ? "flat" : (x > 0 ? "long " : "short ") + pct(Math.abs(x), 1));
+const when = iso => { if (!iso) return "–"; const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/.exec(iso); return m ? m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] + (m[6] !== "00" ? ":" + m[6] : "") : iso; };
+const cls = x => !num(x) || x === 0 ? "" : x > 0 ? "win" : "loss";
+const books = new Map(), eps = new Map();
+const state = { book: "", symbol: "", from: "", to: "", side: "", kind: "", page: 0 };
+
+function td(tr, label, text, c) {          // returns the cell's content box: on a phone the cell is "label | content"
+  const d = el("td", c || null), v = el("div", "v", text); d.dataset.l = label; d.append(v); tr.append(d); return v; }
+function badge(text, c) { return el("span", "badge " + (c || ""), text); }
+function bookName(k) { const b = books.get(k); return b ? b.name : k; }
+function bookRank(k) { const i = DATA.books.findIndex(b => b.key === k); return i < 0 ? 999 : i; }      // the page's own order: trading books first
+
+function changeLabel(e) {
+  if (e.status === "void") return "void (order refused; nothing changed)";
+  const w = e.status === "waiting" ? " (waiting for its fill)" : e.status === "estimate" ? " (live estimate)" : "";
+  return ({ open: "open", increase: "increase", reduce: "reduce", close: "close" }[e.kind] || e.kind) + (e.reversal ? " (reversal)" : "") + w;
+}
+
+function renderBooks() {
+  const box = $("books"); box.replaceChildren();
+  const order = ["Trading books", "Experiments and measurements", "Yardsticks"];
+  const cats = [...new Set([...order, ...DATA.books.map(b => b.category)])];
+  cats.forEach(cat => {
+    const list = DATA.books.filter(b => b.category === cat);
+    if (!list.length) return;
+    box.append(el("div", "group", cat + (cat === order[0] ? "" : " (not added to the trading books)")));
+    const grid = el("div", "books");
+    list.forEach(b => {
+      const card = el("button", "book " + (b.state === "on" ? "on" : "")); card.type = "button";
+      card.setAttribute("aria-pressed", String(state.book === b.key));
+      const row = el("div", "brow"); row.append(el("span", "bname", b.name));
+      if (b.error) { row.append(badge("unreadable", "bad")); card.append(row, el("span", "small", b.error)); grid.append(card); return; }
+      row.append(badge(b.state || "", b.state === "on" ? "on" : ""));
+      const open = DATA.episodes.filter(e => e.book === b.key && e.status === "open").length;
+      card.append(row);
+      const r2 = el("div", "brow"); r2.append(el("span", "num " + cls(b.total), usd(b.total, true)), el("span", "small", "since " + (b.since || "–") + " · value " + usd(b.value)));
+      card.append(r2);
+      card.append(el("span", "small", (open ? open + " open position" + (open === 1 ? "" : "s") : "flat") + " · " + (b.kind === "alert" ? "last settled " : "last mark ") + (b.last_mark || "–")
+        + (num(b.day) ? " (" + usd(b.day, true) + " that day)" : "")));
+      card.append(el("span", "small", b.instrument));
+      if (b.stale) card.append(badge("stale: " + b.stale, "flag"));
+      if (b.unbacked) card.append(badge("not backed: " + b.unbacked, "flag"));
+      card.addEventListener("click", () => { setBook(state.book === b.key ? "" : b.key); });
+      grid.append(card);
+    });
+    box.append(grid);
+  });
+}
+
+function setBook(k) { state.book = k; state.page = 0; $("f-book").value = k; renderBooks(); renderPositions(); renderHistory(); }
+
+function renderPositions() {
+  const rows = $("pos-rows"); rows.replaceChildren();
+  const list = DATA.episodes.filter(e => (e.status === "open" || e.status === "waiting") && (!state.book || e.book === state.book))
+    .sort((a, b) => (bookRank(a.book) - bookRank(b.book)) || a.symbol.localeCompare(b.symbol));
+  list.forEach(e => {
+    const tr = el("tr", "click"); tr.tabIndex = 0;
+    td(tr, "Book", bookName(e.book), "bk");
+    td(tr, "Symbol").append(el("b", null, e.symbol));
+    const d = td(tr, "Direction", e.side); d.append(el("span", "sub", e.kind_short || ""));
+    const a = td(tr, "Allocation", e.status === "waiting" ? wt(e.weight_first) : pct(Math.abs(e.weight), 1), "r"); a.append(el("span", "sub", e.status === "waiting" ? "ordered" : usd(e.alloc)));
+    const en = td(tr, "Entry", e.status === "waiting" ? "not filled yet" : px(e.entry_px), "nw"); en.append(el("span", "sub", e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET"));
+    const m = td(tr, "Latest mark", px(e.mark_px), "nw"); m.append(el("span", "sub", e.mark_at ? when(e.mark_at) + " ET" : "none yet"));
+    const r = td(tr, "Result so far", usd(e.result, true), "r " + cls(e.result)); r.append(el("span", "sub", num(e.gross) ? "price move " + pct(e.gross, 2) : e.result_kind));
+    const s = td(tr, "Status"); const fl = el("div", "flags"); fl.append(badge(e.status === "waiting" ? "waiting" : "open", e.status === "waiting" ? "flag" : "open"));
+    (e.flags || []).forEach(f => fl.append(badge(f.k, "flag"))); s.append(fl);
+    (e.flags || []).forEach(f => s.append(el("span", "sub", f.k + ": " + f.t)));
+    const p = td(tr, "Decision · exit", e.last_decision || "–"); p.append(el("span", "sub", "exit: " + (e.policy_short || e.policy)));
+    const go = () => { location.hash = "#p/" + encodeURIComponent(e.id); };
+    tr.addEventListener("click", go); tr.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
+    rows.append(tr);
+  });
+  $("pos-count").textContent = list.length + " shown" + (state.book ? " · " + bookName(state.book) : " · every book");
+  const empty = $("pos-empty"); empty.hidden = list.length > 0;
+  empty.textContent = state.book ? bookName(state.book) + " holds nothing now. Its past positions are in the history below." : "No book holds anything now.";
+  $("pos-table").hidden = list.length === 0;
+}
+
+function matchKind(e) {
+  if (!state.kind) return true;
+  if (state.kind === "reversal") return e.reversal;
+  if (state.kind === "waiting" || state.kind === "estimate" || state.kind === "void") return e.status === state.kind;
+  return e.kind === state.kind && e.status !== "void";
+}
+function filtered() {
+  const sym = state.symbol.trim().toUpperCase();
+  return DATA.events.filter(e => (!state.book || e.book === state.book) && (!sym || (e.symbol || "").toUpperCase().includes(sym))
+    && (!state.from || e.date >= state.from) && (!state.to || e.date <= state.to) && (!state.side || e.side === state.side) && matchKind(e));
+}
+
+function eventRow(e, withBook) {
+  const tr = el("tr", e.ep ? "click" : null);
+  const w = td(tr, "When (ET)", e.ts ? when(e.ts) : e.date, "nw"); if (e.status === "waiting") w.append(el("span", "sub", "waiting"));
+  if (withBook) { td(tr, "Book", bookName(e.book), "bk"); td(tr, "Symbol").append(el("b", null, e.symbol)); }
+  const c = td(tr, "Change", changeLabel(e)); c.append(el("span", "sub", e.side));
+  td(tr, "Weight", num(e.w_from) ? pct(Math.abs(e.w_from), 1) + " → " + pct(Math.abs(e.w_to), 1) : wt(e.w_to), "r");
+  td(tr, "Dollars moved", usd(e.usd), "r");
+  const p = td(tr, "Price", px(e.price), "r"); p.append(el("span", "sub", e.price_kind || ""));
+  td(tr, "Cost", num(e.cost) ? usd(e.cost) : "in the result", "r");
+  td(tr, "Result", num(e.result) ? usd(e.result, true) : "", "r " + cls(e.result));
+  if (withBook) { const so = td(tr, "Source", e.source || "–", "src"); if (e.label) so.append(el("span", "sub", e.label)); }
+  if (e.ep) { tr.tabIndex = 0; const go = () => { location.hash = "#p/" + encodeURIComponent(e.ep); };
+    tr.addEventListener("click", go); tr.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); }); }
+  return tr;
+}
+
+function renderHistory() {
+  const all = filtered(), pages = Math.max(1, Math.ceil(all.length / PAGE));
+  state.page = Math.min(state.page, pages - 1);
+  const rows = $("hist-rows"); rows.replaceChildren();
+  all.slice(state.page * PAGE, (state.page + 1) * PAGE).forEach(e => rows.append(eventRow(e, true)));
+  $("hist-count").textContent = all.length + " change" + (all.length === 1 ? "" : "s") + " match";
+  $("hist-range").textContent = (state.from || state.to) ? "dates " + (state.from || "the start") + " to " + (state.to || "today") + (isRecent() ? " (the recent default; older history: All dates)" : "") : "every date on record";
+  $("page-label").textContent = all.length ? "page " + (state.page + 1) + " of " + pages + " · newest first" : "";
+  $("newer").disabled = state.page === 0; $("older").disabled = state.page >= pages - 1;
+  const empty = $("hist-empty"); empty.hidden = all.length > 0; $("hist-table").hidden = all.length === 0;
+  empty.textContent = DATA.events.length ? "No change matches these filters. Widen the dates (All dates) or clear a filter." : "No trade is on record yet.";
+  $("export").disabled = all.length === 0;
+}
+
+let recentFrom = "";
+function isRecent() { return state.from === recentFrom && !state.to; }
+function resetFilters(allDates) {
+  Object.assign(state, { symbol: "", from: allDates ? "" : recentFrom, to: "", side: "", kind: "", page: 0 });
+  $("f-symbol").value = ""; $("f-from").value = state.from; $("f-to").value = ""; $("f-side").value = ""; $("f-kind").value = "";
+  renderHistory();
+}
+
+function csvCell(v) {
+  if (v == null) return "";
+  let s = typeof v === "number" ? String(v) : String(v);
+  if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;          // a spreadsheet must never run a cell as a formula
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function exportCsv() {
+  const head = ["when_et", "session", "book", "category", "symbol", "side", "change", "reversal", "status", "weight_from", "weight_to",
+    "dollars_moved", "price", "price_kind", "cost", "result", "source", "label", "order_ids", "position_id"];
+  const lines = [head.join(",")];
+  filtered().forEach(e => { const b = books.get(e.book) || {};
+    lines.push([e.ts || "", e.date, b.name || e.book, b.category || "", e.symbol, e.side, e.kind, e.reversal ? "yes" : "no", e.status, e.w_from, e.w_to,
+      e.usd, e.price, e.price_kind, e.cost, e.result, e.source, e.label, (e.orders || []).join(" "), e.ep].map(csvCell).join(",")); });
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
+  a.download = "sgt-history-" + (state.book || "all-books").replace(/[^A-Za-z0-9_-]/g, "_") + "-" + (DATA.asof || "").slice(0, 10) + ".csv";
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+function fact(box, label, value) { if (value == null || value === "") return; const d = el("div"); d.append(el("span", null, label), el("b", null, value)); box.append(d); }
+
+function renderDetail(id) {
+  const e = eps.get(id), sec = $("detail");
+  if (!e) { sec.hidden = true; return; }
+  const b = books.get(e.book) || {};
+  $("d-title").textContent = e.symbol + " · " + e.side + " · " + (b.name || e.book);
+  const fl = $("d-flags"); fl.replaceChildren(badge(e.status, e.status === "open" ? "open" : ""), badge(b.category || "", ""));
+  (e.flags || []).forEach(f => fl.append(badge(f.k + ": " + f.t, "flag")));
+  const k = $("d-facts"); k.replaceChildren();
+  fact(k, "Instrument", e.instrument);
+  fact(k, "Original entry", e.status === "waiting" ? "ordered; " + (e.waiting_note || "waiting") : px(e.entry_px) + " · " + when(e.opened_at) + " ET · " + wt(e.side === "short" ? -Math.abs(e.weight_first) : Math.abs(e.weight_first)));
+  if (e.status === "open") { fact(k, "Weight now", pct(Math.abs(e.weight), 1) + " · " + usd(e.alloc)); fact(k, "Latest mark", px(e.mark_px) + (e.mark_at ? " · " + when(e.mark_at) + " ET" : "")); }
+  if (e.status === "closed") fact(k, "Final close", px(e.exit_px) + " · " + when(e.closed_at) + " ET");
+  fact(k, e.status === "closed" ? "Realized result" : "Unrealized result", num(e.result) ? usd(e.result, true) + " (" + e.result_kind + ")" : e.result_kind);
+  fact(k, e.status === "closed" ? "Unrealized result" : "Realized result", e.status === "closed" ? "none: the position is closed"
+    : b.kind === "daily" ? "none recorded: the book marks the whole holding to each close and keeps no separate figure for a partial reduction" : "none until it closes");
+  if (num(e.gross)) fact(k, "Price move", pct(e.gross, 2) + (num(e.net) ? " · after costs " + pct(e.net, 2) : ""));
+  if (e.live && (num(e.live.entry) || num(e.live.exit))) fact(k, "Live estimate (not the result)", "in " + px(e.live.entry) + " " + when(e.live.entry_at) + " · out " + px(e.live.exit) + " " + when(e.live.exit_at));
+  fact(k, "Cost treatment", e.cost); fact(k, "Exit policy", e.policy); fact(k, "Last decision", e.last_decision);
+  if (b.kind === "daily") fact(k, "Sessions held", String(e.sessions));
+  const head = $("d-head"), rows = $("d-rows"); head.replaceChildren(); rows.replaceChildren();
+  const hr = el("tr"); const tl = e.timeline || [];
+  if (b.kind === "daily") {
+    ["Session", "Booked that day", "Decision at 15:50", "What was done"].forEach((h, i) => hr.append(el("th", i === 1 ? "r" : null, h)));
+    $("d-tl-note").textContent = "One line per session of this position. \"Booked that day\" is what the book booked for this symbol on that session (held into it). A line with no change of weight is a day the position was kept, not a trade.";
+    tl.forEach(t => { const tr = el("tr");
+      td(tr, "Session", t.date, "nw"); td(tr, "Booked", num(t.booked) ? usd(t.booked, true) : "–", "r " + cls(t.booked));
+      const dc = td(tr, "Decision", t.decision || "–"); if (t.rule) dc.append(el("span", "sub", t.rule));
+      const what = td(tr, "Done");
+      (t.changes || []).forEach(c => what.append(el("div", null, c.kind + (c.reversal ? " (reversal)" : "") + ": " + pct(Math.abs(c.w_from), 1) + " → " + pct(Math.abs(c.w_to), 1)
+        + (num(c.price) ? " at " + px(c.price) + (c.at === "open" ? " (opening print, assumed)" : " (close)") : " (waiting)") + (c.source ? " · " + c.source : ""))));
+      if (t.state) what.append(el("div", null, t.state));
+      rows.append(tr); });
+  } else {
+    ["When (ET)", "Decision record"].forEach(h => hr.append(el("th", null, h)));
+    $("d-tl-note").textContent = tl.length ? "The decision record of this trade, line by line, as written at the time." : "No line-by-line decision record exists for this trade (the record starts 2026-11-23). Its prices and times are in the changes below.";
+    tl.forEach(t => { const tr = el("tr"); td(tr, "When", when(t.at), "nw"); td(tr, "Record", t.text); rows.append(tr); });
+  }
+  head.append(hr); $("d-table").hidden = tl.length === 0;
+  const ch = $("d-changes"); ch.replaceChildren();
+  DATA.events.filter(x => x.ep === id).sort((a, c) => (a.date + (a.ts || "") + a.id).localeCompare(c.date + (c.ts || "") + c.id)).forEach(x => ch.append(eventRow(x, false)));
+  const pv = $("d-prov"); pv.replaceChildren(); (e.provenance || []).forEach(p => pv.append(el("li", null, p)));
+  sec.hidden = false; sec.scrollIntoView({ block: "start" });
+}
+
+function route() {
+  const m = /^#p\/(.+)$/.exec(location.hash);
+  if (m) renderDetail(decodeURIComponent(m[1])); else $("detail").hidden = true;
+}
+
+function boot() {
+  const base = location.protocol.startsWith("http") ? location.pathname.replace(/\/books\/?$/, "") : null;   // the secret path is never written into the page
+  if (base != null) { $("nav-tape").href = base + "/"; $("nav-lab").href = base + "/lab"; } else { $("nav-tape").hidden = true; $("nav-lab").hidden = true; }
+  const problems = [];
+  if (!DATA) problems.push("The page was built without its data. The next build replaces it.");
+  else {
+    (DATA.errors || []).forEach(x => problems.push(x));
+    const age = DATA.asof ? (Date.now() - Date.parse(DATA.asof)) / 36e5 : null;
+    if (num(age) && age > 80) problems.push("This page was built " + Math.round(age / 24) + " days ago (" + DATA.generated + "): what it shows may be out of date.");
+  }
+  if (problems.length) { $("problems").hidden = false; problems.forEach(x => $("problem-list").append(el("li", null, x))); }
+  if (!DATA) return;
+  $("generated").textContent = "built " + DATA.generated;
+  DATA.books.forEach(b => books.set(b.key, b)); DATA.episodes.forEach(e => eps.set(e.id, e));
+  (DATA.reliable || []).forEach(x => $("reliable").append(el("li", null, x)));
+  const open = (DATA.setup || []).filter(s => s && !s.done);
+  if (open.length) { $("setup").hidden = false; open.forEach(s => { const li = el("li"); li.append(el("b", null, s.title + ": "), document.createTextNode(s.action + (s.since ? " (open since " + s.since + ")" : ""))); $("setup-list").append(li); }); }
+  const sel = $("f-book"); DATA.books.forEach(b => { const o = el("option", null, b.name); o.value = b.key; sel.append(o); });
+  const last = DATA.events.reduce((m, e) => e.date > m ? e.date : m, "");
+  if (last) { const d = new Date(last + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - RECENT_DAYS); recentFrom = d.toISOString().slice(0, 10); }
+  state.from = recentFrom; $("f-from").value = recentFrom;
+  const bind = (id, key, ev) => $(id).addEventListener(ev || "input", () => { state[key] = $(id).value; state.page = 0; if (key === "book") { renderBooks(); renderPositions(); } renderHistory(); });
+  bind("f-book", "book", "change"); bind("f-symbol", "symbol"); bind("f-from", "from", "change"); bind("f-to", "to", "change"); bind("f-side", "side", "change"); bind("f-kind", "kind", "change");
+  $("f-reset").addEventListener("click", () => resetFilters(false)); $("f-all").addEventListener("click", () => resetFilters(true));
+  $("older").addEventListener("click", () => { state.page++; renderHistory(); $("history").scrollIntoView({ block: "start" }); });
+  $("newer").addEventListener("click", () => { state.page = Math.max(0, state.page - 1); renderHistory(); $("history").scrollIntoView({ block: "start" }); });
+  $("export").addEventListener("click", exportCsv);
+  $("all-books").addEventListener("click", ev => { ev.preventDefault(); setBook(""); });
+  $("d-close").addEventListener("click", () => { history.replaceState(null, "", location.pathname + location.search); $("detail").hidden = true; $("positions").scrollIntoView({ block: "start" }); });
+  window.addEventListener("hashchange", route);
+  renderBooks(); renderPositions(); renderHistory(); route();
+}
+boot();
+</script>
+</body>
+</html>
