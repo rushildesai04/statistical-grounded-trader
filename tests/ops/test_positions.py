@@ -310,7 +310,7 @@ def test_a_trade_booked_late_keeps_the_dollars_the_book_booked_and_says_both_amo
     assert [got[i]["late"] for i in (1, 3, 2)] == [False, False, True] and got[1]["note"] is None
     assert got[2]["base"] == pytest.approx(v3) and got[2]["usd"] == pytest.approx(v3 * 0.05 * -0.21)   # on the value then
     on_its_day = v1 * 0.05 * -0.21
-    assert got[2]["note"] == (f"booked late (2026-11-20 UTC), after trades of later sessions: -${-got[2]['usd']:,.2f} on the "
+    assert got[2]["note"] == (f"booked late (2026-11-19 20:40 ET), after trades of later sessions: -${-got[2]['usd']:,.2f} on the "
                               f"book's value then (${v3:,.2f}). On the book's value before its own day (${v1:,.2f}) the same "
                               f"result is -${-on_its_day:,.2f}, ${abs(got[2]['usd'] - on_its_day):,.2f} apart")
     assert NAV0 + sum(x["usd"] for x in got.values()) == pytest.approx(fade.nav(db))       # adds up to the book, exactly
@@ -318,6 +318,15 @@ def test_a_trade_booked_late_keeps_the_dollars_the_book_booked_and_says_both_amo
     ep = {e["id"]: e for e in page["episodes"]}["fade:2"]
     assert ep["result"] == pytest.approx(got[2]["usd"]) and [f["k"] for f in ep["flags"]] == ["booked late"]
     assert got[2]["note"] in ep["provenance"]
+    # 2026-12-05 (owner): the detail tells apart the trade date, the booking time, the booked dollars and the
+    # reconstructed comparison; a trade booked in its own order has no comparison and nothing is made up for it
+    bk = ep["booking"]
+    assert bk["session"] == "2026-11-05" and bk["booked_at"] == "2026-11-19T20:40:00-05:00" and bk["late"] is True
+    assert bk["usd"] == pytest.approx(got[2]["usd"]) and bk["base"] == pytest.approx(v3) and bk["weight"] == 0.05
+    assert bk["alt_base"] == pytest.approx(v1) and bk["alt_usd"] == pytest.approx(on_its_day)
+    first = {e["id"]: e for e in page["episodes"]}["fade:1"]["booking"]
+    assert first["late"] is False and first["alt_usd"] is None and first["alt_base"] is None
+    assert first["session"] == "2026-11-04" and first["booked_at"] == "2026-11-04T20:40:00-05:00"
     # the Fade Tape card takes the same figure (it used the book's value before the trade's day)
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -348,3 +357,35 @@ def test_the_headline_table_lists_each_counted_book_on_its_own_and_never_a_measu
     assert rows["2026-11-18"]["parts"]["tom"] == pytest.approx(books["tom"]["series"][2][2])
     assert all(r["total"] == pytest.approx(sum(r["parts"].values())) for r in got["headline"])
     assert "fade" not in rows["2026-11-17"]["parts"]                                       # no figure that day: absent, not zero
+
+
+def test_every_book_shows_its_own_simulated_capital_its_return_on_it_and_no_combined_account(env):
+    """Owner 2026-12-05: "show each book's allocated capital alongside its dollar P&L and percentage return. Make clear
+    that the combined headline sums separate simulated books" and "for turn-of-month SPY, display the current $100,000
+    simulated allocation and distinguish the $2,000 pilot design. Do not silently resize it"."""
+    db, root = env
+    with db.tx() as c:                               # marks only: holdings as the book wrote them, no order needed here
+        for strat, d, v, r, h in (("tom", "2026-11-16", 100_000.0, 0.0, {"SPY": 1.0}), ("tom", "2026-11-17", 100_600.0, 0.006, {"SPY": 1.0}),
+                                  ("tom", "2026-11-18", 100_600.0, 0.0, {}),
+                                  ("megacap_long", "2026-11-18", 99_900.0, -0.001, {"AAPL": 0.048, "MSFT": 0.25})):
+            c.execute("INSERT INTO book_nav(strategy, session, nav, ret, holdings) VALUES (?,?,?,?,?)", (strat, d, v, r, json.dumps(h)))
+    fade_row(db, 1, "AAA", "2026-11-04", "settled", 10.0, 9.0, 0.10, settled_at="2026-11-05T01:40:00+00:00")
+    fade_row(db, 2, "BBB", "2026-11-05", "settled", 10.0, 9.0, 0.10, settled_at="2026-11-06T01:40:00+00:00", weight=0.0125)
+    page = positions.build(db, NOW, root)
+    books = {b["key"]: b for b in page["books"]}
+    assert {b["capital"] for b in books.values()} == {NAV0}                         # each its own; nothing is resized
+    for b in books.values():                                                        # return = its dollars on its own capital
+        assert b["ret"] == pytest.approx(b["total"] / b["capital"]) and b["value"] == pytest.approx(b["capital"] + b["total"])
+    tom = books["tom"]
+    assert tom["total"] == pytest.approx(600.0) and tom["ret"] == pytest.approx(0.006)
+    assert tom["pilot"]["usd"] == 2000.0 and "not enabled" in tom["pilot"]["note"] and "never resized" in tom["pilot"]["note"]
+    assert tom["use"] == {"kind": "holdings", "now": 0.0, "peak": 1.0, "largest": 1.0}   # read from its marks
+    assert books["megacap_long"]["pilot"] is None
+    assert books["megacap_long"]["use"] == {"kind": "holdings", "now": pytest.approx(0.298), "peak": pytest.approx(0.298),
+                                            "largest": 0.25}
+    assert books["fade"]["use"] == {"kind": "per trade", "n": 2, "low": 0.0125, "high": 0.05, "last": 0.0125}
+    assert books["long"]["use"] == {"kind": "per trade", "n": 0, "low": None, "high": None, "last": None}
+    cap = page["capital"]
+    assert cap["each"] == NAV0 and cap["combined_account"] is False
+    assert "not the return of one shared account" in cap["note"] and "no combined percentage" in cap["note"]
+    assert not any(k in page for k in ("combined", "total_capital", "combined_return"))   # nothing pooled is computed

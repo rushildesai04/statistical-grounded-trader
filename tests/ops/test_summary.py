@@ -78,14 +78,14 @@ def test_the_summary_and_the_digest_take_a_day_from_the_same_book_value(db):
     assert round(book) == -438 and round(sum(0.0125 * base * n for _, n in nets)) == -439      # the two old figures
     assert sum(t["usd"] for t in f["trades"]) == pytest.approx(f["usd"]) and f["traded"] == pytest.approx(3 * 0.0125 * base)
     text = plain(summary.build(db, DAY))
-    assert "0 won, 3 lost · -$438 ·" in text and "Paper total (trading books): -$438" in text
+    assert "0 won, 3 lost · -$438 ·" in text and "Paper total (separate trading books, summed): -$438" in text
 
 
 def test_quiet_day_says_so_and_books_are_included(db):
     with db.tx() as c:
         c.execute("INSERT INTO book_nav VALUES ('6040', ?, 101000, 0.01, '{}')", (DAY.isoformat(),))
     text = plain(summary.build(db, DAY))
-    assert "Fades (paper): no trades" in text and "6040 +$1,000" in text and "Paper total (trading books): +$1,000" in text
+    assert "Fades (paper): no trades" in text and "6040 +$1,000" in text and "Paper total (separate trading books, summed): +$1,000" in text
     assert "Longs" not in text                                          # no long trades: no line
     assert "REAL" not in text                                           # pilot never ran: no real line
 
@@ -124,7 +124,7 @@ def test_the_long_book_is_in_the_summary_and_in_the_total(db):
     assert "megacap 15 -$1,000" in text and "megacap_ext" not in text                               # the digest's names
     # owner 2026-11-14: megacap 15 is a model test (measurement): shown, not in the total
     assert "Measurement only (not in the total): megacap 15 -$1,000" in text
-    assert f"Paper total (trading books): {summary._usd(lg['usd'])}" in text
+    assert f"Paper total (separate trading books, summed): {summary._usd(lg['usd'])}" in text
     with db.tx() as c:                                    # once all are official the long dollars equal the digest's
         c.execute("DELETE FROM long_trades WHERE symbol='LIVE'")
     assert summary.long_day(db, DAY)["usd"] == pytest.approx(digest.long_today(db, DAY)[1], abs=1e-6)   # was within $1

@@ -36,7 +36,28 @@ because the portal refuses automated reading: read its pages when you create the
 | Local-only parts | the browser sign-in, the loopback listener that receives the broker's answer, the keychain | none of them can run on the runner as built |
 | What reads a connection | `broker_setup.py verify` and nothing else | no book, report or study; no order path |
 
-A sign-in completed on the Mac is a local read-only link. It is not an unattended integration. For the runner to use a broker, each of these is still to be built and separately approved: a secret on the runner per broker; for Schwab a weekly hand-over of the new sign-in (the token store for a headless host exists, `schwab_token_store`, and is not switched on); for Webull the token approval and the 15-day use; for Robinhood nothing is designed (a beta interface). Robinhood's sign-in page being found (`preflight`) is discovery, not a sign-in.
+A sign-in completed on the Mac is a local read-only link. It is not an unattended integration until it is handed to the runner (next section). Robinhood's sign-in page being found (`preflight`) is discovery, not a sign-in, and does not show that an account has the beta.
+
+## The runner's read-only link (built 2026-12-05)
+
+| Step | Command (on the Mac) | What happens |
+|---|---|---|
+| Hand over | `python scripts/broker_setup.py handover schwab` (or `webull`; `setup` offers it after a sign-in that verified) | shows the broker's storage sentence, asks for a typed `y`, sends the app's key and secret and the current sign-in over the encrypted `fly ssh` session on standard input. The runner writes them to `/data/sgt/secrets/broker_link/<broker>.json` (folder 0700, file 0600, encrypted volume), verifies read-only from there, and only then does the Mac delete its own renewable copy. A hand-over the broker does not accept is deleted again on the runner; the Mac keeps its sign-in |
+| Renewal | none | the runner's job `brokerlink` (08:20 and 18:20 ET, every day) verifies each link read-only, which renews what must be renewed, and writes `reports/brokers/runner_link.json` (no secret). It is the only writer |
+| State | `python scripts/broker_setup.py runner`; the site's Books page; the nightly report | Books page: a table of what the server holds and last verified. Report: a line under NEEDS YOU only when a link that exists lapsed, was refused, failed three checks in a row or is due within 36 hours. A broker never linked stays a setup step |
+| Weekly (Schwab) | `python scripts/broker_setup.py connect schwab` | Schwab's refresh token lasts 7 days and no program can renew it. The command signs in again in the browser and, because the link lives on the runner, goes straight to the hand-over question |
+| Remove | `python scripts/broker_setup.py disconnect schwab --runner` | deletes the runner's copy. It does not end the sign-in at the broker: withdraw the app's access in the broker's own settings for that. The volume keeps daily snapshots for 14 days: a deleted file stays in them until they age out, so withdrawing at the broker is what ends a sign-in for certain |
+
+What each broker supports (its own pages, read 2026-12-05):
+
+| | Schwab | Webull | Robinhood |
+|---|---|---|---|
+| Runner link | built | built | not built |
+| Why | browser sign-in every 7 days is Schwab's rule (community-documented; Schwab's portal refuses automated reading, so its own text is not quoted) | FAQ: "A token is not bound to a machine or IP address. You can verify it on one machine and use it on another server, or after your IP address changes."; "A token becomes invalid after 15 consecutive days without any API call."; IP whitelist is institutional only | help pages document one way in: an AI platform's connector to the agent endpoint, authenticated on a desktop device. An unattended program on a server is not a documented client |
+| Storage rule | not verified: read your app's terms; the hand-over asks you | FAQ: "Do not upload or store your App Key and App Secret on third-party platforms or hosted services (for example, QuantConnect or ChatGPT). Run your code on your own computer or your own server, and keep the credentials there." Whether the rented runner is your "own server" is your reading; the hand-over shows the sentence and asks | not applicable |
+| Least privilege | no read-only grant is known; enforced in our code (GET, and the token request) | none offered ("Market Data and Trading"); the client is built with `orders="none"` | one scope; our guard |
+
+Order submission: the link's files are a store of their own. The order-capable pilot (`sgt.pilot`, off unless `SGT_PILOT_SCHWAB=1`) reads Schwab's sign-in from the environment and `schwab_token.json`; a hand-over writes neither (a test pins it), so a link gives that code nothing. If the pilot is ever enabled, moving it onto the link's sign-in (one refresh-token lineage) is its own reviewed change.
 
 ## What a connection proves, and what it does not
 
@@ -51,8 +72,8 @@ the connection package.
 
 ## Limits to know
 
-- Runs on the Mac. Nothing here puts a broker key on the cloud runner; that is a separate decision per broker
-  (Webull's terms allow "your own server"; Schwab's weekly sign-in would have to be pushed each week).
+- The sign-in itself always happens on the Mac (a browser, the broker's page or app). A broker key reaches the cloud
+  runner only through `handover`, on your typed `y`, per broker.
 - Robinhood: whether a self-written program is an intended client of the agent endpoint is not documented. If
   Robinhood refuses the registration or the sign-in, the command says so and stores nothing. A read-only connector
   through a third-party aggregator exists (free for personal use today); it is not adopted here, because it puts a

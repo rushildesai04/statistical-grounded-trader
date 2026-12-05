@@ -24,6 +24,10 @@ h3 { margin: 6px 0 0; font: 600 12px var(--mono); letter-spacing: .14em; text-tr
 .sec-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; justify-content: space-between; }
 .small { font: 400 12.5px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .note { margin: 0; font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.callout { margin: 0; padding: 10px 13px; border: 1px solid var(--rule); border-left: 3px solid var(--alert); border-radius: var(--radius-s);
+  background: var(--bg-2); font: 400 13px var(--body); color: var(--ink); overflow-wrap: anywhere; }
+.hl td .pc { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+@media (min-width: 761px) { #cap-table td:nth-child(7) { min-width: 250px; } #cap-table td:nth-child(1) { min-width: 190px; } }
 .warn { border-color: color-mix(in srgb, var(--alert) 55%, var(--rule)); }
 .warn h2 { color: var(--alert); }
 .num { font: 600 15px var(--mono); font-variant-numeric: tabular-nums; }
@@ -198,6 +202,16 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
     <p class="note" id="hl-note"></p>
   </section>
 
+  <section class="sec" id="capital" hidden aria-label="Capital and result of each book">
+    <div class="sec-head"><h2>Capital and result, book by book</h2><span class="small">each book on its own simulated capital</span></div>
+    <p class="callout" id="cap-note"></p>
+    <div class="scroll"><table class="data cards" id="cap-table">
+      <thead><tr><th>Book</th><th>Kind</th><th class="r">Allocated (simulated)</th><th class="r">Result since its start</th><th class="r">Return on its own capital</th>
+        <th class="r">Value now</th><th>Capital in use</th><th>Since</th></tr></thead>
+      <tbody id="cap-rows"></tbody></table></div>
+    <p class="note" id="cap-foot"></p>
+  </section>
+
   <section class="sec" aria-label="Books">
     <div class="sec-head"><h2>Books</h2><span class="small">select a book to filter everything below · <a href="#" id="all-books">show all</a></span></div>
     <div id="books"></div>
@@ -218,6 +232,7 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
       <button type="button" class="btn" id="d-close">Close detail</button></div>
     <div class="small" id="d-sub"></div>
     <div class="kpis" id="d-kpis"></div>
+    <div id="d-booking-wrap" hidden><h3>How this trade was booked</h3><div class="records" id="d-booking"></div><p class="note" id="d-booking-note"></p></div>
     <div id="d-records-wrap" hidden><h3>The same trade, record by record</h3><div class="records" id="d-records"></div></div>
     <div id="d-chart-wrap" hidden><h3>Booked result and weight, session by session</h3>
       <svg class="pchart" id="d-chart" viewBox="0 0 800 150" preserveAspectRatio="none" role="img" aria-label="Cumulative booked dollars and weight of this position by session"></svg>
@@ -261,10 +276,15 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   </section>
 
   <section class="sec" id="setup" hidden aria-label="Setup waiting on you">
-    <div class="sec-head"><h2>Setup waiting on you</h2><span class="small">not alerts: nothing here is failing</span></div>
+    <div class="sec-head"><h2>Setup and broker links</h2><span class="small">setup steps are not alerts; a link that needs you is also said at the top of this page</span></div>
     <div id="brokers-wrap" hidden><h3>Broker connections</h3>
       <div class="brokers" id="brokers"></div>
-      <p class="note">States are as last recorded in the repository: a sign-in lives in the Mac's keychain and this server cannot see it. One command walks all three: python scripts/broker_setup.py setup. A connection is for reading only; no order can be sent from it.</p></div>
+      <p class="note">The cards are setup steps as last recorded in the repository: a sign-in made on the Mac lives in its keychain and this server cannot see it. One command walks all three and offers the hand-over: python scripts/broker_setup.py setup.</p></div>
+    <div id="links-wrap" hidden><h3>Broker links on this server (read-only)</h3>
+      <div class="scroll"><table class="data cards" id="links-table">
+        <thead><tr><th>Broker</th><th>Link on this server</th><th>Last check</th><th>Sign-in due</th><th>What the last check could read</th></tr></thead>
+        <tbody id="links-rows"></tbody></table></div>
+      <p class="note" id="links-note"></p></div>
     <h3 id="setup-other-h" hidden>Other steps</h3>
     <ul class="plain" id="setup-list"></ul>
   </section>
@@ -288,6 +308,8 @@ const pct = (x, d) => !num(x) ? "–" : (x * 100).toFixed(d == null ? 1 : d) + "
 const px = x => !num(x) ? "–" : "$" + (Math.abs(x) < 10 ? x.toFixed(4).replace(/0{1,2}$/, "") : x.toFixed(2));
 const wt = x => !num(x) ? "–" : (x === 0 ? "flat" : (x > 0 ? "long " : "short ") + pct(Math.abs(x), 1));
 const when = iso => { if (!iso) return "–"; const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/.exec(iso); return m ? m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] + (m[6] !== "00" ? ":" + m[6] : "") : iso; };
+const usd2 = (x, sign) => !num(x) ? "–" : (x < 0 ? "-" : sign && x > 0 ? "+" : "") + "$" + Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });   // to the cent, any size
+const stamp = iso => { const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(iso || ""); return m ? m[1] + " " + m[2] : "–"; };
 const cls = x => !num(x) || x === 0 ? "" : x > 0 ? "win" : "loss";
 const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -364,10 +386,39 @@ function renderHeadline() {
   const max = Math.max(1, ...rows.flatMap(r => Object.values(r.parts).map(Math.abs)));
   const body = el("tbody");
   rows.slice().reverse().forEach(r => { const tr = el("tr"); tr.append(el("td", null, r.session), el("td", "tot " + cls(r.total), usd(r.total, true)));
-    keys.forEach(k => { const v = r.parts[k], c = el("td", cls(v), num(v) ? usd(v, true) : "·"); if (num(v) && v !== 0) { const b = el("span", "bar"); b.style.width = Math.max(4, Math.round(Math.abs(v) / max * 100)) + "%"; c.append(b); } tr.append(c); });
+    keys.forEach(k => { const v = r.parts[k], c = el("td", cls(v), num(v) ? usd(v, true) : "·"); const cap = (books.get(k) || {}).capital;
+      if (num(v) && num(cap) && cap > 0) c.append(el("span", "pc", (v > 0 ? "+" : "") + pct(v / cap, 2) + " of its own"));
+      if (num(v) && v !== 0) { const b = el("span", "bar"); b.style.width = Math.max(4, Math.round(Math.abs(v) / max * 100)) + "%"; c.append(b); } tr.append(c); });
     body.append(tr); });
   t.append(body);
-  $("hl-note").textContent = "From the ledgers, per session. A dot = no figure booked for that book on that session (flat, or not marked). The headline is the sum of this row only: experiments and yardsticks are never in it. The turn-of-month book holds SPY at its full paper weight (100% of a $100,000 book) for about four sessions a month, which is why its figures are larger than the other books'. An alert trade settled late is counted on its own session.";
+  $("hl-note").textContent = "From the ledgers, per session. A dot = no figure booked for that book on that session (flat, or not marked). The headline column is the sum of the dollars in its row, nothing else: experiments and yardsticks are never in it. Under each figure: that book's dollars as a share of that book's own simulated capital. The turn-of-month book holds SPY at its full paper weight (100% of its simulated $100,000; the pilot design's $2,000 is not applied) for about four sessions a month, which is why its figures are larger than the other books'. An alert trade settled late is counted on its own session. " + ((DATA.capital || {}).note || "");
+}
+
+function useText(u) {                     // how much of its capital a book uses, from its own records
+  if (!u) return "–";
+  if (u.kind === "holdings") return "now " + pct(u.now, 1) + " invested · most so far " + pct(u.peak, 1) + " · largest single holding " + pct(u.largest, 1);
+  if (!u.n) return "no settled trade yet";
+  return (u.low === u.high ? pct(u.low, 2) : pct(u.low, 2) + " to " + pct(u.high, 2)) + " of the book per trade (" + plural(u.n, "settled trade") + "; latest " + pct(u.last, 2) + ")";
+}
+function renderCapital() {
+  const sec = $("capital"), cap = DATA.capital, list = DATA.books.filter(b => !b.error && num(b.capital));
+  if (!cap || !list.length) { sec.hidden = true; return; }
+  sec.hidden = false;
+  $("cap-note").textContent = cap.note;
+  const rows = $("cap-rows"); rows.replaceChildren();
+  list.forEach(b => { const tr = el("tr");
+    const n = td(tr, "Book", b.name, "bk"); if (b.headline) n.append(el("span", "sub", "in the report's headline")); else n.append(el("span", "sub", "never in the headline"));
+    td(tr, "Kind", b.category);
+    const a = td(tr, "Allocated", usd(b.capital), "r"); a.append(el("span", "sub", "simulated; its own")); if (b.pilot) a.append(el("span", "sub", "pilot design " + usd(b.pilot.usd) + ": not applied"));
+    td(tr, "Result", usd(b.total, true), "r " + cls(b.total));
+    td(tr, "Return", (b.ret > 0 ? "+" : "") + pct(b.ret, 2), "r " + cls(b.total));
+    td(tr, "Value now", usd(b.value), "r");
+    td(tr, "Capital in use", useText(b.use));
+    td(tr, "Since", b.since || "–", "nw");
+    rows.append(tr); });
+  const pilots = list.filter(b => b.pilot);
+  $("cap-foot").textContent = "Result = value now minus the allocated capital, from the same ledger as the book's card; return = result ÷ allocated. No row is a sum of other rows, and no total row is shown: the books are separate. "
+    + pilots.map(b => b.name + ": " + b.pilot.note).join(" ");
 }
 
 function renderBooks() {
@@ -388,11 +439,12 @@ function renderBooks() {
       row.append(badge(b.state || "", b.state === "on" ? "on" : "plain"));
       const open = DATA.episodes.filter(e => e.book === b.key && e.status === "open").length;
       card.append(row);
-      const r2 = el("div", "brow"); r2.append(el("span", "num " + cls(b.total), usd(b.total, true)), el("span", "small", "since " + (b.since || "–") + " · value " + usd(b.value)));
+      const r2 = el("div", "brow"); r2.append(el("span", "num " + cls(b.total), usd(b.total, true)), el("span", "small", (num(b.ret) ? (b.ret > 0 ? "+" : "") + pct(b.ret, 2) + " on " + usd(b.capital) + " simulated" : "") + " · since " + (b.since || "–") + " · value " + usd(b.value)));
       card.append(r2, spark(b.series, b.total));
       card.append(el("span", "small", (open ? plural(open, "open position") : "flat") + " · " + (b.kind === "alert" ? "last settled " : "last mark ") + (b.last_mark || "–")
         + (num(b.day) ? " (" + usd(b.day, true) + " that day)" : "")));
       card.append(el("span", "small", b.instrument));
+      if (b.pilot) card.append(el("span", "small", "allocated " + usd(b.capital) + " simulated; pilot design " + usd(b.pilot.usd) + " (not applied)"));
       const fl = el("div", "flags");
       if (b.stale) fl.append(badge("stale", "flag", b.stale));
       if (b.unbacked) fl.append(badge("not backed", "flag", b.unbacked));
@@ -543,6 +595,19 @@ function renderDetail(id) {
   if (closed) kpi(k, "Final close", px(e.exit_px), when(e.closed_at) + " ET");
   else if (e.status === "open") kpi(k, "Latest mark", px(e.mark_px), (e.mark_at ? when(e.mark_at) + " ET · " : "") + "weight " + pct(Math.abs(e.weight), 1) + " · " + usd(e.alloc));
   if (num(e.gross)) kpi(k, "Price move", pct(e.gross, 2), num(e.net) ? "after costs " + pct(e.net, 2) : daily ? plural(e.sessions, "session") + " held" : "");
+  const bw = $("d-booking-wrap"), bk = $("d-booking"), g = e.booking; bk.replaceChildren(); bw.hidden = !g;
+  if (g) {
+    const day = iso => iso ? iso.slice(0, 10) : null, bd = day(g.booked_at);
+    recordCard(bk, "plain", "trade date", [[g.session, true], ["the session the trade was entered and closed"]]);
+    recordCard(bk, g.late ? "flag" : "settled", g.late ? "booked late" : "booked", [[g.booked_at ? stamp(g.booked_at) + " ET" : "time not recorded", true],
+      [g.late ? "entered the book on " + (bd || "a later night") + ", after trades of later sessions were already in it" : bd && bd !== g.session ? "the nightly settle of " + bd : "the nightly settle of its own session"],
+      [g.record ? "the record's own note: " + g.record : "the settle writes this time once; no separate restatement record is kept"]]);
+    recordCard(bk, "settled", "booked dollars", [[usd2(g.usd, true), true, cls(g.usd)], [pct(g.weight, 2) + " of the book × " + pct(e.net, 2) + " after costs"],
+      ["on the book's value when it was booked: " + usd2(g.base)]]);
+    recordCard(bk, "est", "reconstructed comparison", g.late && num(g.alt_usd) ? [[usd2(g.alt_usd, true), true], ["the same result on the book's value before its own day: " + usd2(g.alt_base)],
+      ["not booked anywhere: " + usd2(Math.abs(g.usd - g.alt_usd)) + " apart, shown so the difference can be read"]] : [["none", true], ["booked in its own order: nothing to compare"]]);
+    $("d-booking-note").textContent = "The book compounds its trades in the order it booked them. The booked dollars are what entered the book's value, and they never change once booked. The trade date is when the trade happened; the booking time is when the result entered the book.";
+  }
   const rw = $("d-records-wrap"), rec = $("d-records"); rec.replaceChildren(); rw.hidden = daily;
   if (!daily) {
     const settled = e.result_kind === "realized (official)";
@@ -582,7 +647,24 @@ function renderDetail(id) {
   sec.hidden = false; jump("detail");
 }
 
+function renderLinks() {                   // what THIS server holds and last verified; never a key, a sign-in or an account number
+  const all = DATA.links || [], head = all[0], list = all.slice(1);
+  if (!head || !list.length) return;
+  $("setup").hidden = false; $("links-wrap").hidden = false;
+  const tone = { ok: "on", wait: "waiting", bad: "bad", plain: "plain" };
+  list.forEach(r => { const tr = el("tr");
+    td(tr, "Broker", r.title);
+    const s = td(tr, "Link"); s.append(badge(r.words, tone[r.tone] || "plain")); if (r.detail) s.append(el("span", "sub", r.detail));
+    td(tr, "Last check", r.stage === "not linked" || r.stage === "not supported on the runner" ? "–" : (r.checked || "–"));
+    td(tr, "Sign-in due", r.due || "–");
+    td(tr, "Could read", (r.caps || []).length ? r.caps.map(c => c[0] + ": " + c[1]).join(" · ") : "–");
+    $("links-rows").append(tr); });
+  $("links-note").textContent = (head.ever ? "Last written " + (head.written || "at an unknown time") + " by the scheduled check on this server (08:20 and 18:20 ET, every day)." : "The scheduled check has not written a state yet.")
+    + " A link exists here only after a working sign-in was handed over from the Mac; the check then verifies and renews it, read-only. Order submission from this server is " + head.order_path
+    + ". No key, sign-in or account number is on this page.";
+}
 function renderSetup() {
+  renderLinks();
   const open = (DATA.setup || []).filter(s => s && !s.done);
   if (!open.length) return;
   $("setup").hidden = false;
@@ -610,6 +692,7 @@ function boot() {
   if (!DATA) problems.push("The page was built without its data. The next build replaces it.");
   else {
     (DATA.errors || []).forEach(x => problems.push(x));
+    (DATA.link_needs || []).forEach(x => problems.push(x));
     const age = sgtAge(DATA.asof);
     if (age && age.minutes > 80 * 60) problems.push("This snapshot was built " + age.text + " (" + DATA.generated + "): what it shows may be out of date.");
   }
@@ -631,7 +714,7 @@ function boot() {
   $("all-books").addEventListener("click", ev => { ev.preventDefault(); setBook(""); });
   $("d-close").addEventListener("click", () => { history.replaceState(null, "", location.pathname + location.search); $("detail").hidden = true; jump("positions"); });
   window.addEventListener("hashchange", route);
-  renderDeck(); renderHeadline(); renderBooks(); renderPositions(); renderHistory(); renderSetup(); route();
+  renderDeck(); renderHeadline(); renderCapital(); renderBooks(); renderPositions(); renderHistory(); renderSetup(); route();
 }
 boot();
 </script>

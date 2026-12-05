@@ -13,6 +13,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from sgt.brokers import link_state
 from sgt.ops import positions, theme
 from sgt.ops.charts import DOC_HEAD, finite
 from sgt.ops.store import OpsStore
@@ -75,5 +76,20 @@ def render(data: dict) -> str:
     return DOC_HEAD + theme.apply(TEMPLATE.read_text()).replace("/*BOOKS*/null", payload, 1)   # theme first
 
 
+def broker_links(now: datetime, reports: Path) -> tuple[list[dict], list[str]]:
+    """(the runner's broker links as rows for the page, the lines that need the owner). What the scheduled check on
+    this machine last wrote, with no secret in it; an unreadable state is an empty table (logged), never a stopped
+    page. A broker never linked is not in the second list: that is a setup step, shown in the setup cards."""
+    try:
+        state = link_state.read(reports / "brokers" / "runner_link.json")
+        return link_state.rows(state, now), link_state.needs(state, now)
+    except Exception:  # noqa: BLE001 - the page still builds; the table says nothing rather than something wrong
+        log.exception("books page: broker link state unreadable")
+        return [], []
+
+
 def build(db: OpsStore, now: datetime, root: Path | None = None) -> str:
-    return render(positions.build(db, now, root, setup=setup_items()))
+    data = positions.build(db, now, root, setup=setup_items())
+    reports = Path(root) if root is not None else Path(db.path).resolve().parent.parent
+    data["links"], data["link_needs"] = broker_links(now, reports)
+    return render(data)

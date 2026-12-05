@@ -34,6 +34,22 @@ trialstep() {  # trialstep <step>: the full-tape trial capture; logged like run(
     nice -n 19 python /app/scripts/feed_trial.py "$1" || echo "!!! exit $?"; } >> reports/feed_trial/run.log 2>&1
 }
 
+# Read-only broker links (owner 2026-12-05; sgt.brokers.connect.runner). `entrypoint.sh brokerlink <action> [broker]`
+# is what the Mac's broker_setup.py runs here over `fly ssh`: adopt (a hand-over arrives on standard input and is never
+# echoed), revoke, state. Its lines go back to the caller and to the link's own log; a refusal is the caller's answer,
+# not a failed job, so nothing is texted from here. The scheduled check is `job brokerlink` below.
+if [ "${1:-}" = "brokerlink" ]; then
+  shift
+  mkdir -p reports/brokers
+  echo "=== $(date '+%F %T %Z') broker_runner $*" >> reports/brokers/run.log
+  if out=$(python /app/scripts/broker_runner.py "$@" 2>&1); then rc=0; else rc=$?; fi
+  printf '%s\n' "$out" | tee -a reports/brokers/run.log
+  # not the failure marker of a scheduled job (the nightly report counts those): this ran by hand and its answer
+  # went to the caller
+  [ "$rc" -eq 0 ] || echo "--- ended with code $rc (answered to the caller; not a scheduled job)" >> reports/brokers/run.log
+  exit "$rc"
+fi
+
 if [ "${1:-}" = "job" ]; then
   JOB="${2:-}"                                  # names the job in plain-English failure texts (ops_notify)
   case "${2:-}" in
@@ -151,6 +167,10 @@ if [ "${1:-}" = "job" ]; then
     # Books page (owner 2026-12-05): what every book holds now, what it traded, how each position changed; served by
     # sgt.ops.chartserver at /<token>/books. Read-only on the operations database, no network: one file out.
     books)     run reports/charts/run.log python /app/scripts/books_page.py --out reports/charts/books.html ;;
+    # Read-only broker links (owner 2026-12-05): verify, and so renew, every link handed to this machine; write what
+    # was found (no secret) for the site and the nightly report. With no link it writes "not linked" and asks no
+    # broker anything. It sends GET requests and a broker's own token request only: no order call exists in it.
+    brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check ;;
     # Midnight day summary (owner request 2026-11-05): trades, count, $ made/lost, $ traded.
     summary)   run reports/ops/run.log python /app/scripts/sms_control.py summary ;;
     preflight) run reports/ops/run.log python /app/scripts/preflight.py ;;

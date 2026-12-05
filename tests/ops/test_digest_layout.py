@@ -95,7 +95,7 @@ def test_today_lines_dollars_and_header_total(db):
     etf = 100_500 - 100_500 / 1.005
     head, split, aside = text.splitlines()[:3]
     # owner 2026-11-14: the headline counts trading books only; model tests and yardsticks are shown, never added
-    assert head == f"[SGT] \U0001F4CA {bold('Mon 11-09')}: {bold(digest.usd(fade_usd))} today {italic('(paper, trading books)')}"
+    assert head == f"[SGT] \U0001F4CA {bold('Mon 11-09')}: {bold(digest.usd(fade_usd))} today {italic('(paper; separate trading books, summed)')}"
     assert split == f"fade {digest.usd(fade_usd)}"
     assert aside == f"{italic('not in the total:')} model tests {digest.usd(mega)}, yardsticks {digest.usd(etf)}"
     lines = text.splitlines()
@@ -233,7 +233,7 @@ def test_a_closed_day_says_market_closed_first_and_does_not_call_the_channel_qui
     first = text.splitlines()[0]
     closed = "market closed (exchange calendar: no session today; last session Wed 11-25)"
     assert first == (f"[SGT] \U0001F4CA {bold('Thu 11-26')}: {bold(closed)}; {bold('+$0')} today "
-                     f"{italic('(paper, trading books)')}")
+                     f"{italic('(paper; separate trading books, summed)')}")
     assert "channel quiet" not in text and text.splitlines()[1] == "\u2705 Nothing needs you. Jobs OK (24h)."
     assert digest.market_day(date(2026, 11, 26)) == (False, closed)
 
@@ -244,7 +244,7 @@ def test_a_session_day_is_reported_as_before_and_an_early_close_day_is_a_session
     assert digest.market_day(date(2026, 11, 28))[0] is False              # a Saturday, should the job ever run on one
     text = digest.build(db, HALF, fills=[], problems=[], broker=None, research=[])
     assert text.splitlines()[0] == (f"[SGT] \U0001F4CA {bold('Fri 11-27')}: {bold('+$0')} today "
-                                    f"{italic('(paper, trading books)')}")
+                                    f"{italic('(paper; separate trading books, summed)')}")
     assert "market closed" not in text
     assert "\u2022 channel quiet: 0 alerts today vs usual 8 (listener or channel change?)" in text   # a session: said
 
@@ -514,3 +514,23 @@ def test_headline_counts_trading_books_only(db):
     assert f"{bold(digest.usd(long_usd + new_usd))} today" in head
     assert "model tests" not in split and "yardsticks" not in split and f"long calls {digest.usd(long_usd)}" in split
     assert aside.startswith(f"{italic('not in the total:')} model tests -$") and "yardsticks -$300" in aside
+
+
+def test_a_broker_link_that_lapsed_is_an_alert_and_a_broker_never_linked_is_not(db, tmp_path):
+    """Owner 2026-12-05: "revocation, reconnect, expiry, and failure reporting" and "separate operational alerts from
+    owner setup actions". The report reads the state the runner's scheduled check wrote; never linked = no line."""
+    quiet = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    assert "runner link" not in quiet and "broker link" not in quiet                       # no state file at all
+    d = tmp_path / "reports" / "brokers"
+    d.mkdir(parents=True)
+    fresh = NOW.astimezone(timezone.utc).isoformat()
+    (d / "runner_link.json").write_text(json.dumps({"written_at": fresh, "links": {
+        "schwab": {"stage": "not linked"}, "webull": {"stage": "not linked"}, "robinhood": {"stage": "not supported on the runner"}}}))
+    assert "runner link" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    (d / "runner_link.json").write_text(json.dumps({"written_at": fresh, "links": {
+        "schwab": {"stage": "expired", "fails": 1}, "webull": {"stage": "connected"}}}))
+    loud = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    assert "\u2022 Charles Schwab runner link: the sign-in lapsed. On the Mac: python scripts/broker_setup.py connect schwab" in loud
+    assert bold('NEEDS YOU') in loud and "Webull" not in loud and "Nothing needs you" not in loud
+    (d / "runner_link.json").write_text("{broken")
+    assert "runner link" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])   # unreadable = no state

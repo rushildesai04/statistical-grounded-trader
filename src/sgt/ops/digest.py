@@ -648,13 +648,26 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         needs += live_monitor.guard_lines(db, res, day)      # size cuts and standing guard state (never silent)
     except Exception:  # noqa: BLE001
         needs.append("live monitor unavailable")
+    # 2026-12-05 (owner: "revocation, reconnect, expiry, and failure reporting"; "separate operational alerts from
+    # owner setup actions"): a read-only broker link on this machine that lapsed, was refused, keeps failing or is due
+    # for its weekly sign-in is operational and is said here. A broker never linked adds nothing (it is a setup step).
+    try:
+        from sgt.brokers import link_state
+
+        needs += link_state.needs(link_state.read(), now_et)
+    except Exception:  # noqa: BLE001 - said, never silent; the report still goes out
+        logging.getLogger(__name__).exception("broker link state unreadable")
+        needs.append("broker link state unreadable")
 
     split = ", ".join(f"{k} {usd(v)}" for k, v in sorted(groups.items(), key=lambda kv: -abs(kv[1])) if abs(v) >= 0.5)
     not_counted = ", ".join(f"{k} {usd(v)}" for k, v in aside.items() if abs(v) >= 0.5)
     # a closed day is said first, from the calendar. Whatever the books still show for the date follows it unchanged
     # (normally $0), and so does every NEEDS YOU line, job failures included: closed is never a reason to hide one
     said = f"{bold(closed_words)}; " if open_day is False else ""
-    lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper, trading books)')}"
+    # 2026-12-05 (owner: "make clear that the combined headline sums separate simulated books; it is not the return
+    # of one shared, capital-constrained account"): each trading book is its own simulated $100,000; the total is
+    # their dollars added, and no combined account or combined percentage exists (site, Books page: capital table)
+    lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper; separate trading books, summed)')}"
              + (f"\n{split}" if split else "") + (f"\n{italic('not in the total:')} {not_counted}" if not_counted else "")]
     lines += ((["", f"\U0001F6A8 {bold('NEEDS YOU')}"] + [f"\u2022 {n}" for n in needs]) if needs else
               ["\u2705 Nothing needs you. Jobs OK (24h)."])

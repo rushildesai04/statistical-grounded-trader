@@ -40,7 +40,7 @@ def test_weekly_review_text(tmp_path):
     assert before == pytest.approx(fade.NAV0 * 1.025) and after < before          # last week's OLD is not this week's
     week = after - before
     assert lines[0] == (f"[SGT] \U0001F5D3\uFE0F {bold('Week of Nov 2')}: {bold(digest.usd(week))} this week "
-                        f"{italic('(paper, trading books)')}")
+                        f"{italic('(paper; separate trading books, summed)')}")
     assert lines[1] == f"long calls +$0, fade {digest.usd(week)}, longs +$0"
     assert lines[2] == "" and "not in the total" not in text               # no such books: no "$0, $0" aside
     assert lines[3] == f"\U0001F4B5 {bold('THIS WEEK')}"

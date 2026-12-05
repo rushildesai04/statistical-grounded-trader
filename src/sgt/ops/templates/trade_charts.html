@@ -8,7 +8,7 @@
 /*SGT-TOKENS*/
 .wrap { max-width: 1160px; margin: 0 auto; padding-block: 18px 40px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
-  display: grid; gap: 20px; }
+  display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* brand bar */
@@ -330,8 +330,8 @@ footer b { color: var(--ink); font-weight: 600; }
 
   <section class="summary" aria-label="Day summary">
     <div class="tiles">
-      <div class="tile"><span class="label">Paper result</span><span class="big" id="s-usd">$0</span><span class="small" id="s-usd-sub"></span></div>
-      <div class="tile"><span class="label">Trades</span><span class="big" id="s-n">0</span><span class="small" id="s-n-sub"></span></div>
+      <div class="tile"><span class="label">Paper result</span><span class="big" id="s-usd">–</span><span class="small" id="s-usd-sub"></span></div>
+      <div class="tile"><span class="label">Trades</span><span class="big" id="s-n">–</span><span class="small" id="s-n-sub"></span></div>
       <div class="tile"><span class="label">Win rate</span>
         <div class="ringrow">
           <svg class="ring" viewBox="0 0 52 52" aria-hidden="true"><circle class="track" cx="26" cy="26" r="22"></circle>
@@ -1609,5 +1609,12 @@ function boot() {
 (() => { const a = document.getElementById("books-link");
   if (a && location.protocol.startsWith("http")) { a.href = location.pathname.replace(/\/+$/, "") + "/books"; a.hidden = false; } })();
 if (window.LightweightCharts && DATA) boot();
-else document.getElementById("list").append(el("div", "empty", "The chart library did not load. Reload the page."));
+else {      // 2026-12-05: said at the top, where the figures are; the tiles keep their dash (no "$0", no "0 trades")
+  const why = DATA ? "The chart library did not load, so this page could not draw: no figure above is a result. Reload the page; the Books page does not need the library."
+    : "The page was built without its data. The next build replaces it.";
+  const b = el("div", "empty", why); b.setAttribute("role", "alert");
+  const head = document.querySelector("#pane-fade .summary") || document.getElementById("list");
+  head.parentNode.insertBefore(b, head);
+  const st = document.querySelector(".status"); if (st) st.classList.add("old");
+}
 </script>
