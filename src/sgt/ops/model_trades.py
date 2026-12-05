@@ -23,6 +23,20 @@ def _sign(x: float) -> int:
     return 1 if x > EPS else -1 if x < -EPS else 0
 
 
+def _change(o: dict, kind: str, w_from: float, w_to: float, basis: float | None, **more) -> dict:
+    """One change of a position's weight, as the book made it (2026-12-05, owner: "every entry, adjustment, partial
+    exit, reversal, and final close"; "a daily renewal without a transaction must not appear as another purchase").
+    Only an order makes a change: a session the book simply kept its weight has none. ``usd`` is the dollars moved
+    (change of weight x the book's value before that session's mark, the value the book charged its cost on);
+    ``cost`` the book's own charge for it. A change still waiting for its fill has no price, value or cost yet."""
+    moved = abs(w_to - w_from)
+    return {"kind": kind, "session": o["fill_session"], "at": o.get("fill_at") or "close", "w_from": w_from,
+            "w_to": w_to, "price": o.get("fill_price"), "basis": basis,
+            "usd": None if basis is None else moved * basis, "cost": None if basis is None else moved * basis * COST_BP / 1e4,
+            "order_ids": o.get("ids") or [o["id"]], "source": o.get("source"), "label": o.get("label"),
+            "decided_at": o.get("created_at"), "status": o["status"], **more}
+
+
 def _new(o: dict, nav: float, basis: float) -> dict:
     side = _sign(o["target"])
     return {"key": f"book:{o['id']}", "id": o["id"], "strategy": o["strategy"], "symbol": o["symbol"],
@@ -30,6 +44,7 @@ def _new(o: dict, nav: float, basis: float) -> dict:
             "entry": o["fill_price"], "decided_at": o["created_at"], "exit_session": None, "exit": None,
             "status": "open", "sessions": 0, "gross": None, "net": None, "entry_nav": nav,
             "usd": -abs(o["target"]) * basis * COST_BP / 1e4,        # the entry's share of the book's trading cost
+            "changes": [_change(o, "open", 0.0, o["target"], basis)], "estimated": False,
             "_w": o["target"], "_px": o["fill_price"], "_at": o["fill_session"]}
 
 
@@ -50,7 +65,7 @@ def _netted(orders: list[dict]) -> list[dict]:
                                  last.get("fill_at") == "open") == (
                 o["strategy"], o["symbol"], o["fill_session"], o["status"], o.get("fill_at") == "open"):
             lead = last if _sign(last["target"]) == _sign(o["target"]) else o
-            out[-1] = {**lead, "target": o["target"]}
+            out[-1] = {**lead, "target": o["target"], "ids": [*(last.get("ids") or [last["id"]]), o["id"]]}
         else:
             out.append(o)
     return out
@@ -70,8 +85,8 @@ def episodes(db: OpsStore) -> list[dict]:
     stretch was priced fill to fill, so the ETF books' cards read $38 to $57 below their books."""
     with db.tx() as c:
         orders = [dict(r) for r in c.execute(
-            "SELECT id, strategy, symbol, target, fill_session, status, fill_price, created_at, fill_at "
-            "FROM book_orders WHERE status IN ('filled','scheduled') "
+            "SELECT id, strategy, symbol, target, fill_session, status, fill_price, created_at, fill_at, source, "
+            "label FROM book_orders WHERE status IN ('filled','scheduled') "
             "ORDER BY strategy, symbol, fill_session, (COALESCE(fill_at, '') = 'open') DESC, id")]
         navs: dict[tuple[str, str], float] = {}
         before: dict[tuple[str, str], float] = {}        # book value before a session's mark: what its costs ran on
@@ -88,9 +103,12 @@ def episodes(db: OpsStore) -> list[dict]:
 
     def booked(e: dict, strategy: str, through: str | None) -> list[tuple[float, float]] | None:
         """The book's rows for this trade's symbol on every marked session after its last fill, up to ``through``
-        (None: to the last mark). None when there is no such session or one of them has no row."""
+        (None: to the last mark). None when there is no such session or one of them has no row; in the second case
+        the trade is marked ``estimated`` (its dollars for that stretch are not the book's own rows)."""
         mine = legs.get((strategy, e["symbol"]), {})
         held = [d for d in days.get(strategy, []) if d > e["_at"] and (through is None or d <= through)]
+        if held and not all(d in mine for d in held):
+            e["estimated"] = True
         return [mine[d] for d in held] if held and all(d in mine for d in held) else None
     out: list[dict] = []
     cur: dict | None = None
@@ -105,9 +123,16 @@ def episodes(db: OpsStore) -> list[dict]:
         side = _sign(o["target"])
         if o["status"] == "scheduled":                   # ordered at 15:50, fills at the close
             if cur is None and side:
-                out.append({**_new(o, nav, basis), "status": "scheduled", "entry": None, "usd": None})
-            elif cur is not None and side != _sign(cur["_w"]):
-                cur["exit_scheduled"] = o["fill_session"]
+                out.append({**_new(o, nav, basis), "status": "scheduled", "entry": None, "usd": None,
+                            "changes": [_change(o, "open", 0.0, o["target"], None)]})
+            elif cur is not None:
+                if side != _sign(cur["_w"]):
+                    cur["exit_scheduled"] = o["fill_session"]
+                # an order not filled yet is shown as waiting, never as a change the book has made
+                cur.setdefault("pending", []).append(_change(
+                    o, "close" if side != _sign(cur["_w"]) else
+                    "increase" if abs(o["target"]) > abs(cur["_w"]) else "reduce", cur["_w"],
+                    0.0 if side != _sign(cur["_w"]) else o["target"], None))
             continue
         px = o["fill_price"]
         if cur is not None and px and cur["_px"]:
@@ -118,6 +143,7 @@ def episodes(db: OpsStore) -> list[dict]:
             if side != _sign(cur["_w"]):                 # back to zero, or flipped: the trade is over
                 s = _sign(cur["_w"])
                 cur["usd"] -= abs(cur["_w"]) * basis * COST_BP / 1e4
+                cur["changes"].append(_change(o, "close", cur["_w"], 0.0, basis, reversal=bool(side)))
                 cur.update(exit_session=o["fill_session"], exit=px, status="closed",
                            exit_at_open=(o.get("fill_at") == "open"),      # a recovery exit: the opening print
                            gross=s * (px / cur["entry"] - 1), net=s * (px / cur["entry"] - 1) - 2 * COST_BP / 1e4)
@@ -125,9 +151,16 @@ def episodes(db: OpsStore) -> list[dict]:
                 cur = None
             else:                                        # same side, new weight: the book charged this turnover too
                 cur["usd"] -= abs(o["target"] - cur["_w"]) * basis * COST_BP / 1e4
+                if abs(o["target"] - cur["_w"]) > EPS:
+                    cur["changes"].append(_change(
+                        o, "increase" if abs(o["target"]) > abs(cur["_w"]) else "reduce", cur["_w"], o["target"], basis))
                 cur["_w"] = o["target"]
         if cur is None and side and px:
+            flipped = bool(out) and out[-1].get("exit_session") == o["fill_session"] and out[-1]["symbol"] == o["symbol"] \
+                and out[-1]["strategy"] == o["strategy"] and out[-1]["changes"][-1].get("reversal")
             cur = _new(o, nav, basis)
+            if flipped:                                  # the other half of a reversal: same order, same close
+                cur["changes"][0]["reversal"] = True
     if cur is not None:
         out.append(cur)
     for e in out:                                        # an open trade: the sessions the book marked since its last fill

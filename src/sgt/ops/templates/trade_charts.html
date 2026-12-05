@@ -238,6 +238,7 @@ h1 em { font-style: normal; color: var(--accent); }
 .tabs button:hover { color: var(--ink); }
 .lablink { margin-left: auto; align-self: center; font: 600 13px var(--mono); color: var(--accent); text-decoration: none; padding: 8px 4px; }
 .lablink:hover { text-decoration: underline; }
+.lablink + .lablink { margin-left: 14px; }
 .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .mt-eq { height: 150px; min-width: 0; }
 .mt-years { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 400 11.5px var(--mono); color: var(--muted); }
@@ -323,6 +324,7 @@ footer b { color: var(--ink); font-weight: 600; }
     <button type="button" role="tab" id="tab-fade" aria-selected="true" aria-controls="pane-fade">Fade trades</button>
     <button type="button" role="tab" id="tab-models" aria-selected="false" aria-controls="pane-models">Models</button>
     <button type="button" role="tab" id="tab-notes" aria-selected="false" aria-controls="pane-notes">Notes</button>
+    <a id="books-link" class="lablink" hidden>Books: positions and history &#8599;</a>
     <a id="lab-link" class="lablink" hidden>Lab: replay any alert &#8599;</a>
   </nav>
 
@@ -402,7 +404,8 @@ footer b { color: var(--ink); font-weight: 600; }
     <div class="head"><div>
       <h1>All <em>books</em></h1>
       <p class="lede">What the agent is trading right now, in plain words: each book's result so far, the model's latest
-        calls with their own tested record, the alert fade it still measures, and the ideas being scored. Paper, not advice.</p>
+        calls with their own tested record, the alert books, and the ideas being scored. Positions, every change and each
+        position's history are on the Books page (link above). Paper, not advice.</p>
     </div></div>
     <div id="ov-asof" class="small"></div>
     <div id="ov-body" class="ov-body"></div>
@@ -1612,6 +1615,9 @@ function boot() {
 // was opened at, so the secret is never written into the page itself; a local file has no lab next to it.
 (() => { const a = document.getElementById("lab-link");
   if (a && location.protocol.startsWith("http")) { a.href = location.pathname.replace(/\/+$/, "") + "/lab"; a.hidden = false; } })();
+// 2026-12-05: the books page (every book's positions and history), a third page under the same secret path.
+(() => { const a = document.getElementById("books-link");
+  if (a && location.protocol.startsWith("http")) { a.href = location.pathname.replace(/\/+$/, "") + "/books"; a.hidden = false; } })();
 if (window.LightweightCharts && DATA) boot();
 else document.getElementById("list").append(el("div", "empty", "The chart library did not load. Reload the page."));
 </script>

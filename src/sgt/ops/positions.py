@@ -1,0 +1,457 @@
+"""What every book holds now, what it traded before, and how each position changed (owner 2026-12-05: "I need to see
+what each book holds now, what it traded previously, and how those positions changed").
+
+Data for the site's Books page. Nothing here is a second set of accounts: the daily books are read through
+``model_trades.episodes`` (the book's own orders, marks and per-symbol dollars), the alert books from their own trade
+rows walked along the book the way ``fade.nav`` / ``long_book.nav`` compound them, decisions from the decision files
+and the lifecycle record (``model_books``). Pure reads; no network; no price is looked up.
+
+Three things are kept apart on purpose:
+
+- a CHANGE is an order the book filled (open, increase, reduce, close; a reversal is a close and an open at the same
+  fill). A session on which the book kept its weight has no change: it is shown on the position's timeline as
+  "renewed" (that day's valid live decision still called it) or "carried" (no valid decision backed it), never as a
+  purchase;
+- an order still WAITING for its fill is listed as waiting, with no price and no dollars;
+- a RESULT is the book's own figure. A closed position's is final. An open one's is its marked result to the last
+  close the book booked. The daily books keep target weights and mark every holding to the close each session: they
+  record no shares and no realized figure for a partial reduction, and none is made up here.
+
+What does not exist is said, not filled in: every book is paper (no broker record); the megacap "long calls" are
+stock positions, not option contracts; the options recorder stores data-quality counts and holds no position.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sgt.fast import est_costs, fade, long_book
+from sgt.intraday.calendar import default_calendar
+from sgt.ops import digest, model_books, model_trades
+from sgt.ops.book import COST_BP, EPS, NAV0
+from sgt.ops.store import OpsStore
+
+log = logging.getLogger(__name__)
+ET = ZoneInfo("America/New_York")
+TRADING, EXPERIMENT, YARDSTICK = "Trading books", "Experiments and measurements", "Yardsticks"
+SETTLE_LAG = timedelta(hours=5)             # the nightly settle (20:50 ET) follows a 16:00 close by under five hours
+MAX_TIMELINE = 400                          # sessions on one position's timeline (a monthly ETF holding has ~250 a year)
+DAILY_COST = f"the book's {COST_BP:g} bp on every change of weight, charged on the book's value before that day's mark"
+MODEL_POLICY = ("re-decided every session at 15:50 ET and filled at that close; kept while the day's valid live "
+                "decision still calls it; with no valid decision it is closed at the next session's official open "
+                "(paper assumption)")
+
+# book -> (name on the site, instrument, exit policy, first session the renewed / carried label can be trusted)
+DAILY = {
+    "megacap_long": ("Megacap long calls (21 names)",
+                     "stock, long only. A \"long call\" is the model calling the stock up: no option contract",
+                     MODEL_POLICY, "2026-11-16"),
+    "tom": ("Turn-of-month SPY", "ETF (SPY), long only",
+            "bought at the close of the second-to-last session of a month, sold at the close of the third session of "
+            "the next", None),
+    "megacap": ("Megacap model test (6 names)", "stock, long and short", MODEL_POLICY, "2026-11-09"),
+    "megacap_ext": ("Megacap model test (15 more names)", "stock, long and short", MODEL_POLICY, "2026-11-10"),
+    "megacap_overlay": ("Megacap overlay (hold, step aside on short calls)", "stock, long only",
+                        "holds each name; steps aside at the close of a day the model calls it short", None),
+    "etf:B_6040": ("60/40 benchmark", "ETFs, long only", "monthly weights; held between", None),
+    "etf:F1_dual_momentum": ("Dual momentum ETFs", "ETFs, long only", "monthly weights; held between", None),
+    "etf:F2_6040_trend": ("60/40 with trend filter", "ETFs, long only", "monthly weights; held between", None),
+}
+# the one-line form of an exit policy for the positions table (the full text is on the position's own detail)
+SHORT_POLICY = {MODEL_POLICY: "re-decided at 15:50 ET every session", "monthly weights; held between": "monthly weights"}
+
+
+def _short(policy: str) -> str:
+    return SHORT_POLICY.get(policy, policy if len(policy) <= 60 else policy[:57].rsplit(" ", 1)[0] + " ...")
+
+
+def _kind(instrument: str) -> str:
+    """'stock, long only. A ...' -> 'stock' (the table's short form; the full description is on the book and detail)."""
+    return instrument.split(",")[0].split("(")[0].strip()
+ALERT = {
+    "fade": ("Alert fade (shorts)", "stock, short", TRADING,
+             "stop 20% above the entry, or cover 60 minutes after it; always the same day",
+             "settled result = the official bars replayed by the tested rule, after round-trip cost and an assumed "
+             "0.5% locate fee; until the nightly settle it is a live estimate"),
+    "long": ("Alert long book", "stock, long", TRADING,
+             "the setup's own stop, target or time exit; always the same day",
+             "settled result = the live order replayed on the official bars, after round-trip cost; until the nightly "
+             "settle it is a live estimate"),
+    "scan": ("Scanner (paused by the owner)", "stock, short", EXPERIMENT,
+             "stop 20% above the entry, or cover 60 minutes after it", "as the alert fade; five trades, then paused"),
+}
+RELIABLE = [
+    "Daily books: orders, marks and per-symbol dollars from each book's first session. Per-symbol dollars of sessions "
+    "before 2026-11-15 were replayed from daily closes afterwards (each within $1 of the book).",
+    "Renewed / carried labels: from the first live 15:50 decision of each model book (megacap 2026-11-09, the 15 more "
+    "names 2026-11-10, long calls 2026-11-16). Before 2026-11-09 the megacap test traded the previous evening's "
+    "batch decision, approved by text: those sessions are not classified.",
+    "The applied / closed / failed record of the 15:50 book step: from 2026-12-03.",
+    "Alert books: every trade row from 2026-11-04 (shorts) and 2026-11-10 (longs). The line-by-line decision record "
+    "starts 2026-11-23; trades before it show their prices and times only.",
+    "No broker record exists: every book here is paper. Shares are not recorded by the daily books (they keep "
+    "target weights), so none are shown for them.",
+]
+
+
+def category(strategy: str) -> str:
+    g = digest.group(strategy)
+    return YARDSTICK if g == digest.YARD else EXPERIMENT if g == digest.MEASURE else TRADING
+
+
+def _iso(t: datetime | None) -> str | None:
+    return t.astimezone(ET).isoformat(timespec="seconds") if t else None
+
+
+def _dt(x) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=ZoneInfo("UTC"))
+
+
+def _close(cal, session: str) -> datetime | None:
+    try:
+        return cal.bounds(date.fromisoformat(session)).rth_close
+    except ValueError:
+        return None
+
+
+def _fill_time(cal, c: dict) -> datetime | None:
+    try:
+        b = cal.bounds(date.fromisoformat(c["session"]))
+    except ValueError:
+        return None
+    return b.rth_open if c["at"] == "open" else b.rth_close
+
+
+def expected_mark(cal, now: datetime) -> str | None:
+    """The latest session the nightly settle should have booked by ``now``."""
+    d = now.astimezone(ET).date()
+    for _ in range(12):
+        if cal.is_session(d) and cal.bounds(d).rth_close + SETTLE_LAG <= now:
+            return d.isoformat()
+        d -= timedelta(days=1)
+    return None
+
+
+PRICE_KIND = {"close": "official close", "open": "opening-auction print (assumed fill)",
+              "close:no-open-print": "official close (meant for the open; no opening print)"}
+
+
+def _event(ep: dict, c: dict, cal, n: int, result: float | None = None) -> dict:
+    waiting = c["status"] != "filled"
+    return {"id": f"{ep['id']}:{n}", "ep": ep["id"], "book": ep["book"], "symbol": ep["symbol"], "side": ep["side"],
+            "date": c["session"], "ts": _iso(_fill_time(cal, c)), "kind": c["kind"], "reversal": bool(c.get("reversal")),
+            "w_from": c["w_from"], "w_to": c["w_to"], "usd": c["usd"], "price": None if waiting else c["price"],
+            "price_kind": "not filled yet" if waiting else PRICE_KIND.get(c["at"], c["at"]),
+            "cost": c["cost"], "result": result, "status": "waiting" if waiting else "filled",
+            "source": c.get("source"), "label": c.get("label"), "orders": c.get("order_ids") or [],
+            "decided": _iso(_dt(c.get("decided_at")))}
+
+
+_seen: dict[tuple[str, str, str], tuple[dict | None, str | None]] = {}
+
+
+def _calls(strategy: str, session: str, root: Path) -> tuple[dict | None, str | None]:
+    """(the calls of that session's valid live decision, or None; the model month it names, when readable).
+    Remembered for one build (``build`` clears it): a book's positions ask about the same sessions."""
+    key = (strategy, session, str(root))
+    if key not in _seen:
+        _seen[key] = _calls_read(strategy, session, root)
+    return _seen[key]
+
+
+def _calls_read(strategy: str, session: str, root: Path) -> tuple[dict | None, str | None]:
+    try:
+        d = date.fromisoformat(session)
+        called = model_books.calls_of(strategy, d, root)
+        month = None
+        for folder in model_books.BOOKS.get(strategy, ()):
+            dec = model_books.read_decision(Path(root) / folder / f"{session}.json")
+            if dec and isinstance(dec.get("model_month"), str):
+                month = dec["model_month"]
+        return called, month
+    except Exception:  # noqa: BLE001 - logged; the timeline says the decision could not be read
+        log.exception("decision of %s %s unreadable", strategy, session)
+        return None, None
+
+
+def _timeline(e: dict, ep: dict, days: list[str], legs: dict[str, float], root: Path, first_label: str | None,
+              db: OpsStore) -> list[dict]:
+    """One line per session the position existed: the day's dollars the book booked for it, the decision, and what
+    was done (a change, or nothing: renewed / carried / held)."""
+    by_day: dict[str, list[dict]] = {}
+    for c in e["changes"]:
+        by_day.setdefault(c["session"], []).append(c)
+    end = e["exit_session"] or (days[-1] if days else e["entry_session"])
+    held = [d for d in days if e["entry_session"] <= d <= end][-MAX_TIMELINE:]
+    out, w = [], 0.0
+    model = e["strategy"] in model_books.BOOKS
+    for d in held:
+        row = {"date": d, "booked": legs.get(d), "changes": [], "state": None, "decision": None, "rule": None}
+        if model and first_label and d >= first_label:
+            called, month = _calls(e["strategy"], d, root)
+            row["rule"] = f"model month {month}" if month else None
+            if called is None:
+                row["decision"] = "no valid live decision"
+            else:
+                c = called.get(e["symbol"], 0)
+                row["decision"] = "called " + ("long" if c > 0 else "short" if c < 0 else "flat")
+            st = model_books.state(db, e["strategy"], date.fromisoformat(d))
+            if st and st.get("state"):
+                row["decision"] += f"; book step: {str(st['state']).replace('_', ' ')}"
+        elif model:
+            row["decision"] = "not classified (before this book's first live 15:50 decision)"
+        for c in by_day.get(d, []):
+            row["changes"].append({"kind": c["kind"], "reversal": bool(c.get("reversal")), "w_from": c["w_from"],
+                                   "w_to": c["w_to"], "price": c["price"], "at": c["at"], "usd": c["usd"],
+                                   "cost": c["cost"], "source": c.get("source")})
+            w = c["w_to"]
+        if not row["changes"] and abs(w) > EPS:
+            if model and first_label and d >= first_label:
+                called, _ = _calls(e["strategy"], d, root)
+                if called is None:
+                    row["state"] = "carried: no valid live decision that day (not a model call); no transaction"
+                elif called.get(e["symbol"], 0) * w > 0:
+                    row["state"] = "renewed: that day's decision still called it; no transaction"
+                else:
+                    row["state"] = "held against that day's decision; no transaction"
+            else:
+                row["state"] = "held; no transaction"
+        out.append(row)
+    return out
+
+
+def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    """(books, episodes, events) of the daily books."""
+    cal = default_calendar()
+    expect = expected_mark(cal, now)
+    with db.read() as c:
+        navs: dict[str, list[dict]] = {}
+        for r in c.execute("SELECT strategy, session, nav, ret, holdings FROM book_nav ORDER BY strategy, session"):
+            navs.setdefault(r["strategy"], []).append(dict(r))
+        legs: dict[tuple[str, str], dict[str, float]] = {}
+        for r in c.execute("SELECT strategy, session, symbol, usd FROM book_legs"):
+            legs.setdefault((r["strategy"], r["symbol"]), {})[r["session"]] = r["usd"]
+        voids = [dict(r) for r in c.execute("SELECT id, strategy, symbol, target, fill_session, fill_at, source, label, "
+                                            "created_at FROM book_orders WHERE status='void' ORDER BY id")]
+    books, episodes, events = [], [], []
+    stale_of: dict[str, str | None] = {}
+    for s in sorted(navs, key=lambda x: ([TRADING, EXPERIMENT, YARDSTICK].index(category(x)), x)):
+        rows = navs[s]
+        last = rows[-1]
+        name, instrument, policy, _ = DAILY.get(s, (digest.name(s), "not described", "not described", None))
+        holds = {k: v for k, v in json.loads(last["holdings"] or "{}").items() if abs(v) > EPS}
+        stale = None
+        if holds and expect and last["session"] < expect:
+            stale = f"last marked at the {last['session']} close; the {expect} close is not booked yet"
+        stale_of[s] = stale
+        why = None
+        if s in model_books.BOOKS and holds:
+            try:
+                why = model_books.unbacked(db, s, date.fromisoformat(last["session"]), root)
+            except Exception:  # noqa: BLE001 - said on the page; never a silent pass
+                log.exception("lifecycle check failed for %s", s)
+                why = "the check that the holdings are backed by a decision could not run"
+        books.append({"key": s, "name": name, "category": category(s), "kind": "daily", "instrument": instrument,
+                      "policy": policy, "cost": DAILY_COST, "state": "on", "value": last["nav"],
+                      "total": last["nav"] - NAV0, "since": rows[0]["session"], "last_mark": last["session"],
+                      "mark_at": _iso(_close(cal, last["session"])),
+                      "day": last["nav"] - last["nav"] / (1 + last["ret"]) if last["ret"] > -1 else None,
+                      "holdings": holds, "stale": stale, "unbacked": why, "sessions": len(rows)})
+    known = set(navs)
+    for e in model_trades.episodes(db):
+        s = e["strategy"]
+        name, instrument, policy, first_label = DAILY.get(s, (digest.name(s), "not described", "not described", None))
+        days = [r["session"] for r in navs.get(s, [])]
+        ep = {"id": e["key"], "book": s, "symbol": e["symbol"], "side": e["side"], "instrument": instrument,
+              "kind_short": _kind(instrument), "policy_short": _short(policy),
+              "status": "waiting" if e["status"] == "scheduled" else e["status"],
+              "opened": e["entry_session"], "opened_at": _iso(_close(cal, e["entry_session"])),
+              "closed": e["exit_session"],
+              "closed_at": _iso(_fill_time(cal, e["changes"][-1])) if e["exit_session"] else None,
+              "entry_px": e["entry"], "exit_px": e["exit"], "weight_first": e["weight"], "weight": e["last_w"],
+              "alloc": abs(e["last_w"]) * e["nav"] if e["status"] == "open" else None,
+              "mark_px": e["last_px"] if e["status"] == "open" else None,
+              "mark_at": _iso(_close(cal, e["last_at"])) if e["status"] == "open" and e["last_at"] else None,
+              "result": e["usd"], "result_kind": {"closed": "realized", "open": "marked to the last booked close"}.get(
+                  e["status"], "none yet"),
+              "gross": e["gross"] if e["status"] == "closed" else (
+                  (1 if e["side"] == "long" else -1) * (e["last_px"] / e["entry"] - 1)
+                  if e["status"] == "open" and e["entry"] and e["last_px"] else None),
+              "sessions": e["sessions"], "policy": policy, "cost": DAILY_COST, "flags": [], "last_decision": None,
+              "provenance": [f"order ids {', '.join(str(i) for c in e['changes'] for i in c['order_ids'])}",
+                             f"first order written {e['decided_at']}",
+                             "prices: the official closes the book filled at"
+                             + ("; an exit at the open used the listing exchange's opening-auction print"
+                                if any(c["at"] == "open" for c in e["changes"]) else "")]}
+        if e.get("estimated"):
+            ep["flags"].append({"k": "missing data", "t": "the book has no per-symbol row for a session of this "
+                                "position: that stretch is an estimate (weight x book value x price change)"})
+        for p in e.get("pending", []):
+            ep["flags"].append({"k": "waiting", "t": f"an order to {p['kind']} it is waiting for the {p['session']} "
+                                + ("open" if p["at"] == "open" else "close")})
+        if e["status"] == "open":
+            if stale_of.get(s):
+                ep["flags"].append({"k": "stale", "t": stale_of[s]})
+            if s not in known:
+                ep["flags"].append({"k": "unresolved", "t": "the book has no mark yet"})
+            if s in model_books.BOOKS and days:
+                called, month = _calls(s, days[-1], root)
+                if first_label and days[-1] >= first_label:
+                    if called is None:
+                        ep["last_decision"] = f"{days[-1]}: no valid live decision"
+                        ep["flags"].append({"k": "carried", "t": f"no valid live decision on {days[-1]} backs it: "
+                                            "carried, not a model call"})
+                    else:
+                        cv = called.get(e["symbol"], 0)
+                        ep["last_decision"] = (f"{days[-1]}: called {'long' if cv > 0 else 'short' if cv < 0 else 'flat'}"
+                                               + (f" (model month {month})" if month else ""))
+                        if cv * e["last_w"] <= 0:
+                            ep["flags"].append({"k": "unresolved", "t": f"held against the {days[-1]} decision"})
+            else:
+                ep["last_decision"] = next((c["label"] for c in reversed(e["changes"]) if c.get("label")), None)
+        ep["timeline"] = _timeline(e, ep, days, legs.get((s, e["symbol"]), {}), root, first_label, db)
+        ep["changes"] = len(e["changes"])
+        episodes.append(ep)
+        for n, c in enumerate(e["changes"]):
+            final = c["kind"] == "close" and e["status"] == "closed" and c is e["changes"][-1]
+            events.append(_event(ep, c, cal, n, e["usd"] if final else None))
+        for n, p in enumerate(e.get("pending", [])):
+            events.append(_event(ep, p, cal, len(e["changes"]) + n))
+    for o in voids:                                  # an order the book refused: listed, never counted as a change
+        events.append({"id": f"void:{o['id']}", "ep": None, "book": o["strategy"], "symbol": o["symbol"],
+                       "side": "long" if o["target"] > 0 else "short" if o["target"] < 0 else "flat",
+                       "date": o["fill_session"], "ts": None, "kind": "void", "reversal": False, "w_from": None,
+                       "w_to": o["target"], "usd": None, "price": None, "price_kind": "not applied", "cost": None,
+                       "result": None, "status": "void", "source": o["source"], "label": o["label"], "orders": [o["id"]],
+                       "decided": _iso(_dt(o["created_at"]))})
+    return books, episodes, events
+
+
+ENTERED = ("open", "est_closed", "settled")
+
+
+def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, exit_col: str, now: datetime,
+                journal: dict[int, list[dict]]) -> tuple[dict, list[dict], list[dict]]:
+    name, instrument, cat, policy, cost = ALERT[key]
+    with db.read() as c:
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}  # noqa: S608 - fixed names
+        rows = [dict(r) for r in c.execute(
+            f"SELECT * FROM {table} WHERE status IN ('ask','pending','open','est_closed','settled','void') "  # noqa: S608
+            f"ORDER BY {order_by}")]
+    v, eps, evs, day = NAV0, [], [], {}
+    for r in rows:                                   # the book's own order: each settled result on the value reached
+        w = r["weight"] or fade.WEIGHT
+        settled = r["status"] == "settled" and r["net"] is not None
+        est_at = r.get("est_entry_at") or r.get("entry_ts")
+        est = None if settled else est_costs.net(side, r["symbol"], est_at, r.get("est_entry"), r.get("est_exit"))
+        usd = v * w * r["net"] if settled else (v * w * est if est is not None else None)
+        base = v
+        if settled:
+            v += usd
+            day[r["session"]] = day.get(r["session"], 0.0) + usd
+        status = {"settled": "closed", "est_closed": "closed", "void": "void"}.get(r["status"], "open")
+        opened = _dt(r.get("entry_ts") if settled else est_at) or _dt(est_at)
+        closed = _dt(r.get("exit_ts") or r.get("est_exit_at")) if status == "closed" else None
+        entry_px = r.get("entry") if settled else r.get("est_entry")
+        exit_px = (r.get(exit_col) if settled else r.get("est_exit")) if status == "closed" else None
+        ep = {"id": f"{key}:{r['id']}", "book": key, "symbol": r["symbol"], "side": side, "instrument": instrument,
+              "kind_short": _kind(instrument), "policy_short": _short(policy),
+              "status": status, "opened": r["session"], "opened_at": _iso(opened), "closed": r["session"] if closed else None,
+              "closed_at": _iso(closed), "entry_px": entry_px, "exit_px": exit_px, "weight_first": w, "weight": w,
+              "alloc": w * base if status == "open" else None,
+              "mark_px": r.get("est_last") if status == "open" else None,
+              "mark_at": _iso(now) if status == "open" and r.get("est_last") else None,
+              "result": usd, "result_kind": "realized (official)" if settled else "live estimate" if usd is not None
+              else "none yet", "gross": r.get("gross") if settled else None, "net": r.get("net") if settled else est,
+              "sessions": 0, "policy": policy, "cost": cost, "flags": [], "last_decision": None,
+              "live": {"entry": r.get("est_entry"), "entry_at": _iso(_dt(est_at)), "exit": r.get("est_exit"),
+                       "exit_at": _iso(_dt(r.get("est_exit_at")))},
+              "provenance": [f"{table} row {r['id']}"] + [f"{k}: {r[k]}" for k in (
+                  "alert_type", "kind", "rules", "entry_rule", "calc", "via", "exit_reason") if k in have and r.get(k)]}
+        if r["status"] == "est_closed":
+            ep["flags"].append({"k": "estimate", "t": "closed live; the official replay has not settled it yet"})
+        if status == "open":
+            ep["flags"].append({"k": "estimate", "t": "open: marked at the last live print the book saw"})
+        if r["status"] == "void":
+            ep["flags"].append({"k": "void", "t": str(r.get("reason") or "no trade was possible on the official bars")})
+        why = r.get("exit_reason") or (r.get("reason") if key != "long" else None)
+        ep["timeline"] = [{"at": _iso(_dt(j["at"])), "text": f"{j['state_from'] or 'new'} -> {j['state_to'] or ''}"
+                           + (f": {j['reason']}" if j.get("reason") else "")} for j in journal.get(r["id"], [])][:60]
+        ep["changes"] = 2 if status == "closed" else 1
+        eps.append(ep)
+        common = {"ep": ep["id"], "book": key, "symbol": r["symbol"], "side": side, "date": r["session"],
+                  "reversal": False, "source": r.get("alert_type") or r.get("kind"), "label": None,
+                  "orders": [r["id"]], "decided": _iso(_dt(r.get("posted_at") or r.get("created_at")))}
+        kind = "settled (official bars)" if settled else "live estimate"
+        if r["status"] != "void":
+            evs.append({**common, "id": f"{ep['id']}:0", "ts": ep["opened_at"], "kind": "open", "w_from": 0.0, "w_to":
+                        (w if side == "long" else -w), "usd": w * base, "price": entry_px, "price_kind": kind,
+                        "cost": None, "result": None, "status": "filled" if settled else "estimate"})
+        if status == "closed":
+            evs.append({**common, "id": f"{ep['id']}:1", "ts": ep["closed_at"], "kind": "close", "w_from":
+                        (w if side == "long" else -w), "w_to": 0.0, "usd": w * base, "price": exit_px,
+                        "price_kind": kind + (f"; {why}" if why else ""), "cost": None, "result": usd,
+                        "status": "filled" if settled else "estimate"})
+    off = {"fade": fade.is_off, "long": long_book.is_off}.get(key)
+    last = max((r["session"] for r in rows if r["status"] == "settled"), default=None)
+    book = {"key": key, "name": name, "category": cat, "kind": "alert", "instrument": instrument, "policy": policy,
+            "cost": cost, "state": "paused" if key == "scan" else ("off" if off and off(db) else "on"), "value": v,
+            "total": v - NAV0, "since": rows[0]["session"] if rows else None, "last_mark": last, "mark_at": None,
+            "day": day.get(last) if last else None, "holdings": {}, "stale": None, "unbacked": None,
+            "sessions": len(day), "trades": sum(r["status"] == "settled" for r in rows)}
+    return book, eps, evs
+
+
+def alerts(db: OpsStore, now: datetime) -> tuple[list[dict], list[dict], list[dict]]:
+    with db.read() as c:
+        j: dict[str, dict[int, list[dict]]] = {"short": {}, "long": {}}
+        for r in c.execute("SELECT at, book, ref, state_from, state_to, reason FROM decisions WHERE ref IS NOT NULL "
+                           "ORDER BY id"):
+            if r["book"] in j:
+                j[r["book"]].setdefault(r["ref"], []).append(dict(r))
+    books, eps, evs = [], [], []
+    for key, table, side, order, exit_col, jk in (("fade", "fade_trades", "short", "settled_at IS NULL, settled_at, id",
+                                                   "cover", "short"),
+                                                  ("long", "long_trades", "long", "id", "exit", "long"),
+                                                  ("scan", "scan_trades", "short", "id", "cover", "")):
+        try:
+            b, e, v = _alert_book(db, key, table, side, order, exit_col, now, j.get(jk, {}))
+        except Exception:  # noqa: BLE001 - one book failing never blanks the page; logged and said on the page
+            log.exception("alert book %s failed", key)
+            books.append({"key": key, "name": ALERT[key][0], "category": ALERT[key][2], "kind": "alert",
+                          "error": "this book's records could not be read"})
+            continue
+        books.append(b)
+        eps += e
+        evs += v
+    return books, eps, evs
+
+
+def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dict] | None = None) -> dict:
+    """The Books page payload. A section that cannot be read is said so on the page; the rest still builds."""
+    root = Path(root) if root is not None else Path(db.path).resolve().parent.parent
+    _seen.clear()
+    out = {"generated": now.astimezone(ET).strftime("%a %b %-d, %-I:%M %p ET"), "asof": _iso(now), "books": [],
+           "episodes": [], "events": [], "errors": [], "reliable": RELIABLE, "setup": setup or []}
+    for label, fn in (("daily books", lambda: daily(db, now, root)), ("alert books", lambda: alerts(db, now))):
+        try:
+            b, e, v = fn()
+        except Exception:  # noqa: BLE001 - logged; the page names the section that is missing
+            log.exception("books page: %s failed", label)
+            out["errors"].append(f"the {label} could not be read for this build")
+            continue
+        out["books"] += b
+        out["episodes"] += e
+        out["events"] += v
+    order = [TRADING, EXPERIMENT, YARDSTICK]
+    out["books"].sort(key=lambda b: (order.index(b["category"]) if b.get("category") in order else 9,
+                                     b.get("kind") != "alert", b.get("name") or ""))
+    out["events"].sort(key=lambda x: (x["date"] or "", x["ts"] or "", x["id"]), reverse=True)
+    return out

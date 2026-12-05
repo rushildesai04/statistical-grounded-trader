@@ -196,6 +196,25 @@ def test_quiet_night_says_nothing_needs_you(db):
     assert text.splitlines()[1] == "\u2705 Nothing needs you. Jobs OK (24h)."
 
 
+def test_owner_setup_is_counted_on_its_own_line_and_never_inside_needs_you(db, monkeypatch):
+    """Owner 2026-12-05: "separate operational alerts from owner setup actions". A night with nothing failing still
+    says that setup is waiting; a night with an alert keeps the setup line out of the alert block."""
+    from sgt.ops import books_page
+
+    line = "Setup waiting on you: 2 (not alerts; nothing is failing). List and steps: site, Books page."
+    monkeypatch.setattr(books_page, "setup_line", lambda: line)
+    quiet = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[]).splitlines()
+    assert quiet[1] == "\u2705 Nothing needs you. Jobs OK (24h)." and quiet[2] == "\U0001F527 " + line
+    loud = digest.build(db, NOW, fills=[], problems=["megacap: missing close"], broker=None, research=[])
+    needs, rest = loud.split("\U0001F527 ")
+    assert "\u2022 megacap: missing close" in needs and rest.startswith(line) and "\u2022 " + line not in loud
+    monkeypatch.setattr(books_page, "setup_line", lambda: None)                    # nothing waiting: no line at all
+    assert "\U0001F527" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    monkeypatch.setattr(books_page, "setup_line", lambda: (_ for _ in ()).throw(OSError("x")))
+    assert "\U0001F527" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])   # never stops it
+    assert digest.name("tom") == "turn-of-month SPY"
+
+
 # ---- owner 2026-11-27: a closed day is said first, from the exchange calendar; it hides no problem ----
 HOLIDAY = datetime(2026, 11, 26, 20, 50, tzinfo=ET)                     # Thanksgiving, a Thursday: the job still runs
 HALF = datetime(2026, 11, 27, 20, 50, tzinfo=ET)                        # the early-close session after it

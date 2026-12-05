@@ -1,0 +1,258 @@
+"""The Books page data (owner 2026-12-05): what each book holds, every change of a position, and its timeline.
+
+The fixtures are the cases the owner named: a position held over several days, a renewal with no transaction, an
+increase, a reduction, a reversal and a close, a stale position and a missing price; and that position detail,
+history and book totals agree."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from sgt.fast import fade, long_book
+from sgt.ops import books_page, model_trades, positions
+from sgt.ops.book import COST_BP, NAV0
+from sgt.ops.store import OpsStore
+
+C = COST_BP / 1e4
+NOW = datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)          # Thu 11-19 22:00 ET: the 11-19 close is booked by now
+DAYS = ("2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19")
+
+
+@pytest.fixture
+def env(tmp_path):
+    return OpsStore(tmp_path / "ops" / "ops.db"), tmp_path
+
+
+def order(db, strategy, symbol, target, session, price, status="filled", fill_at=None, source="auto", label=None):
+    with db.tx() as c:
+        c.execute("INSERT INTO book_orders(strategy, symbol, target, fill_session, source, status, fill_price, "
+                  "created_at, label, fill_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (strategy, symbol, target, session, source, status, price, f"{session}T20:50:00+00:00", label, fill_at))
+
+
+def decision(root, folder, session, calls, live=True):
+    d = root / folder / "decisions"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{session}.json").write_text(json.dumps({
+        "date": session, "mode": "realtime" if live else "batch", "model_month": "2026-11",
+        "written_at": f"{session}T20:50:20+00:00" if live else f"{session}T23:59:00+00:00",
+        "positions": {s: {"position": p} for s, p in calls.items()}}))
+
+
+def run_book(db, strategy, prices: dict[str, list[float]], orders: dict[str, list[tuple[str, float]]], skip_leg=None):
+    """Mark ``strategy`` over DAYS exactly as book.settle does (constant weights, cost on the value before the mark),
+    writing its orders, marks and per-symbol rows. ``orders``: session -> [(symbol, target)]."""
+    h, nav = {}, NAV0
+    for i, d in enumerate(DAYS):
+        move = {s: prices[s][i] / prices[s][i - 1] - 1 for s in h} if i else {}
+        new = dict(h)
+        for s, w in orders.get(d, []):
+            order(db, strategy, s, w, d, prices[s][i], label=f"{strategy} {d[5:]}")
+            new[s] = w
+        new = {s: w for s, w in new.items() if abs(w) > 1e-9}
+        turnover = sum(abs(new.get(s, 0) - h.get(s, 0)) for s in set(new) | set(h))
+        ret = sum(w * move[s] for s, w in h.items()) - turnover * C
+        with db.tx() as c:
+            c.execute("INSERT INTO book_nav(strategy, session, nav, ret, holdings) VALUES (?,?,?,?,?)",
+                      (strategy, d, nav * (1 + ret), ret, json.dumps(new)))
+            for s, w in h.items():
+                if (d, s) != skip_leg:
+                    c.execute("INSERT INTO book_legs(strategy, session, symbol, weight, usd, close) VALUES (?,?,?,?,?,?)",
+                              (strategy, d, s, w, w * nav * move[s], prices[s][i]))
+        h, nav = new, nav * (1 + ret)
+    return nav
+
+
+def by(items, **want):
+    return [x for x in items if all(x.get(k) == v for k, v in want.items())]
+
+
+def test_a_held_position_renewed_without_a_transaction_is_one_change_not_a_purchase_each_day(env):
+    db, root = env
+    nav = run_book(db, "megacap_long", {"WMT": [100.0, 102.0, 101.0, 104.0]}, {"2026-11-16": [("WMT", 0.05)]})
+    for d in DAYS:
+        decision(root, "megacap_forward", d, {"WMT": 1})
+        decision(root, "megacap_ext", d, {"WMT": 1})
+        db.set_flag(f"done:megacap_long:{d}", "1")
+    got = positions.build(db, NOW, root)
+    assert got["errors"] == []
+    (ep,) = by(got["episodes"], book="megacap_long")
+    events = by(got["events"], ep=ep["id"])
+    assert [(e["kind"], e["status"]) for e in events] == [("open", "filled")]            # three more days, no more rows
+    assert ep["status"] == "open" and ep["changes"] == 1 and ep["sessions"] == 3 and ep["flags"] == []
+    assert [t["state"] for t in ep["timeline"]] == [
+        None, *["renewed: that day's decision still called it; no transaction"] * 3]
+    assert [bool(t["changes"]) for t in ep["timeline"]] == [True, False, False, False]
+    assert ep["timeline"][1]["decision"] == "called long" and ep["timeline"][1]["rule"] == "model month 2026-11"
+    assert ep["last_decision"] == "2026-11-19: called long (model month 2026-11)"
+    # detail = history = the book's own total; the latest mark is the last booked close, with its time
+    (book,) = by(got["books"], key="megacap_long")
+    assert ep["result"] == pytest.approx(nav - NAV0) == pytest.approx(book["total"])
+    assert sum(t["booked"] or 0 for t in ep["timeline"]) - events[0]["cost"] == pytest.approx(ep["result"])
+    assert (ep["mark_px"], ep["mark_at"], ep["entry_px"]) == (104.0, "2026-11-19T16:00:00-05:00", 100.0)
+    assert ep["alloc"] == pytest.approx(0.05 * nav) and ep["result_kind"] == "marked to the last booked close"
+    assert book["category"] == positions.TRADING and book["stale"] is None and book["unbacked"] is None
+    assert "no option contract" in ep["instrument"] and ep["kind_short"] == "stock"
+
+
+def test_an_increase_a_reduction_a_reversal_and_a_close_are_each_their_own_change_and_add_up_to_the_book(env):
+    db, root = env
+    px = {"NVDA": [100.0, 110.0, 99.0, 90.0], "AMD": [50.0, 50.0, 55.0, 55.0]}
+    nav = run_book(db, "megacap", px, {
+        "2026-11-16": [("NVDA", 0.10), ("AMD", 0.20)], "2026-11-17": [("NVDA", 0.20), ("AMD", 0.10)],   # increase, reduce
+        "2026-11-18": [("NVDA", -0.10)],                                                                 # reversal
+        "2026-11-19": [("NVDA", 0.0), ("AMD", 0.0)]})                                                    # closes
+    got = positions.build(db, NOW, root)
+    nvda = sorted(by(got["events"], book="megacap", symbol="NVDA"), key=lambda e: (e["date"], e["id"]))
+    assert [(e["date"][-2:], e["kind"], e["reversal"], e["side"]) for e in nvda] == [
+        ("16", "open", False, "long"), ("17", "increase", False, "long"), ("18", "close", True, "long"),
+        ("18", "open", True, "short"), ("19", "close", False, "short")]
+    assert [(e["w_from"], e["w_to"]) for e in nvda] == [(0.0, 0.1), (0.1, 0.2), (0.2, 0.0), (0.0, -0.1), (-0.1, 0.0)]
+    amd = sorted(by(got["events"], book="megacap", symbol="AMD"), key=lambda e: e["date"])
+    assert [e["kind"] for e in amd] == ["open", "reduce", "close"]
+    assert all(e["price_kind"] == "official close" and e["status"] == "filled" for e in nvda + amd)
+    assert amd[1]["usd"] == pytest.approx(0.10 * NAV0 * (1 - 0.30 * C)) and amd[1]["cost"] == pytest.approx(amd[1]["usd"] * C)
+    eps = by(got["episodes"], book="megacap")
+    assert sorted((e["symbol"], e["side"], e["status"]) for e in eps) == [
+        ("AMD", "long", "closed"), ("NVDA", "long", "closed"), ("NVDA", "short", "closed")]
+    # a result is stated once, on the final close of each position, and the three add up to the book's own change
+    results = [e["result"] for e in nvda + amd if e["result"] is not None]
+    assert len(results) == 3 and sum(results) == pytest.approx(nav - NAV0)
+    assert sum(e["result"] for e in eps) == pytest.approx(by(got["books"], key="megacap")[0]["total"])
+    assert all(e["result_kind"] == "realized" and e["mark_px"] is None for e in eps)
+    assert by(got["books"], key="megacap")[0]["category"] == positions.EXPERIMENT
+    # the model-trade reader carries the same list (one source: no second set of accounts)
+    assert sum(len(e["changes"]) for e in model_trades.episodes(db)) == 8
+
+
+def test_a_position_no_valid_decision_backs_is_carried_and_a_stale_book_says_so(env):
+    db, root = env
+    run_book(db, "megacap_ext", {"JPM": [200.0, 201.0, 202.0, 203.0]}, {"2026-11-16": [("JPM", 0.25)]})
+    for d in DAYS[:3]:
+        decision(root, "megacap_ext", d, {"JPM": 1})
+        db.set_flag(f"done:megacap_ext:{d}", "1")
+    decision(root, "megacap_ext", DAYS[3], {"JPM": 1}, live=False)             # written late, in batch mode
+    later = datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc)                  # Mon 11-23 22:00 ET: two closes behind
+    got = positions.build(db, later, root)
+    (ep,) = by(got["episodes"], book="megacap_ext")
+    assert ep["timeline"][-1]["state"] == "carried: no valid live decision that day (not a model call); no transaction"
+    assert ep["timeline"][-1]["decision"] == "no valid live decision"
+    assert ep["timeline"][2]["state"].startswith("renewed")
+    flags = {f["k"]: f["t"] for f in ep["flags"]}
+    assert flags["carried"].startswith("no valid live decision on 2026-11-19")
+    assert flags["stale"] == "last marked at the 2026-11-19 close; the 2026-11-23 close is not booked yet"
+    (book,) = by(got["books"], key="megacap_ext")
+    assert book["stale"] == flags["stale"] and book["unbacked"] == "no live decision 11-19"
+    assert ep["last_decision"] == "2026-11-19: no valid live decision"
+    fresh = positions.build(db, NOW, root)                                      # the same book right after its mark
+    assert by(fresh["books"], key="megacap_ext")[0]["stale"] is None
+
+
+def test_a_missing_per_symbol_row_is_flagged_as_an_estimate_and_nothing_is_made_up(env):
+    db, root = env
+    run_book(db, "etf:B_6040", {"SPY": [700.0, 707.0, 714.0, 700.0]}, {"2026-11-16": [("SPY", 0.6)]},
+             skip_leg=("2026-11-18", "SPY"))
+    got = positions.build(db, NOW, root)
+    (ep,) = by(got["episodes"], book="etf:B_6040")
+    assert [f["k"] for f in ep["flags"]] == ["missing data"]
+    assert [t["booked"] is None for t in ep["timeline"]] == [True, False, True, False]     # 11-18: blank, not a guess
+    assert [t["state"] for t in ep["timeline"]][1:] == ["held; no transaction"] * 3 and ep["timeline"][1]["decision"] is None
+    assert by(got["books"], key="etf:B_6040")[0]["category"] == positions.YARDSTICK
+
+
+def test_an_order_waiting_for_its_fill_and_a_refused_order_are_never_shown_as_changes_the_book_made(env):
+    db, root = env
+    run_book(db, "megacap_overlay", {"MSFT": [400.0, 404.0, 408.0, 412.0]}, {"2026-11-16": [("MSFT", 0.25)]})
+    order(db, "megacap_overlay", "MSFT", 0.0, "2026-11-20", None, status="scheduled")              # the 15:50 exit, not filled
+    order(db, "megacap_overlay", "AAPL", -0.2, "2026-11-20", None, status="scheduled")             # a new short, not filled
+    order(db, "megacap_overlay", "META", 0.1, "2026-11-17", None, status="void")
+    got = positions.build(db, NOW, root)
+    msft = by(got["episodes"], book="megacap_overlay", symbol="MSFT")[0]
+    assert msft["status"] == "open" and [f["k"] for f in msft["flags"]] == ["waiting"]
+    waiting = by(got["events"], status="waiting")
+    assert sorted((e["symbol"], e["kind"], e["price"], e["usd"], e["cost"], e["price_kind"]) for e in waiting) == [
+        ("AAPL", "open", None, None, None, "not filled yet"), ("MSFT", "close", None, None, None, "not filled yet")]
+    aapl = by(got["episodes"], symbol="AAPL")[0]
+    assert aapl["status"] == "waiting" and aapl["result"] is None and aapl["entry_px"] is None and aapl["alloc"] is None
+    (void,) = by(got["events"], status="void")
+    assert (void["symbol"], void["kind"], void["ep"], void["price"]) == ("META", "void", None, None)
+    assert by(got["episodes"], symbol="META") == []                                        # a refused order held nothing
+
+
+def test_an_exit_at_the_open_is_labelled_as_an_assumed_fill_at_the_opening_print(env):
+    db, root = env
+    run_book(db, "megacap", {"LLY": [900.0, 910.0, 905.0, 905.0]}, {"2026-11-16": [("LLY", 0.2)]})
+    with db.tx() as c:                                    # replace the story: the holding was closed at the 11-18 open
+        c.execute("DELETE FROM book_nav WHERE strategy='megacap' AND session='2026-11-19'")
+        c.execute("DELETE FROM book_legs WHERE strategy='megacap' AND session='2026-11-19'")
+    order(db, "megacap", "LLY", 0.0, "2026-11-18", 908.0, fill_at="open", source="recovery")
+    got = positions.build(db, NOW, root)
+    close = by(got["events"], book="megacap", kind="close")[0]
+    assert close["price_kind"] == "opening-auction print (assumed fill)" and close["ts"] == "2026-11-18T09:30:00-05:00"
+    assert close["source"] == "recovery" and close["price"] == 908.0
+    ep = by(got["episodes"], book="megacap")[0]
+    assert ep["closed_at"] == "2026-11-18T09:30:00-05:00" and "opening-auction print" in ep["provenance"][-1]
+
+
+def fade_row(db, sid, symbol, session, status, entry, cover, net, est=(None, None), settled_at=None, weight=0.05):
+    with db.tx() as c:
+        c.execute("INSERT INTO fade_trades(id, symbol, session, alert_type, posted_at, channel, message_id, status, reason, "
+                  "weight, est_entry, est_entry_at, est_exit, est_exit_at, entry_ts, entry, cover, cost_rt, gross, net, "
+                  "settled_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (sid, symbol, session, "new_high", f"{session}T15:00:00+00:00", "x", sid, status, "60 min", weight,
+                   est[0], f"{session}T15:00:20+00:00", est[1], f"{session}T16:00:25+00:00",
+                   f"{session} 15:00:00+00:00" if entry else None, entry, cover, 0.004 if entry else None,
+                   (entry - cover) / entry if entry else None, net, settled_at, f"{session}T15:00:00+00:00"))
+
+
+def test_alert_trades_are_an_open_and_a_close_each_with_the_books_own_dollars_and_the_live_estimate_beside(env):
+    db, root = env
+    fade_row(db, 1, "AAA", "2026-11-17", "settled", 10.0, 9.0, 0.091, est=(10.1, 9.2), settled_at="2026-11-18T01:40:00+00:00")
+    fade_row(db, 2, "BBB", "2026-11-18", "settled", 5.0, 6.0, -0.209, est=(5.0, 5.9), settled_at="2026-11-19T01:40:00+00:00")
+    fade_row(db, 3, "CCC", "2026-11-19", "est_closed", None, None, None, est=(4.0, 3.8))
+    db.decide("short", 2, "BBB", "pending", "open", "entered")
+    with db.tx() as c:
+        c.execute("INSERT INTO long_trades(id, fade_id, symbol, session, kind, status, weight, entry_ts, est_entry, est_exit, "
+                  "net, created_at, entry, fill_ts, exit, exit_ts, exit_reason, gross, cost_rt, rules) VALUES "
+                  "(1,2,'DDD','2026-11-18','L8','settled',0.1,'2026-11-18T16:00:00+00:00',2.0,2.2,0.09,"
+                  "'2026-11-18T16:00:00+00:00',2.0,'2026-11-18T16:00:00+00:00',2.2,'2026-11-18T16:20:00+00:00','target',0.1,0.01,'B1')")
+    got = positions.build(db, NOW, root)
+    f = {b["key"]: b for b in got["books"]}
+    assert f["fade"]["value"] == pytest.approx(fade.nav(db)) and f["long"]["value"] == pytest.approx(long_book.nav(db))
+    assert f["fade"]["category"] == f["long"]["category"] == positions.TRADING and f["scan"]["category"] == positions.EXPERIMENT
+    eps = {e["id"]: e for e in got["episodes"]}
+    a, b, c3 = eps["fade:1"], eps["fade:2"], eps["fade:3"]
+    assert a["result"] == pytest.approx(NAV0 * 0.05 * 0.091) and b["result"] == pytest.approx((NAV0 + a["result"]) * 0.05 * -0.209)
+    assert a["result"] + b["result"] == pytest.approx(f["fade"]["total"])                 # along the book, as fade.nav
+    assert a["result_kind"] == "realized (official)" and (a["entry_px"], a["exit_px"]) == (10.0, 9.0)
+    assert a["live"]["entry"] == 10.1 and a["live"]["exit"] == 9.2                         # the estimate, shown beside
+    assert c3["result_kind"] == "live estimate" and [x["k"] for x in c3["flags"]] == ["estimate"] and c3["status"] == "closed"
+    assert [e["status"] for e in by(got["events"], ep="fade:3")] == ["estimate", "estimate"]
+    assert [(e["kind"], e["price"], e["price_kind"]) for e in sorted(by(got["events"], ep="fade:1"), key=lambda e: e["id"])] == [
+        ("open", 10.0, "settled (official bars)"), ("close", 9.0, "settled (official bars); 60 min")]
+    assert b["timeline"] and b["timeline"][0]["text"] == "pending -> open: entered" and a["timeline"] == []
+    d = eps["long:1"]
+    assert d["side"] == "long" and d["result"] == pytest.approx(NAV0 * 0.1 * 0.09) and "rules: B1" in d["provenance"]
+    assert got["events"][0]["date"] >= got["events"][-1]["date"]                           # newest first
+
+
+def test_one_unreadable_section_is_named_on_the_page_and_the_rest_still_builds(env, monkeypatch):
+    db, root = env
+    run_book(db, "tom", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 1.0)], "2026-11-19": [("SPY", 0.0)]})
+    monkeypatch.setattr(positions, "alerts", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    got = positions.build(db, NOW, root)
+    assert got["errors"] == ["the alert books could not be read for this build"]
+    (tom,) = got["books"]
+    assert tom["name"] == "Turn-of-month SPY" and tom["category"] == positions.TRADING and tom["holdings"] == {}
+    assert [e["kind"] for e in sorted(got["events"], key=lambda e: e["date"])] == ["open", "close"]
+    html = books_page.render(got)
+    assert "the alert books could not be read for this build" in html and html.startswith("<!doctype html>")
+
+
+def test_an_empty_ledger_builds_an_empty_page(env):
+    db, root = env
+    got = positions.build(db, NOW, root)
+    assert got["errors"] == [] and got["episodes"] == [] and got["events"] == []
+    assert [b["key"] for b in got["books"]] == ["fade", "long", "scan"] and all(b["value"] == NAV0 for b in got["books"])

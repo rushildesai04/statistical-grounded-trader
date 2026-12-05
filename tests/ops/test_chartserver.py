@@ -14,7 +14,8 @@ TOKEN = "t" * 40
 @pytest.fixture
 def server(tmp_path):
     page = tmp_path / "fade_tape.html"
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), chartserver.make_handler(TOKEN, page, lab=tmp_path / "lab.html"))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), chartserver.make_handler(TOKEN, page, lab=tmp_path / "lab.html",
+                                                                         books=tmp_path / "books.html"))
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     with httpx.Client(base_url=f"http://127.0.0.1:{srv.server_address[1]}", timeout=5) as c:
@@ -170,6 +171,35 @@ def test_the_lab_is_a_second_static_page_under_the_same_secret(server):
         assert c.get(bad).status_code == 404, bad
     assert c.post(f"/{TOKEN}/lab", json={}).status_code in (404, 405)            # never a write
     assert c.put(f"/{TOKEN}/lab", content=b"x").status_code in (404, 405, 501)
+
+
+def test_the_books_page_is_a_third_static_page_under_the_same_secret(server):
+    """Owner 2026-12-05: /<token>/books serves the books file; same headers; nothing else opens up."""
+    c, page = server
+    books = page.with_name("books.html")
+    page.write_text("<title>Fade Tape</title>main")
+    page.with_name("lab.html").write_text("<title>SGT Lab</title>lab-ok")
+    r = c.get(f"/{TOKEN}/books")
+    assert r.status_code == 200 and "No books page yet" in r.text               # missing file: a placeholder
+    books.write_text("<title>SGT Books</title>books-ok")
+    r = c.get(f"/{TOKEN}/books")
+    assert r.status_code == 200 and r.text.endswith("books-ok") and r.headers["content-type"].startswith("text/html")
+    assert r.headers["referrer-policy"] == "no-referrer" and r.headers["cache-control"] == "no-store"
+    assert r.headers["content-security-policy"] == chartserver.CSP and r.headers["x-frame-options"] == "DENY"
+    assert c.get(f"/{TOKEN}/books/").text == r.text and c.head(f"/{TOKEN}/books").status_code == 200
+    assert c.get(f"/{TOKEN}/").text.endswith("main") and c.get(f"/{TOKEN}/lab").text.endswith("lab-ok")   # untouched
+    for bad in (f"/{TOKEN}/books/x", f"/{TOKEN}/bookss", f"/{TOKEN}/books?x=1", f"/{TOKEN}/books//", f"/{TOKEN[:-1]}/books",
+                "/books", f"/{TOKEN}/Books", f"/{TOKEN}/books/../books.html", f"/{TOKEN}/books.html", f"/{TOKEN}/book"):
+        assert c.get(bad).status_code == 404, bad
+    assert c.post(f"/{TOKEN}/books", json={}).status_code in (404, 405)          # never a write
+    assert c.put(f"/{TOKEN}/books", content=b"x").status_code in (404, 405, 501)
+
+
+def test_an_oversized_books_file_is_refused(server, monkeypatch):
+    c, page = server
+    page.with_name("books.html").write_text("x" * 2000)
+    monkeypatch.setattr(chartserver, "MAX_PAGE", 1000)
+    assert c.get(f"/{TOKEN}/books").status_code == 503
 
 
 def test_an_oversized_lab_file_is_refused(server, monkeypatch):

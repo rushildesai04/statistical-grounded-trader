@@ -235,6 +235,29 @@ def test_orders_waiting_for_the_close_are_netted_but_never_with_filled_ones(db):
     assert len(mt.episodes(db)) == 2                                            # one card for JPM, not two
 
 
+def test_every_change_of_weight_is_listed_once_with_the_books_own_cost_and_a_kept_day_is_not_a_change(db):
+    """Owner 2026-12-05: every entry, adjustment, partial exit, reversal and final close; a day the book only kept its
+    weight is not one. The list's costs are exactly what the trade's dollars already paid."""
+    for d in ("2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"):
+        nav(db, "megacap", d, 100_000)
+    order(db, "megacap", "NVDA", 0.20, "2026-11-09", 100.0)
+    order(db, "megacap", "NVDA", 0.10, "2026-11-11", 110.0)        # 11-10: kept, no order -> no change
+    order(db, "megacap", "NVDA", -0.10, "2026-11-12", 121.0)       # reversal: the long closes, a short opens
+    order(db, "megacap", "NVDA", -0.10, "2026-11-13", 120.0)       # same weight ordered again: nothing changed
+    order(db, "megacap", "NVDA", 0.0, "2026-11-13", None, status="scheduled")
+    long, short = mt.episodes(db)
+    assert [(c["kind"], c["session"], c["w_from"], c["w_to"], c["price"]) for c in long["changes"]] == [
+        ("open", "2026-11-09", 0.0, 0.2, 100.0), ("reduce", "2026-11-11", 0.2, 0.1, 110.0),
+        ("close", "2026-11-12", 0.1, 0.0, 121.0)]
+    assert long["changes"][-1]["reversal"] is True and short["changes"][0]["reversal"] is True
+    assert [c["kind"] for c in short["changes"]] == ["open"]
+    assert [c["cost"] for c in long["changes"]] == pytest.approx([0.2 * 100_000 * C, 0.1 * 100_000 * C, 0.1 * 100_000 * C])
+    assert all(c["at"] == "close" and c["status"] == "filled" and c["order_ids"] for c in long["changes"])
+    (wait,) = short["pending"]
+    assert (wait["kind"], wait["status"], wait["price"], wait["usd"], wait["cost"]) == ("close", "scheduled", None, None, None)
+    assert long["estimated"] is True                               # no per-symbol rows in this fixture: said, not hidden
+
+
 def test_scheduled_orders_and_zero_targets(db):
     order(db, "megacap_long", "JPM", 0.0, "2026-11-13", 346.0)                       # a zero target with no position: nothing
     order(db, "megacap_long", "AAPL", 0.25, "2026-11-16", None, status="scheduled")   # ordered, fills at the close

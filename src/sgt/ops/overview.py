@@ -35,6 +35,11 @@ BOOKS = {
     "megacap_long": ("Megacap long calls only (21 names)", "model", None,
                      "2018-2026: +0.23% per long call, 54% winners; +6.4%/yr at Sharpe 0.92 (already-seen data)",
                      "forward test since 11-16, not proven"),
+    # 2026-12-05 (audit): the turn-of-month book traded 11-27 to 12-03 and was on no page (the nightly report counts
+    # it with the trading books and called it "tom"). Its test: prereg_anomalies_2026-10-31, A3.
+    "tom": ("Turn-of-month SPY", "model", None,
+            "321 windows: +0.26% per window (about +3.1%/yr), 57% winners; passed its test, small on its own",
+            "paper; in the market about four sessions a month"),
     "megacap_overlay": ("Megacap overlay (hold, step aside on short calls)", "measure", None,
                         "2018-2026: better Sharpe than holding on 14 of 21 names", "shadow test, decided at 300 stock-days"),
     "etf:B_6040": ("60/40 benchmark", "etf", None, "benchmark", "benchmark"),
@@ -91,15 +96,20 @@ def books(db: OpsStore, root: Path) -> list[dict]:
                         "holdings": json.loads(last["holdings"] or "{}"), "tested": tested, "verdict": verdict})
         n, m = c.execute("SELECT COUNT(*), AVG(net) FROM fade_trades WHERE status='settled'").fetchone()
         ln, lm = c.execute("SELECT COUNT(*), AVG(net) FROM long_trades WHERE status='settled'").fetchone()
-    out.append({"name": "Alert fade (shorts)", "group": "alert", "state": "off" if fade.is_off(db) else "on",
+    # 2026-12-05 (audit): the two lines below said "off since 11-12" and "measure-only since 11-13" beside an ON badge.
+    # Both books are back on by the owner's word (11-16 and 11-18). The line now follows the switch itself.
+    fade_off, long_off = fade.is_off(db), long_book.is_off(db)
+    out.append({"name": "Alert fade (shorts)", "group": "alert", "state": "off" if fade_off else "on",
                 "trades": int(n), "per_trade": _f(m), "total": _f(fade.nav(db) / NAV0 - 1), "nav": _f(fade.nav(db)),
                 "tested": "+1.1% per trade for 22 months; November 2026 forward -3.4% per trade",
-                "verdict": "off since 11-12 (owner); every alert still scored nightly"})
-    out.append({"name": "Alert long book", "group": "alert", "state": "off" if long_book.is_off(db) else "on",
+                "verdict": ("switched off; every alert is still scored nightly" if fade_off else
+                            "on, paper (owner 11-16); not proven: the forward record is below its test")})
+    out.append({"name": "Alert long book", "group": "alert", "state": "off" if long_off else "on",
                 "trades": int(ln), "per_trade": _f(lm), "total": _f(long_book.nav(db) / NAV0 - 1),
                 "nav": _f(long_book.nav(db)),
                 "tested": "-2.1% per trade, 14% winners; loses in every tested slice",
-                "verdict": "measure-only since 11-13 (owner); the shadow book still scores every alert"})
+                "verdict": ("switched off; the shadow book still scores every alert" if long_off else
+                            "on, paper (owner 11-18); every tested setup lost on past alerts")})
     return out
 
 

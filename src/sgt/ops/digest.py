@@ -112,7 +112,8 @@ def book_lines(db: OpsStore, today: date) -> list[str]:
 # per segment, and each bold/italic letter is 2 UTF-16 units), so bold is kept to headers and book names. Reply codes
 # are never styled: a copied styled digit is not an ASCII digit and would not parse. Long digests go as numbered parts.
 NAMES = {"etf:B_6040": "60/40", "etf:F1_dual_momentum": "dual momentum", "etf:F2_6040_trend": "60/40 trend",
-         "megacap": "megacap", "megacap_overlay": "megacap overlay", "megacap_ext": "megacap 15", "megacap_long": "megacap long calls"}
+         "megacap": "megacap", "megacap_overlay": "megacap overlay", "megacap_ext": "megacap 15", "megacap_long": "megacap long calls",
+         "tom": "turn-of-month SPY"}       # 2026-12-05: the report called this book "tom"
 _CTRL = {i: None for i in range(32) if i != 10} | {127: None}
 
 
@@ -647,6 +648,18 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
              + (f"\n{split}" if split else "") + (f"\n{italic('not in the total:')} {not_counted}" if not_counted else "")]
     lines += ((["", f"\U0001F6A8 {bold('NEEDS YOU')}"] + [f"\u2022 {n}" for n in needs]) if needs else
               ["\u2705 Nothing needs you. Jobs OK (24h)."])
+    # Owner 2026-12-05: "separate operational alerts from owner setup actions". The block above is for what is
+    # failing or due. What only the owner can do to open a new capability (a broker sign-in, a vendor message) is
+    # counted on its own line, so "nothing needs you" is never read as "nothing is waiting on you".
+    try:
+        from sgt.ops import books_page
+
+        setup = books_page.setup_line()
+    except Exception:  # noqa: BLE001 - an information line: its failure is logged and never stops the report
+        logging.getLogger(__name__).exception("owner setup line unavailable")
+        setup = None
+    if setup:
+        lines.append(f"\U0001F527 {setup}")
     try:                                        # owner 2026-11-24: texted estimate against settled result, named
         revised = revision_lines(db, day, marks)
     except Exception:  # noqa: BLE001 - a reporting block: its failure is said, never silent, and stops nothing else
