@@ -19,6 +19,8 @@ RUN pip install --no-cache-dir -r /app/requirements.lock
 COPY src /app/src
 COPY scripts /app/scripts
 COPY config/models /app/config/models
+# 2026-12-05: the owner-setup list the Books page and the nightly report read (sgt.ops.books_page.SETUP)
+COPY config/owner_setup.json /app/config/owner_setup.json
 COPY docs/PLAYBOOK.md /app/docs/PLAYBOOK.md
 COPY deploy/fly/crontab deploy/fly/entrypoint.sh /app/deploy/
 RUN chmod +x /app/deploy/entrypoint.sh

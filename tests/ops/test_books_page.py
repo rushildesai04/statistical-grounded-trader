@@ -64,3 +64,13 @@ def test_the_shipped_setup_list_reads_and_names_no_credential_or_account():
     text = json.dumps(items).lower()
     for word in ("password", "token", "secret", "account number", "@", "http"):
         assert word not in text, word
+
+
+def test_the_setup_list_is_copied_into_the_runner_image_where_the_code_looks_for_it():
+    """2026-12-05, found before the first deploy: the image copied only config/models, so on the runner the list
+    would have been missing and the page and the report would have shown no setup at all, silently."""
+    root = Path(__file__).resolve().parents[2]
+    docker = (root / "deploy" / "fly" / "Dockerfile").read_text()
+    rel = books_page.SETUP.relative_to(root).as_posix()
+    assert rel == "config/owner_setup.json" and f"COPY {rel} /app/{rel}" in docker
+    assert "COPY src /app/src" in docker and "COPY scripts /app/scripts" in docker      # the page, its template, its script
