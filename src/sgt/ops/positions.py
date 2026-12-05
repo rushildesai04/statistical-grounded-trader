@@ -94,6 +94,9 @@ RELIABLE = [
     "starts 2026-11-23; trades before it show their prices and times only.",
     "No broker record exists: every book here is paper. Shares are not recorded by the daily books (they keep "
     "target weights), so none are shown for them.",
+    "Alert trades: dollars here walk the book in its own settlement order, so a book's trades add up to its value. "
+    "The Fade Tape cards size each trade on the book's value before its day. The two agree to a few dollars, except "
+    "on a day with a trade that was settled or restated later (largest day so far: about $43, on 2026-11-05).",
 ]
 
 
@@ -285,6 +288,8 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
                   (1 if e["side"] == "long" else -1) * (e["last_px"] / e["entry"] - 1)
                   if e["status"] == "open" and e["entry"] and e["last_px"] else None),
               "sessions": e["sessions"], "policy": policy, "cost": DAILY_COST, "flags": [], "last_decision": None,
+              "waiting_note": (f"fills at the {e['entry_session']} " + ("open" if e["changes"][0]["at"] == "open" else "close")
+                               if e["status"] == "scheduled" else None),
               "provenance": [f"order ids {', '.join(str(i) for c in e['changes'] for i in c['order_ids'])}",
                              f"first order written {e['decided_at']}",
                              "prices: the official closes the book filled at"
@@ -356,7 +361,11 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
         if settled:
             v += usd
             day[r["session"]] = day.get(r["session"], 0.0) + usd
-        status = {"settled": "closed", "est_closed": "closed", "void": "void"}.get(r["status"], "open")
+        # ask / pending: the alert has a row and no entry yet. That is not a position: shown as waiting, no dollars.
+        status = {"settled": "closed", "est_closed": "closed", "void": "void", "ask": "waiting",
+                  "pending": "waiting"}.get(r["status"], "open")
+        if status == "waiting":
+            usd = None
         opened = _dt(r.get("entry_ts") if settled else est_at) or _dt(est_at)
         closed = _dt(r.get("exit_ts") or r.get("est_exit_at")) if status == "closed" else None
         entry_px = r.get("entry") if settled else r.get("est_entry")
@@ -365,7 +374,7 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
               "kind_short": _kind(instrument), "policy_short": _short(policy),
               "status": status, "opened": r["session"], "opened_at": _iso(opened), "closed": r["session"] if closed else None,
               "closed_at": _iso(closed), "entry_px": entry_px, "exit_px": exit_px, "weight_first": w, "weight": w,
-              "alloc": w * base if status == "open" else None,
+              "alloc": w * base if status == "open" else None,      # an estimate's base: the value after the settled trades
               "mark_px": r.get("est_last") if status == "open" else None,
               "mark_at": _iso(now) if status == "open" and r.get("est_last") else None,
               "result": usd, "result_kind": "realized (official)" if settled else "live estimate" if usd is not None
@@ -373,12 +382,16 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
               "sessions": 0, "policy": policy, "cost": cost, "flags": [], "last_decision": None,
               "live": {"entry": r.get("est_entry"), "entry_at": _iso(_dt(est_at)), "exit": r.get("est_exit"),
                        "exit_at": _iso(_dt(r.get("est_exit_at")))},
+              "waiting_note": "waiting for its entry (an approval, or a first price)" if status == "waiting" else None,
               "provenance": [f"{table} row {r['id']}"] + [f"{k}: {r[k]}" for k in (
                   "alert_type", "kind", "rules", "entry_rule", "calc", "via", "exit_reason") if k in have and r.get(k)]}
         if r["status"] == "est_closed":
             ep["flags"].append({"k": "estimate", "t": "closed live; the official replay has not settled it yet"})
         if status == "open":
-            ep["flags"].append({"k": "estimate", "t": "open: marked at the last live print the book saw"})
+            ep["flags"].append({"k": "estimate", "t": "open: marked at the last live print the book saw; dollars are "
+                                "on the book's value as of its last settled trade"})
+        if status == "waiting":
+            ep["flags"].append({"k": "waiting", "t": "not entered yet: no price and no dollars"})
         if r["status"] == "void":
             ep["flags"].append({"k": "void", "t": str(r.get("reason") or "no trade was possible on the official bars")})
         why = r.get("exit_reason") or (r.get("reason") if key != "long" else None)
@@ -390,7 +403,11 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
                   "reversal": False, "source": r.get("alert_type") or r.get("kind"), "label": None,
                   "orders": [r["id"]], "decided": _iso(_dt(r.get("posted_at") or r.get("created_at")))}
         kind = "settled (official bars)" if settled else "live estimate"
-        if r["status"] != "void":
+        if status == "waiting":
+            evs.append({**common, "id": f"{ep['id']}:0", "ts": None, "kind": "open", "w_from": 0.0, "w_to":
+                        (w if side == "long" else -w), "usd": None, "price": None, "price_kind": "not entered yet",
+                        "cost": None, "result": None, "status": "waiting"})
+        elif r["status"] != "void":
             evs.append({**common, "id": f"{ep['id']}:0", "ts": ep["opened_at"], "kind": "open", "w_from": 0.0, "w_to":
                         (w if side == "long" else -w), "usd": w * base, "price": entry_px, "price_kind": kind,
                         "cost": None, "result": None, "status": "filled" if settled else "estimate"})

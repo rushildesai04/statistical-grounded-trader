@@ -176,6 +176,7 @@ def test_an_order_waiting_for_its_fill_and_a_refused_order_are_never_shown_as_ch
         ("AAPL", "open", None, None, None, "not filled yet"), ("MSFT", "close", None, None, None, "not filled yet")]
     aapl = by(got["episodes"], symbol="AAPL")[0]
     assert aapl["status"] == "waiting" and aapl["result"] is None and aapl["entry_px"] is None and aapl["alloc"] is None
+    assert aapl["waiting_note"] == "fills at the 2026-11-20 close" and msft["waiting_note"] is None
     (void,) = by(got["events"], status="void")
     assert (void["symbol"], void["kind"], void["ep"], void["price"]) == ("META", "void", None, None)
     assert by(got["episodes"], symbol="META") == []                                        # a refused order held nothing
@@ -212,6 +213,7 @@ def test_alert_trades_are_an_open_and_a_close_each_with_the_books_own_dollars_an
     fade_row(db, 1, "AAA", "2026-11-17", "settled", 10.0, 9.0, 0.091, est=(10.1, 9.2), settled_at="2026-11-18T01:40:00+00:00")
     fade_row(db, 2, "BBB", "2026-11-18", "settled", 5.0, 6.0, -0.209, est=(5.0, 5.9), settled_at="2026-11-19T01:40:00+00:00")
     fade_row(db, 3, "CCC", "2026-11-19", "est_closed", None, None, None, est=(4.0, 3.8))
+    fade_row(db, 4, "EEE", "2026-11-19", "pending", None, None, None)                     # alerted, no entry yet
     db.decide("short", 2, "BBB", "pending", "open", "entered")
     with db.tx() as c:
         c.execute("INSERT INTO long_trades(id, fade_id, symbol, session, kind, status, weight, entry_ts, est_entry, est_exit, "
@@ -230,6 +232,10 @@ def test_alert_trades_are_an_open_and_a_close_each_with_the_books_own_dollars_an
     assert a["live"]["entry"] == 10.1 and a["live"]["exit"] == 9.2                         # the estimate, shown beside
     assert c3["result_kind"] == "live estimate" and [x["k"] for x in c3["flags"]] == ["estimate"] and c3["status"] == "closed"
     assert [e["status"] for e in by(got["events"], ep="fade:3")] == ["estimate", "estimate"]
+    wait = eps["fade:4"]                                   # review 2026-12-05: not a held position with blank numbers
+    assert wait["status"] == "waiting" and wait["result"] is None and wait["alloc"] is None and wait["entry_px"] is None
+    assert [(e["status"], e["price"], e["usd"]) for e in by(got["events"], ep="fade:4")] == [("waiting", None, None)]
+    assert wait["waiting_note"].startswith("waiting for its entry") and [x["k"] for x in wait["flags"]] == ["waiting"]
     assert [(e["kind"], e["price"], e["price_kind"]) for e in sorted(by(got["events"], ep="fade:1"), key=lambda e: e["id"])] == [
         ("open", 10.0, "settled (official bars)"), ("close", 9.0, "settled (official bars); 60 min")]
     assert b["timeline"] and b["timeline"][0]["text"] == "pending -> open: entered" and a["timeline"] == []

@@ -275,7 +275,7 @@ function renderPositions() {
     td(tr, "Symbol").append(el("b", null, e.symbol));
     const d = td(tr, "Direction", e.side); d.append(el("span", "sub", e.kind_short || ""));
     const a = td(tr, "Allocation", e.status === "waiting" ? wt(e.weight_first) : pct(Math.abs(e.weight), 1), "r"); a.append(el("span", "sub", e.status === "waiting" ? "ordered" : usd(e.alloc)));
-    const en = td(tr, "Entry", e.status === "waiting" ? "not filled yet" : px(e.entry_px), "nw"); en.append(el("span", "sub", e.status === "waiting" ? "fills at the " + e.opened + " close" : when(e.opened_at) + " ET"));
+    const en = td(tr, "Entry", e.status === "waiting" ? "not filled yet" : px(e.entry_px), "nw"); en.append(el("span", "sub", e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET"));
     const m = td(tr, "Latest mark", px(e.mark_px), "nw"); m.append(el("span", "sub", e.mark_at ? when(e.mark_at) + " ET" : "none yet"));
     const r = td(tr, "Result so far", usd(e.result, true), "r " + cls(e.result)); r.append(el("span", "sub", num(e.gross) ? "price move " + pct(e.gross, 2) : e.result_kind));
     const s = td(tr, "Status"); const fl = el("div", "flags"); fl.append(badge(e.status === "waiting" ? "waiting" : "open", e.status === "waiting" ? "flag" : "open"));
@@ -371,7 +371,7 @@ function renderDetail(id) {
   (e.flags || []).forEach(f => fl.append(badge(f.k + ": " + f.t, "flag")));
   const k = $("d-facts"); k.replaceChildren();
   fact(k, "Instrument", e.instrument);
-  fact(k, "Original entry", e.status === "waiting" ? "ordered; fills at the " + e.opened + " close" : px(e.entry_px) + " · " + when(e.opened_at) + " ET · " + wt(e.side === "short" ? -Math.abs(e.weight_first) : Math.abs(e.weight_first)));
+  fact(k, "Original entry", e.status === "waiting" ? "ordered; " + (e.waiting_note || "waiting") : px(e.entry_px) + " · " + when(e.opened_at) + " ET · " + wt(e.side === "short" ? -Math.abs(e.weight_first) : Math.abs(e.weight_first)));
   if (e.status === "open") { fact(k, "Weight now", pct(Math.abs(e.weight), 1) + " · " + usd(e.alloc)); fact(k, "Latest mark", px(e.mark_px) + (e.mark_at ? " · " + when(e.mark_at) + " ET" : "")); }
   if (e.status === "closed") fact(k, "Final close", px(e.exit_px) + " · " + when(e.closed_at) + " ET");
   fact(k, e.status === "closed" ? "Realized result" : "Unrealized result", num(e.result) ? usd(e.result, true) + " (" + e.result_kind + ")" : e.result_kind);
