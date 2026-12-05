@@ -286,6 +286,75 @@ def test_the_command_shows_real_state_one_checklist_and_never_prints_a_stored_se
         bs.main(["connect", "etrade"], store=store, say=out.append)
 
 
+def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failure_never_stops_the_others(tmp_path, monkeypatch):
+    """Owner 2026-12-05: one streamlined flow for all three. It offers each step; it opens, asks and stores nothing
+    unless the owner types "y"; a broker that fails is said and the pass goes on."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import broker_setup as bs
+
+    monkeypatch.chdir(tmp_path)
+    out, asked, opened, hidden = [], [], [], []
+    store = MemorySecrets()
+    kw = dict(store=store, say=out.append, ask=lambda q: hidden.append(q) or "", open_browser=opened.append)
+    assert bs.main(["setup"], confirm=lambda q: asked.append(q) or "n", **kw) == 1
+    text = "\n".join(out)
+    assert len(asked) == 3 and opened == [] and hidden == [] and store.values == {}       # offered; nothing done
+    assert text.count("left as it is. NEXT:") == 3 and "Your checklist:" in text and "  3. robinhood:" in text
+    assert [ln for ln in out if ln.startswith("\n--- ")] == [
+        "\n--- SCHWAB: needs app credentials (no developer app is stored)",
+        "\n--- WEBULL: needs app credentials (no app key is stored)",
+        "\n--- ROBINHOOD: needs authorization (no sign-in is stored)"]
+    # yes to all: the first broker blows up, the second and third are still tried
+    tried = []
+
+    def connect(broker, *a, **k):
+        tried.append(broker)
+        if broker == "schwab":
+            raise RuntimeError("K" * 40)                                                   # a message that must not print
+        return False, None
+    monkeypatch.setattr(bs, "do_connect", connect)
+    out.clear()
+    assert bs.main(["setup"], confirm=lambda q: "Y", **kw) == 1
+    text = "\n".join(out)
+    assert tried == ["schwab", "webull", "robinhood"] and "K" * 40 not in text
+    assert "schwab: stopped (RuntimeError); nothing was stored for it in this step. The others continue." in text
+    # a connected broker is checked read-only, never signed in again
+    checked = []
+    store.put("robinhood_refresh_token", "R" * 40)
+    monkeypatch.setattr(bs, "do_verify", lambda b, *a, **k: checked.append(b) or bs.Status(b, core.CONNECTED, "live", "ok", ""))
+    out.clear()
+    tried.clear()
+    assert bs.main(["setup"], confirm=lambda q: "n", **kw) == 1
+    assert checked == ["robinhood"] and tried == [] and "R" * 40 not in "\n".join(out)
+
+
+def test_preflight_sends_no_credential_and_says_what_it_did_not_check(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import broker_setup as bs
+
+    monkeypatch.chdir(tmp_path)
+    server = Robinhood()
+    wire = wire_for(server)                                # built before the name is replaced
+    monkeypatch.setattr(bs.robinhood, "Wire", lambda: wire)
+    out: list[str] = []
+    assert bs.main(["preflight"], store=MemorySecrets(), say=out.append) == 0
+    text = "\n".join(out)
+    assert "robinhood  published sign-in metadata served" in text and "Not checked: whether your account may register" in text
+    assert "schwab     not checked" in text and "webull     not checked" in text
+    assert [m for m, u, b in server.seen] == ["GET"] and all("authorization" not in str(b).lower() for m, u, b in server.seen)
+
+    class Down:
+        def discover(self):
+            raise OSError("no network")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(bs.robinhood, "Wire", Down)
+    out.clear()
+    assert bs.main(["preflight"], store=MemorySecrets(), say=out.append) == 1
+    assert "robinhood  NOT usable now: the request failed (OSError)" in "\n".join(out)
+
+
 # --- isolation: no book, study or report can be changed by a connection -------------------------------------------------
 
 def test_nothing_in_the_trading_path_imports_the_connection_package_and_it_has_no_order_call():

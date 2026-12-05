@@ -5,6 +5,10 @@ One command: `python scripts/broker_setup.py` (status and your checklist), then 
 at hidden prompts in your own terminal and kept in the Mac's keychain. Passwords, two-factor codes and consent are
 entered only on the broker's own page or app. Never paste a key, a code or a token into a chat.
 
+## The one flow
+
+`python scripts/broker_setup.py setup` walks Schwab, Webull, Robinhood in order. It checks a connected broker (read-only), offers the next step of one that can move forward now and does it only on a typed `y`, and leaves one that waits on the broker's approval with its next step. A broker that fails never stops the others. It ends with the one checklist. `python scripts/broker_setup.py preflight` is what can be checked before any key exists: Robinhood's published sign-in metadata (observed served and usable 2026-12-05 11:19 ET); Schwab and Webull cannot be checked without your app key, and no made-up key is sent.
+
 ## What each broker officially offers (checked 2026-12-04)
 
 | | Schwab | Webull | Robinhood |
