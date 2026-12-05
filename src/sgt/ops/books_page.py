@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 
-from sgt.ops import positions
+from sgt.ops import positions, theme
 from sgt.ops.charts import DOC_HEAD, finite
 from sgt.ops.store import OpsStore
 
@@ -34,14 +35,30 @@ def setup_items(path: Path = SETUP) -> list[dict]:
         for it in items[:MAX_SETUP_ITEMS]:
             if it.get("done"):
                 continue
+            link = str(it.get("link") or "")
             out.append({"id": str(it["id"])[:40], "title": str(it["title"])[:80], "action": str(it["action"])[:MAX_TEXT],
-                        "since": str(it.get("since") or "")[:10]})
+                        "since": str(it.get("since") or "")[:10],
+                        # a broker item carries the state as last recorded here (the runner cannot see the Mac's
+                        # keychain) and the broker's own official page; only an https link to a listed host is kept
+                        "kind": "broker" if it.get("kind") == "broker" else "action",
+                        "state": str(it.get("state") or "")[:120],
+                        "link": link if _official(link) else ""})
         return out
     except FileNotFoundError:
         return []
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         log.warning("owner setup list %s unreadable", path)
         return []
+
+
+OFFICIAL_HOSTS = ("developer.schwab.com", "www.webull.com", "developer.webull.com", "robinhood.com", "alpaca.markets")
+
+
+def _official(link: str) -> bool:
+    """True for an https link whose host is one of the listed official sites (a setup file can never put another
+    address, a script address or the site's own secret path on the page)."""
+    m = re.fullmatch(r"https://([a-z0-9.-]+)(/[A-Za-z0-9._~/-]*)?", link)
+    return bool(m) and m.group(1) in OFFICIAL_HOSTS
 
 
 def setup_line(path: Path = SETUP) -> str | None:
@@ -55,7 +72,7 @@ def setup_line(path: Path = SETUP) -> str | None:
 
 def render(data: dict) -> str:
     payload = json.dumps(finite(data), allow_nan=False).replace("<", "\\u003c")   # untrusted text can never end the script
-    return DOC_HEAD + TEMPLATE.read_text().replace("/*BOOKS*/null", payload, 1)
+    return DOC_HEAD + theme.apply(TEMPLATE.read_text()).replace("/*BOOKS*/null", payload, 1)   # theme first
 
 
 def build(db: OpsStore, now: datetime, root: Path | None = None) -> str:

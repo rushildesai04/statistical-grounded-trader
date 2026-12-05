@@ -18,7 +18,9 @@ MAX_BYTES = 8 * 1024 * 1024
 def render(replays: list[dict], generated: datetime) -> str:
     data = {"generated": stamp(generated), "replays": replays[:MAX_REPLAYS]}
     payload = json.dumps(finite(data), allow_nan=False).replace("<", "\\u003c")   # untrusted text cannot end the script
-    page = DOC_HEAD + TEMPLATE.read_text().replace("/*LAB*/null", payload, 1)
+    from sgt.ops import theme            # presentation only: the shared design system
+
+    page = DOC_HEAD + theme.apply(TEMPLATE.read_text()).replace("/*LAB*/null", payload, 1)
     if len(page.encode()) > MAX_BYTES:
         raise ValueError("lab page too large: fewer replays")
     return page

@@ -159,6 +159,14 @@ def holdings(h: dict[str, float]) -> str:
 # running untouched for their evidence); the ETF books are yardsticks. Both are shown, on their own line, not added.
 TRADING, MEASURE, YARD = "long calls", "model tests", "yardsticks"
 NOT_COUNTED = {MEASURE: "measurement only", YARD: "yardsticks"}
+# 2026-12-05 (owner: "verify the turn-of-month book's classification against its specification and show its headline
+# contribution explicitly; do not reclassify it"). By its specification it is a trading book: the rule passed its
+# pre-registered test (prereg_anomalies_2026-10-31, A3), the pilot design lists it as a strategy that trades
+# (docs/research/live_pilot_schwab_2026-11-05.md) and the owner's word of 2026-11-09 is that tested books trade
+# automatically. So it stays IN the headline, as it always was. What changes is the label: its dollars were shown
+# under "books" in the headline's split line; they now carry the book's own name. Its paper size is 100% of a
+# $100,000 book (the pilot's real size is $2,000), which is why its days are large beside the other books'.
+TOM = "turn-of-month SPY"
 
 
 def group(strategy: str) -> str:
@@ -167,6 +175,8 @@ def group(strategy: str) -> str:
         return YARD
     if strategy == "megacap_long":
         return TRADING
+    if strategy == "tom":
+        return TOM
     return MEASURE if strategy.startswith("megacap") else "books"
 
 

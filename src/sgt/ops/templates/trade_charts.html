@@ -1,26 +1,11 @@
 <title>SGT Fade Tape</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700;800&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<!--SGT-FONTS-->
 <style>
 /* Layout: an agent's trading desk. Brand bar, a moving tape of the day's fades, the day's numbers and P&L curve,
    then one card per trade (verdict line over its 1-minute chart). Cobalt is the agent's colour; green/red/amber
    are reserved for results and alerts. */
-:root {
-  --bg: #eef1f5; --panel: #ffffff; --ink: #141a24; --muted: #5d6878; --rule: #d8dee7; --grid: #edf0f4;
-  --accent: #3346d3; --accent-soft: #3346d31a; --ema9: #0e8fa8; --ema21: #b4579a; --up: #12875a; --down: #cf3b2f; --alert: #c98500;
-  --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
-  --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
-  --accent: #8a9bff; --accent-soft: #8a9bff1f; --ema9: #4cc6dc; --ema21: #e08ccb; --up: #34c486; --down: #ff6a5c; --alert: #f0b43a; color-scheme: dark } }
-:root[data-theme="dark"] {
-  --bg: #0b0f16; --panel: #121821; --ink: #e7ecf3; --muted: #8d99ab; --rule: #222b38; --grid: #18202b;
-  --accent: #8a9bff; --accent-soft: #8a9bff1f; --ema9: #4cc6dc; --ema21: #e08ccb; --up: #34c486; --down: #ff6a5c; --alert: #f0b43a; color-scheme: dark }
-body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.45; }
+/*SGT-TOKENS*/
 .wrap { max-width: 1160px; margin: 0 auto; padding-block: 18px 40px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   display: grid; gap: 20px; }
@@ -307,17 +292,21 @@ footer b { color: var(--ink); font-weight: 600; }
   .mark path, .curve .line { stroke-dashoffset: 0; } .curve .area { opacity: 1; }
   .tape { overflow-x: auto; }
 }
+/*SGT-POLISH*/
 </style>
+<script>/*SGT-THEME-EARLY*/</script>
 
 <div class="wrap">
   <div class="brand">
     <svg class="mark" viewBox="0 0 42 42" aria-hidden="true">
+      <defs><linearGradient id="sgt-signal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6f86ff"/><stop offset="1" stop-color="#2fd6e6"/></linearGradient></defs>
       <rect width="42" height="42" rx="10"></rect>
       <path pathLength="1" d="M8 30 L15 24 L19 26 L24 11 L28 22 L34 31"></path>
       <circle cx="24" cy="11" r="2.4"></circle>
     </svg>
     <div class="who"><b>Rushil's Agent</b><span>SGT · statistically grounded trader</span></div>
     <div class="status"><span class="dot"></span><span id="generated">paper book</span></div>
+    <button type="button" id="theme-toggle" class="tbtn">Light</button>
   </div>
 
   <nav class="tabs" role="tablist" aria-label="Views" id="tabs" hidden>
@@ -481,6 +470,7 @@ footer b { color: var(--ink); font-weight: 600; }
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 const DATA = /*TRADES*/null;
+/*SGT-THEME-JS*/
 const charts = [];
 let NEWEST = null;                             // newest day on the page (alert + book days); used for group B below
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -502,11 +492,9 @@ const KIND = {volume_increasing: "volume rising", volume_spike: "volume spike", 
   price_level: "price level", resumed: "halt resumed", news: "news"};
 
 function countUp(node, to, fmt) {
-  if (calm || !isFinite(to)) { node.textContent = fmt(to); return; }
-  const t0 = performance.now(), dur = 900;
-  const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
-    node.textContent = fmt(to * e); if (k < 1) requestAnimationFrame(step); else node.textContent = fmt(to); };
-  requestAnimationFrame(step);
+  // 2026-12-05 (owner: "no flashing or shifting financial values"): the figure is written once, final. It used to
+  // count up from zero for 0.9 s, so a glance in the first second read a wrong amount.
+  node.textContent = fmt(to);
 }
 
 function theme() {
@@ -694,6 +682,7 @@ function card(t, i) {
     // 2026-12-02: an exit booked afterwards by the official-tape check says so: when it was seen, and that the price
     // is the rule's assumption (text only: fact() sets textContent)
     if (t.exit_note) fact("live exit, seen late", t.exit_note);
+    if (t.book_note) fact("dollars", t.book_note);            // 2026-12-05: a trade the book booked later than its day
     // 2026-11-24: the live paper path's own prices and result stay on a settled card (two records of one trade)
     const lp = v => "$" + (v < 5 ? v.toFixed(4).replace(/0{1,2}$/, "") : v.toFixed(2));
     if (t.live && t.live.ret != null) fact("live estimate", (t.live.entry != null ? lp(t.live.entry) : "–") + " → "
@@ -1582,7 +1571,8 @@ function boot() {
   });
   learning();
   ovBoot();                                         // below the fade content, on the Fade trades tab (owner 2026-11-13)
-  document.getElementById("generated").textContent = "Paper book · updated " + DATA.generated;
+  sgtStamp(document.getElementById("generated"), "Paper book · snapshot built ", DATA.generated, DATA.asof);
+  sgtTheme();
   // Day picker (owner 2026-11-14): alert days plus book-trade days so model-only days are browsable. A book day joins
   // when a trade closed that day, or the day is at/after the last alert day (new opens); older still-open trades surface
   // in group B on the newest day instead of adding an old day. No alert days at all -> every book entry day shows.

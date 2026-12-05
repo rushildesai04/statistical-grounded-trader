@@ -1,0 +1,106 @@
+/* SGT Terminal: the one design system of the site (2026-12-05). Every page gets these two blocks at build time
+   (sgt.ops.theme): TOKENS at the top of its <style>, POLISH at the end. Pages keep their own layout rules and never
+   name a colour, a font or a radius themselves.
+
+   Identity: a quiet trading terminal. Deep ink surfaces in layers, one signal gradient (cobalt to cyan) that belongs
+   to the agent, hairline borders, a restrained glow on what is active. Mint and coral mean a result (up / down) and
+   nothing else; amber means "look at this". Motion explains a change of view; nothing pulses to suggest live data,
+   because every page is a snapshot with its build time on it.                                                    */
+/* ==== TOKENS ==== */
+:root {
+  color-scheme: dark;
+  --bg: #070a11; --bg-2: #0b101a; --panel: #0e1420; --panel-2: #131b2a; --ink: #e9eef7; --muted: #8b97ad;
+  --rule: #1e2839; --grid: #151d2b;
+  --accent: #7b93ff; --accent-2: #2fd6e6; --accent-soft: #7b93ff22; --signal: linear-gradient(135deg, #6f86ff, #2fd6e6);
+  --up: #2fd39a; --down: #ff6f66; --alert: #f2b84b; --violet: #b49cff;
+  --ema9: #4cc6dc; --ema21: #e08ccb; --vwap: #d9b85a; --flag: #b49cff; --struct: #58cfe0;
+  --display: "Space Grotesk", "Barlow Semi Condensed", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --radius: 14px; --radius-s: 9px; --ease: cubic-bezier(.2, .7, .2, 1);
+  --lift: 0 1px 0 #ffffff0a inset, 0 18px 40px -28px #000;
+  --glow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 10px 34px -16px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef1f6; --bg-2: #e7ebf3; --panel: #ffffff; --panel-2: #f7f9fc; --ink: #101623; --muted: #586377;
+  --rule: #d6dce7; --grid: #edf0f5;
+  --accent: #3247d8; --accent-2: #0a8fa8; --accent-soft: #3247d81a; --signal: linear-gradient(135deg, #3247d8, #0a8fa8);
+  --up: #0c8659; --down: #c9362b; --alert: #a86e00; --violet: #6a48c9;
+  --ema9: #0e8fa8; --ema21: #b4579a; --vwap: #8a6d1f; --flag: #6a48c9; --struct: #0b7a8c;
+  --lift: 0 1px 0 #ffffffcc inset, 0 14px 30px -26px #1b2a4a66;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.45;
+  background:
+    radial-gradient(1200px 520px at 12% -8%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%),
+    radial-gradient(900px 460px at 96% -12%, color-mix(in srgb, var(--accent-2) 10%, transparent), transparent 60%),
+    linear-gradient(color-mix(in srgb, var(--grid) 55%, transparent) 1px, transparent 1px) 0 0 / 100% 56px,
+    var(--bg);
+  background-attachment: fixed, fixed, scroll, scroll; -webkit-font-smoothing: antialiased; }
+::selection { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent-2); outline-offset: 2px; border-radius: 6px; }
+/* ==== POLISH ==== */
+/* brand bar: the mark carries the signal gradient; the status pill states the build time and never pulses */
+.brand { gap: 14px; padding-bottom: 2px; }
+.mark { width: 44px; height: 44px; filter: drop-shadow(0 6px 18px color-mix(in srgb, var(--accent) 45%, transparent)); }
+.mark rect { fill: url(#sgt-signal); fill: var(--accent); }
+.mark path { stroke: #fff; } .mark circle { fill: #fff; }
+.who b { font: 700 23px var(--display); letter-spacing: -.01em; }
+.who span { letter-spacing: .16em; }
+.status { border-radius: 999px; background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--rule);
+  box-shadow: var(--lift); color: var(--muted); }
+.dot { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 22%, transparent); }
+.dot::after { content: none; animation: none; }
+.status.old .dot { background: var(--alert); box-shadow: 0 0 0 3px color-mix(in srgb, var(--alert) 22%, transparent); }
+.tbtn { font: 500 12px var(--mono); color: var(--muted); background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--rule); border-radius: 999px; padding: 6px 12px; cursor: pointer; transition: color .15s, border-color .15s; }
+.tbtn:hover { color: var(--ink); border-color: var(--accent); }
+/* navigation: one row on every page; the active item wears the signal line */
+.tabs { gap: 2px; border-bottom: 1px solid var(--rule); align-items: stretch; }
+.tabs button, .tabs a { font: 600 14px var(--body); color: var(--muted); background: none; border: 0; text-decoration: none;
+  padding: 10px 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; border-radius: 8px 8px 0 0;
+  transition: color .15s, background .15s; }
+.tabs button:hover, .tabs a:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 8%, transparent); text-decoration: none; }
+.tabs button[aria-selected="true"], .tabs a[aria-current="page"] { color: var(--ink); border-image: var(--signal) 1; border-bottom-width: 2px;
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--accent) 10%, transparent)); }
+.tabs .lablink { margin-left: 0; align-self: auto; font: 600 14px var(--body); color: var(--muted); padding: 10px 14px; }
+.tabs .lablink:first-of-type { margin-left: auto; }
+.tabs .lablink + .lablink { margin-left: 0; }
+/* headings */
+h1 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; }
+h1 em { background: var(--signal); -webkit-background-clip: text; background-clip: text; color: transparent; }
+h2 { font-family: var(--display); letter-spacing: -.01em; }
+.lede { color: var(--muted); }
+/* surfaces: every panel is the same layered card */
+.tile, .curve, .card, .learn, .ov-sec, .sec, .panel, .box, .jn-card, .mt-card {
+  background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--rule); border-radius: var(--radius);
+  box-shadow: var(--lift); }
+.card { transition: border-color .2s var(--ease), transform .2s var(--ease), box-shadow .2s var(--ease); }
+.card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--rule)); transform: translateY(-2px); box-shadow: var(--glow); }
+.card::before { width: 3px; background: var(--state, var(--rule)); }
+.tape { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border-block: 1px solid var(--rule); }
+.label, .group, .ov-group, .models-sub { letter-spacing: .14em; }
+.big { font-family: var(--display); font-weight: 700; letter-spacing: -.01em; }
+.days button, .btn, .jn-bar button, .jn-tabs button { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--rule);
+  color: var(--ink); transition: border-color .15s, color .15s, background .15s, box-shadow .15s; }
+.days button:hover, .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
+.days button[aria-pressed="true"] { background: var(--signal); border-color: transparent; color: #06101c; font-weight: 600; box-shadow: var(--glow); }
+input, select, textarea { color: var(--ink); background: var(--bg-2); border: 1px solid var(--rule); border-radius: var(--radius-s); }
+input:hover, select:hover, textarea:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--rule)); }
+table th { color: var(--muted); border-bottom-color: var(--rule); }
+table td { border-bottom-color: var(--grid); }
+.pill, .ov-badge, .badge, .chip { border-radius: 999px; }
+.curve .line { stroke: var(--accent); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 55%, transparent)); }
+.ring .fill { stroke: var(--accent-2); }
+.meter i { background: var(--signal); }
+.links a, .lablink, .learn-table td a { color: var(--accent); }
+/* entrances are short and never hide a number: a card starts almost fully visible */
+@keyframes rise { from { opacity: .88; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .card:hover { transform: none; }
+}

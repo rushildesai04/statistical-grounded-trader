@@ -476,6 +476,23 @@ def test_a_flat_book_says_flat_not_no_close_yet(db):
     assert digest.model_books(db, DAY)[0][1].startswith(f"\u26AA {bold('megacap')} $0 today, {italic('flat')} since")
 
 
+def test_the_turn_of_month_book_stays_in_the_headline_and_is_named_in_it(db):
+    """Owner 2026-12-05: verify its classification against its specification (a tested rule that trades: counted, as it
+    always was) and show its contribution explicitly (it was added under the word "books")."""
+    nav_row(db, "tom", DAY.isoformat(), 100_581.27, 631.27 / 99_950.0, {"SPY": 1.0})
+    nav_row(db, "megacap_long", DAY.isoformat(), 100_400, 0.004, {"JPM": .25})
+    nav_row(db, "etf:B_6040", DAY.isoformat(), 99_700, -0.003, {"SPY": .6, "IEF": .4})
+    assert digest.group("tom") == digest.TOM == "turn-of-month SPY" and digest.TOM not in digest.NOT_COUNTED
+    lines, total = digest.model_books(db, DAY)
+    assert total[digest.TOM] == pytest.approx(631.27) and "books" not in total
+    assert lines.index(italic("yardsticks, not in the total:")) == 2                 # after the two counted books
+    text = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
+    head = text.split("\n\n")[0]
+    long_usd = 100_400 - 100_400 / 1.004
+    assert f"{bold(digest.usd(631.27 + long_usd))} today" in head                    # counted in the headline
+    assert "turn-of-month SPY +$631" in head and "long calls +$400" in head and "books +" not in head
+
+
 def test_headline_counts_trading_books_only(db):
     """Owner 2026-11-14: Friday 11-13 read -$1,164 with -$679 of yardsticks and -$701 of model tests in it."""
     nav_row(db, "megacap_long", DAY.isoformat(), 100_400, 0.004, {"JPM": .25})

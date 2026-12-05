@@ -135,8 +135,12 @@ def size_usd(t: dict, db: OpsStore | None) -> float:
     return (t.get("weight") or fade.WEIGHT) * base
 
 
-def dollars(t: dict, db: OpsStore | None) -> float | None:
-    """Paper $ result: the trade's share of the book value before its day (official net where settled)."""
+def dollars(t: dict, db: OpsStore | None, booked: dict[int, dict] | None = None) -> float | None:
+    """Paper $ result. A SETTLED trade: the dollars the book booked for it (``positions.booked``: the book's own
+    settlement order; 2026-12-05, so a card, the Books page and the book's value agree to the cent). Not settled
+    yet: the live estimate on the book value before its day, as before."""
+    if booked and t.get("status") == "settled" and t.get("id") in booked:
+        return booked[t["id"]]["usd"]
     ret = t.get("net") if t.get("net") is not None else est_costs.net(
         "short", t.get("symbol"), t.get("est_entry_at"), t.get("est_entry"), t.get("est_exit"))
     if ret is None:
@@ -150,6 +154,13 @@ def build(trades: list[dict], db: OpsStore | None, now: datetime, standalone: bo
     from sgt.ops import score
 
     views, scan_views, cache = [], [], {}
+    try:                                                 # the book's own dollars for settled trades (2026-12-05)
+        from sgt.ops import positions
+        booked_f = positions.booked(db, "fade_trades") if db is not None else {}
+        booked_l = positions.booked(db, "long_trades") if db is not None else {}
+    except Exception:  # noqa: BLE001 - logged; the cards fall back to the day-base figure and the page still builds
+        log.exception("booked dollars unavailable")
+        booked_f, booked_l = {}, {}
     fade_score = score.for_trade("fade", None, db=db)    # one lookup: tested, or the forward record in a guard alarm
     with httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=10) as client:
         for t in long_rows(db):                          # longs first (owner 2026-11-10 option A)
@@ -158,7 +169,9 @@ def build(trades: list[dict], db: OpsStore | None, now: datetime, standalone: bo
                 cache[key] = session_bars(client, *key, now)
             if cache[key].empty:
                 continue
-            v = charts.trade_view(t, cache[key], t["usd"], side="long")
+            late = booked_l.get(t["id"]) if t.get("status") == "settled" else None
+            v = charts.trade_view(t, cache[key], late["usd"] if late else t["usd"], side="long")
+            v["book_note"] = late["note"] if late else None
             v["key"] = f"long:{t['id']}"           # links the chart to its Notes page (journal key)
             v["score"] = score.for_trade("alert_long", t.get("size"))
             views.append(v)
@@ -168,7 +181,8 @@ def build(trades: list[dict], db: OpsStore | None, now: datetime, standalone: bo
                 cache[key] = session_bars(client, *key, now)
             if cache[key].empty:
                 continue
-            v = charts.trade_view(t, cache[key], dollars(t, db))
+            v = charts.trade_view(t, cache[key], dollars(t, db, booked_f))
+            v["book_note"] = (booked_f.get(t.get("id")) or {}).get("note") if t.get("status") == "settled" else None
             v["key"] = f"fade:{t['id']}" if t.get("id") is not None else None
             v["score"] = score.resize(fade_score, size_usd(t, db))
             views.append(v)
