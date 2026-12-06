@@ -545,6 +545,17 @@ def test_a_new_sign_in_that_is_not_accepted_leaves_the_link_that_was_working(sto
     assert no_secret("\n".join(out)) and "B" * 20 not in "\n".join(out)
 
 
+def test_a_link_put_back_with_no_row_of_its_own_is_checked_rather_than_shown_as_the_failed_one(store, tmp_path):
+    good, out = SingleUse(), []
+    assert adopt(good, schwab_bundle(2.0), out) == 0
+    (tmp_path / link_state.STATE).unlink()                               # the state file was lost
+    newer = {**schwab_bundle(1.0), "schwab_refresh_token": "B" * 60}
+    assert adopt(Schwab(token=401), newer, out) == 1 and "the link held before was kept" in out[-1]
+    row = link_state.read()["links"]["schwab"]
+    assert store.get("schwab_login_at") == schwab_bundle(2.0)["schwab_login_at"]
+    assert row["stage"] == core.REFUSED and "B" * 20 not in json.dumps(row)   # asked with the test's refusing server: the kept link's own answer
+
+
 def test_an_outage_during_a_first_hand_over_keeps_nothing_on_the_runner_and_says_what_the_mac_should_do(store):
     out = []
     assert adopt(Schwab(token=503), schwab_bundle(), out) == 1

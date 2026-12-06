@@ -397,10 +397,10 @@ def adopt(store: FileSecrets, broker: str, bundle: object, now: datetime, path: 
                        f"copy); its next check reports again")
         if held is not None:                        # nothing was renewed: put back what was here, and its row
             store._write(broker, held)
-            rows = dict(link_state.read(path).get("links", {}))
-            if isinstance(before, dict):
-                rows[broker] = before
-            write_state(rows, now, path)
+            if isinstance(before, dict):            # its row as it was: a failed hand-over is not that link's failure
+                write_state({**link_state.read(path).get("links", {}), broker: before}, now, path)
+            else:                                   # no row to put back (the state file was lost): check the link itself
+                _checks(store, now, path, broker, clients, None)
         else:
             store.forget(broker)
             _checks(store, now, path, broker, clients, None)
