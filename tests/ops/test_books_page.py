@@ -164,3 +164,13 @@ def test_the_page_shows_what_this_server_holds_of_each_broker_and_a_link_that_ne
     t = (Path(books_page.__file__).parent / "templates" / "books.html").read_text()
     for must in ('id="links-table"', "renderLinks()", "DATA.link_needs", "Order submission from this server is", "head.order_path"):
         assert must in t, must
+
+
+def test_no_table_on_the_books_page_is_forced_wider_than_its_card_and_narrow_navigation_wraps():
+    """Seen on the deployed pages in a real browser, 2026-12-05 19:05 ET: a minimum width on two columns cut the
+    capital table's last columns off at 1440 px; a long status was cut at 390 px; five navigation items on one row
+    squeezed the page links into four-line columns on Fade Tape."""
+    t = (Path(books_page.__file__).parent / "templates" / "books.html").read_text()
+    assert "#cap-table td:nth-child" not in t and "#links-table .badge { white-space: normal; }" in t
+    css = (Path(books_page.__file__).parent / "templates" / "theme.css").read_text()
+    assert "@media (max-width: 720px) { .tabs { flex-wrap: wrap; } .tabs .lablink { white-space: nowrap; }" in css

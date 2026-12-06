@@ -27,7 +27,9 @@ h3 { margin: 6px 0 0; font: 600 12px var(--mono); letter-spacing: .14em; text-tr
 .callout { margin: 0; padding: 10px 13px; border: 1px solid var(--rule); border-left: 3px solid var(--alert); border-radius: var(--radius-s);
   background: var(--bg-2); font: 400 13px var(--body); color: var(--ink); overflow-wrap: anywhere; }
 .hl td .pc { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
-@media (min-width: 761px) { #cap-table td:nth-child(7) { min-width: 250px; } #cap-table td:nth-child(1) { min-width: 190px; } }
+/* 2026-12-05, seen on the deployed page: a minimum width on two columns pushed the table past its card at 1440 px and
+   cut the last columns off. The cells wrap instead; a status in the links table may wrap too (it was cut on a phone). */
+#links-table .badge { white-space: normal; }
 .warn { border-color: color-mix(in srgb, var(--alert) 55%, var(--rule)); }
 .warn h2 { color: var(--alert); }
 .num { font: 600 15px var(--mono); font-variant-numeric: tabular-nums; }
