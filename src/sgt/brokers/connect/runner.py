@@ -8,11 +8,27 @@ two-factor code or a consent is ever entered). ``broker_setup.py handover <broke
 runner over the encrypted ``fly ssh`` session, on standard input (never a command-line argument, never a Fly secret,
 so nothing is written to a release, a log or the process list and the machine is not restarted). On the runner,
 ``broker_runner.py adopt`` checks the bundle and writes it to one file per broker under ``$SGT_SECRET_STORE_DIR``
-(directory 0700, file 0600, on the machine's encrypted volume). ONE scheduled job (``broker_runner.py check``) is the
-only thing that ever uses those files: it verifies each link with read-only requests, which also renews what must be
-renewed (Schwab's access token; Webull's 15-day idle clock; a rotated refresh token is stored before it is used), and
-writes what it found to ``reports/brokers/runner_link.json`` with no secret in it. The site and the nightly report
-read that file. After a hand-over the Mac forgets its own copy of the renewable sign-in: one holder, one writer.
+(directory 0700, file 0600, on the machine's encrypted volume). ONE function (``run``, behind ``broker_runner.py
+check``) is the only thing that ever uses those files, one process at a time under one lock: it verifies each link
+with read-only requests, which also renews what must be renewed (Schwab's access token; Webull's 15-day idle clock; a
+rotated refresh token is stored before it is used), and writes what it found to ``reports/brokers/runner_link.json``
+with no secret in it. The site and the nightly report read that file. After a hand-over the Mac forgets its own copy
+of the renewable sign-in: one holder, one writer.
+
+What the times are (owner 2026-12-06: "distinguish access-token expiry, refresh-token expiry, and mandatory browser
+reauthorization"; "do not characterize the twice-daily job as proof of continuous connectivity"):
+- Schwab's ACCESS token lasts about 30 minutes and is never stored. So every read, at any hour, renews first; the
+  renewal is the one above, under the lock. A read between the two scheduled checks is ``broker_runner.py check
+  schwab`` (the same function), not a second way in.
+- Schwab's REFRESH token is what the link file holds. It ends 7 days after the browser sign-in, renewed or not
+  (``schwab_login_at`` is never moved by a renewal). Whether Schwab issues a new one at each renewal is not verified
+  on Schwab's own pages; the code is safe either way (it stores whatever comes back before using it, and never sends
+  a copy that may have been replaced).
+- The BROWSER sign-in every 7 days is the owner's, on the Mac, and nothing here can stand in for it.
+- Webull has no refresh call: the token works while it is used at least every 15 days, and a new one needs the
+  owner's approval in the Webull App.
+- The scheduled check runs at 08:20 and 18:20 ET. Each is one moment: a link that verified then is not known to
+  work an hour later until something reads again.
 
 Isolation from the order path. The files here are a store of their own. The order-capable code (``sgt.pilot``, off
 unless ``SGT_PILOT_SCHWAB=1``) reads Schwab's credentials from the environment and from ``schwab_token.json``; a
@@ -25,8 +41,9 @@ What each broker supports, as read on its own pages on 2026-12-05 (``SUPPORT``):
   is built). Where an individual's tokens may be stored is NOT verified: Schwab's developer portal refuses automated
   reading. The hand-over therefore asks the owner to confirm they read their app's terms.
 - Webull: its FAQ says of the token "You can verify it on one machine and use it on another server, or after your IP
-  address changes" and "A token becomes invalid after 15 consecutive days without any API call"; an IP whitelist is
-  for institutional clients only. Of the keys it says: "Do not upload or store your App Key and App Secret on
+  address changes" and "A token becomes invalid after 15 consecutive days without any API call"; "Individual
+  developers do not need to set up an IP whitelist" (the application form still offers optional IP segments: left
+  empty). Of the keys it says: "Do not upload or store your App Key and App Secret on
   third-party platforms or hosted services (for example, QuantConnect or ChatGPT). Run your code on your own computer
   or your own server, and keep the credentials there." Whether a rented cloud machine that runs only the owner's code
   is their "own server" is the owner's reading of their agreement, not this program's: the hand-over shows the
@@ -60,10 +77,12 @@ BROKERS = ("schwab", "webull", "robinhood")
 
 # broker -> (a runner link is built, why / what the broker's own pages say)
 SUPPORT: dict[str, tuple[bool, str]] = {
-    "schwab": (True, "sign-in in your browser every 7 days (Schwab's rule: a program cannot renew it); the runner "
-                     "keeps the sign-in alive in between and reads only"),
+    "schwab": (True, "sign-in in your browser every 7 days (Schwab's rule: a program cannot renew it); in between, "
+                     "every read from the runner renews the 30-minute access token first, one read at a time. Its "
+                     "check runs twice a day: each is one moment, not a standing connection"),
     "webull": (True, "the token is approved once in the Webull App and Webull says it can be used \"on another "
-                     "server\"; it stays valid while it is used at least every 15 days, which the runner's check does"),
+                     "server\"; it stays valid while it is used at least every 15 days, which the runner's twice-daily "
+                     "check does (each check is one moment, not a standing connection)"),
     "robinhood": (False, "Robinhood documents one way in: an AI platform's connector, authenticated on a desktop "
                          "device. An unattended program on a server is not a documented client of that beta, so no "
                          "runner link is built. The Mac check (broker_setup.py verify robinhood) is what exists"),
@@ -99,6 +118,11 @@ HANDED: dict[str, tuple[str, ...]] = {
     "robinhood": (),
 }
 MARK = "{}_runner_handed_at"                        # on the Mac, not a secret: when the link was handed over
+PENDING = "{}_runner_pending_at"                    # on the Mac, not a secret: a hand-over was sent and not yet answered
+# What makes two hand-overs the SAME sign-in. The runner never stores a hand-over of a sign-in it already holds: its
+# own copy may have been renewed since, and the one in the repeat may be spent (owner 2026-12-06).
+SAME: dict[str, tuple[str, ...]] = {"schwab": ("schwab_app_key", "schwab_login_at"),
+                                    "webull": ("webull_app_key", "webull_access_token")}
 
 
 def _broker_of(name: str) -> str | None:
@@ -301,15 +325,99 @@ def write_state(rows: dict[str, dict], now: datetime, path: Path = STATE) -> dic
     return state
 
 
-def run(store: FileSecrets, now: datetime, path: Path = STATE, only: str | None = None,
-        clients: dict[str, Any] | None = None, say: Callable[[str], None] | None = None) -> dict:
-    """The scheduled check: every broker (or ``only``), one after the other, under the lock. Returns the state."""
+def _checks(store: FileSecrets, now: datetime, path: Path, only: str | None, clients: dict[str, Any] | None,
+            say: Callable[[str], None] | None) -> dict:
+    """Check every broker (or ``only``) and write the state. The caller holds the lock."""
     old = link_state.read(path).get("links", {})
     rows = {b: old[b] for b in BROKERS if isinstance(old.get(b), dict)}
-    with locked(store.root.parent):
-        for b in BROKERS:
-            if only in (None, b):
-                rows[b] = check(b, store, now, old.get(b), clients)
-                if say:
-                    say(f"{b}: {rows[b]['stage']}" + (f" ({rows[b]['detail']})" if rows[b].get("detail") else ""))
+    for b in BROKERS:
+        if only in (None, b):
+            rows[b] = check(b, store, now, old.get(b), clients)
+            if say:
+                say(f"{b}: {rows[b]['stage']}" + (f" ({rows[b]['detail']})" if rows[b].get("detail") else ""))
     return write_state(rows, now, path)
+
+
+def run(store: FileSecrets, now: datetime, path: Path = STATE, only: str | None = None,
+        clients: dict[str, Any] | None = None, say: Callable[[str], None] | None = None) -> dict:
+    """The check: every broker (or ``only``), one after the other, under the lock; the state is written before the
+    lock is let go. It is the scheduled job AND the way to read a broker at any other hour (``broker_runner.py check
+    [broker]``): an access token is never stored, so every read renews first, and because every read is this one
+    function under this one lock, a renewed sign-in is always stored before the next read starts. Returns the state."""
+    with locked(store.root.parent):
+        return _checks(store, now, path, only, clients, say)
+
+
+def adopt(store: FileSecrets, broker: str, bundle: object, now: datetime, path: Path = STATE,
+          clients: dict[str, Any] | None = None) -> tuple[int, str]:
+    """Take a hand-over: store it, verify it read-only from this machine, and answer (exit code, one line with no
+    secret). The whole of it runs under the lock, so no check and no other hand-over can come between its steps.
+
+    What is true after each answer (owner 2026-12-06: "if transfer or verification fails, preserve a recoverable
+    valid credential state"):
+    - ``LINKED``: verified from here. The Mac deletes its renewable copy: this machine is the one holder.
+    - ``HELD, not verified``: the broker RENEWED the sign-in for this machine (so the copy the Mac holds may be spent
+      and this one is the only copy known to be current) but the read check did not complete. It is kept, never
+      deleted; the Mac deletes its copy; the next check reports again.
+    - ``NOT linked``: the broker did not accept it, or could not be reached, and nothing was renewed here. The copy
+      sent is deleted, the link held before (if any) is put back exactly, and the Mac keeps its copy.
+    - ``refused``: not a usable hand-over, or older than the sign-in already held. Nothing changes anywhere.
+    A hand-over of the sign-in this machine already holds is never stored (and so never sent to the broker): the copy
+    here may have been renewed since. That makes repeating a hand-over whose answer never arrived safe."""
+    why = check_bundle(broker, bundle)
+    if why:
+        return 1, f"{broker}: refused: {why}; nothing was stored"
+    sent: dict[str, str] = dict(bundle)             # type: ignore[arg-type]
+    with locked(store.root.parent):
+        held = store._read(broker) if store.linked(broker) else None
+        before = link_state.read(path).get("links", {}).get(broker)
+        same = held is not None and all(held.get(n) == sent.get(n) for n in SAME[broker])
+        if held is not None and not same and broker == "schwab":
+            have, new = schwab._when(held.get("schwab_login_at")), schwab._when(sent.get("schwab_login_at"))
+            if have is not None and new is not None and new < have:
+                return 1, (f"{broker}: refused: this machine already holds a newer sign-in than the one sent "
+                           f"(signed in {have:%Y-%m-%d}); nothing changed")
+        if not same:
+            store._write(broker, sent)
+        row = _checks(store, now, path, broker, clients, None)["links"][broker]
+        words = f"{row['stage']}: {row.get('detail') or 'no detail'}"
+        if row["stage"] == CONNECTED:
+            return 0, (f"{broker}: LINKED and verified read-only from this machine"
+                       + (f"; next sign-in due by {row['expires_at'][:16].replace('T', ' ')} UTC" if row.get("expires_at") else "")
+                       + (" (this sign-in was already here; its renewed copy was kept)" if same else ""))
+        if same:
+            if row["stage"] == UNVERIFIED:
+                return 0, (f"{broker}: HELD, not verified: this machine already holds this sign-in and could not verify "
+                           f"it now ({words}). It keeps its copy; its next check reports again")
+            return 1, (f"{broker}: NOT linked: this machine already holds this sign-in and the broker does not accept it "
+                       f"({words}); nothing changed here. Sign in again on the Mac: broker_setup.py connect {broker}")
+        if store._read(broker) != sent:             # a renewal was stored: this copy is the current one
+            return 0, (f"{broker}: HELD, not verified: the broker renewed this sign-in for this machine, but the read "
+                       f"check after it did not complete ({words}). This machine keeps it (it may be the only valid "
+                       f"copy); its next check reports again")
+        if held is not None:                        # nothing was renewed: put back what was here, and its row
+            store._write(broker, held)
+            if isinstance(before, dict):            # its row as it was: a failed hand-over is not that link's failure
+                write_state({**link_state.read(path).get("links", {}), broker: before}, now, path)
+            else:                                   # no row to put back (the state file was lost): check the link itself
+                _checks(store, now, path, broker, clients, None)
+        else:
+            store.forget(broker)
+            _checks(store, now, path, broker, clients, None)
+        kept = "; the link held before was kept" if held is not None else ""
+        if row["stage"] == UNVERIFIED:
+            return 1, (f"{broker}: NOT linked: it could not be verified from this machine ({words}); the copy sent here "
+                       f"was deleted{kept}. The Mac keeps its copy; if the broker refuses that copy at its next use, sign "
+                       f"in again: broker_setup.py connect {broker}")
+        return 1, (f"{broker}: NOT linked: the broker did not accept it from this machine ({words}); the copy sent here "
+                   f"was deleted{kept}")
+
+
+def forget(store: FileSecrets, broker: str, now: datetime, path: Path = STATE) -> tuple[int, str]:
+    """Delete THIS machine's copy of a link. It does not withdraw the authorization at the broker: only the broker's
+    own settings (or the sign-in lapsing) do that."""
+    with locked(store.root.parent):
+        had = store.forget(broker)
+        row = _checks(store, now, path, broker, None, None)["links"][broker]
+    return 0, (f"{broker}: " + ("this machine's copy of the link was deleted" if had else "there was no link")
+               + f"; now {row['stage']}. The authorization at the broker itself is not withdrawn by this")

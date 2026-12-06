@@ -74,6 +74,23 @@ def test_webull_stages_and_the_token_is_stored_only_when_webull_marks_it_normal(
     assert webull.status(MemorySecrets({**KEYS, "webull_access_token": TOKEN, "webull_token_expires": "1797000000000"}), late).stage == core.EXPIRED
 
 
+def test_the_tokens_expiry_is_stored_under_either_name_webull_gives_it():
+    """Webull's FAQ (read 2026-12-06) names the expiry ``expires_at``; its SDK reads ``expires``. With only the first
+    in the answer the date used to be stored empty, so the token's end was never known."""
+    class Renamed(Webull):
+        def __call__(self, request):
+            r = super().__call__(request)
+            if request.url.path in (webull.P_CREATE, webull.P_CHECK) and r.status_code == 200:
+                body = r.json()
+                body["expires_at"] = body.pop("expires")
+                return httpx.Response(200, json=body)
+            return r
+    store = MemorySecrets()
+    typed = ["WK" * 16, "WS" * 16]
+    assert webull.connect(store, ask=lambda p: typed.pop(0), say=lambda t: None, factory=factory_for(Renamed(("PENDING", "NORMAL"))), sleep=no_sleep)
+    assert store.get("webull_token_expires") == "1797000000000" and webull.status(store, NOW).expires_at is not None
+
+
 @pytest.mark.parametrize("statuses,words", [(("PENDING", "EXPIRED"), "was not approved (Webull says: EXPIRED)"),
                                             (("PENDING",), "was not approved (Webull says: PENDING)")])
 def test_a_token_nobody_approved_is_not_stored(statuses, words):

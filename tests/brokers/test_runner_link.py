@@ -247,7 +247,8 @@ def test_adopt_reads_standard_input_stores_verifies_and_never_echoes(store, tmp_
     assert json.loads(out[0])["links"]["schwab"]["stage"] == core.CONNECTED and no_secret(out[0])
     out.clear()
     assert br.main(["revoke", "schwab"], say=out.append, now=NOW, clients={}) == 0
-    assert out == ["broker link: schwab: this machine's copy of the link was deleted; now not linked"] and not store.linked("schwab")
+    assert out == ["broker link: schwab: this machine's copy of the link was deleted; now not linked. The authorization at "
+                   "the broker itself is not withdrawn by this"] and not store.linked("schwab")       # the first name still works
     assert br.main(["revoke", "schwab"], say=out.append, now=NOW, clients={}) == 0 and "there was no link" in out[-1]
 
 
@@ -383,8 +384,8 @@ def test_removing_the_runners_copy_says_it_does_not_end_the_sign_in_at_the_broke
     store = MemorySecrets({**APP, runner.MARK.format("schwab"): NOW.isoformat()})
     call = lambda args, stdin=None: calls.append(args) or (0, "broker link: schwab: this machine's copy of the link was deleted; now not linked")  # noqa: E731
     assert bs.main(["disconnect", "schwab", "--runner"], store=store, say=out.append, call=call) == 0
-    assert calls == [["revoke", "schwab"]] and store.get(runner.MARK.format("schwab")) is None
-    assert "does not end the sign-in at schwab itself" in "\n".join(out) and store.get("schwab_app_key") == APP["schwab_app_key"]
+    assert calls == [["forget", "schwab"]] and store.get(runner.MARK.format("schwab")) is None
+    assert "our copy only: the authorization at schwab itself is NOT withdrawn" in "\n".join(out) and store.get("schwab_app_key") == APP["schwab_app_key"]
 
 
 # --- what the site and the report say -----------------------------------------------------------------------------------
@@ -450,7 +451,7 @@ def test_the_site_rows_carry_a_verdict_never_a_sentence_or_an_account_digit(tmp_
 
 def test_the_runner_is_wired_one_scheduled_job_its_own_log_and_no_text_for_a_hand_typed_command():
     entry = (ROOT / "deploy/fly/entrypoint.sh").read_text()
-    assert 'brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check ;;' in entry
+    assert 'brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check\n' in entry
     by_hand = entry.split('if [ "${1:-}" = "brokerlink" ]; then')[1].split("\nfi\n")[0]
     assert "ops_notify" not in by_hand and "!!! exit" not in by_hand and "broker_runner.py \"$@\"" in by_hand
     cron = (ROOT / "deploy/fly/crontab").read_text()
@@ -459,3 +460,277 @@ def test_the_runner_is_wired_one_scheduled_job_its_own_log_and_no_text_for_a_han
     toml = (ROOT / "deploy/fly/fly.toml").read_text()
     assert 'SGT_SECRET_STORE_DIR = "/data/sgt/secrets"' in toml and "SGT_PILOT_SCHWAB" not in toml     # the order path stays off
     assert os.path.exists(ROOT / "scripts/broker_runner.py")
+
+
+# --- owner 2026-12-06: hand-over safety, reads between the scheduled checks, one refresh at a time ---------------------
+# "Confirm runner verification completes before the Mac's renewable copy is deleted. If transfer or verification
+# fails, preserve a recoverable valid credential state and report the failure without exposing secrets."
+# "Prevent concurrent refreshes from invalidating the stored grant."
+
+class SingleUse(Schwab):
+    """Schwab's token endpoint under the strictest reading of it (not verified on Schwab's own pages: its portal
+    refuses automated reading): every renewal returns a NEW refresh token and the one just used never works again."""
+
+    def __init__(self, first=REFRESH, crash_reads=False, slow=0.0, **kw):
+        super().__init__(**kw)
+        self.valid, self.renewals, self.reused, self.crash_reads, self.slow = first, 0, 0, crash_reads, slow
+
+    def __call__(self, request):
+        import httpx
+        from urllib.parse import parse_qs
+        if request.url.path == "/v1/oauth/token" and self.token == 200:
+            sent = parse_qs(request.content.decode()).get("refresh_token", [""])[0]
+            self.seen.append(("POST", request.url.path, {}))
+            if self.slow:                        # the request is on its way: time for another reader to pick up the same token
+                import time
+                time.sleep(self.slow)
+            if sent != self.valid:
+                self.reused += 1
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            self.renewals += 1
+            self.valid = f"R{self.renewals:03d}" + "n" * 56
+            return httpx.Response(200, json={"access_token": ACCESS, "refresh_token": self.valid, "expires_in": 1800})
+        if self.crash_reads and request.method == "GET":
+            raise RuntimeError("the read stopped half way")
+        return super().__call__(request)
+
+
+def adopt(server, bundle, out, broker="schwab", now=NOW):
+    return runner_cmd().main(["adopt", broker], stdin=io.StringIO(json.dumps(bundle)), say=out.append, now=now,
+                             clients=clients(server) if broker == "schwab" else clients(None, server))
+
+
+def test_a_sign_in_the_runner_renewed_is_kept_even_when_the_read_check_after_it_stops(store):
+    """Once the broker has renewed the sign-in for the runner, the copy the Mac holds may be spent: the runner's is
+    then the only one known to be current, so it is never the one deleted."""
+    server, out = SingleUse(crash_reads=True), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    assert "schwab: HELD" in out[-1] and "not verified" in out[-1] and no_secret("\n".join(out))
+    assert store.linked("schwab") and store.get("schwab_refresh_token") == server.valid and server.renewals == 1
+    assert link_state.read()["links"]["schwab"]["stage"] == link_state.UNVERIFIED
+    server.crash_reads = False                                   # the next check, with the reads working again
+    assert runner.run(store, NOW + timedelta(hours=3), only="schwab", clients=clients(server))["links"]["schwab"]["stage"] == core.CONNECTED
+    assert server.reused == 0
+
+
+def test_sending_the_same_sign_in_again_never_replaces_the_copy_the_runner_renewed(store):
+    """A hand-over repeated after an answer that never arrived: the runner already holds that sign-in, renewed. The
+    older copy in the repeat is not stored and is never sent to the broker."""
+    server, out = SingleUse(), []
+    assert adopt(server, schwab_bundle(), out) == 0 and "schwab: LINKED" in out[-1]
+    held = store.get("schwab_refresh_token")
+    assert held == server.valid != REFRESH
+    assert adopt(server, schwab_bundle(), out, now=NOW + timedelta(minutes=5)) == 0
+    assert "schwab: LINKED" in out[-1] and "already" in out[-1]
+    assert server.reused == 0 and store.get("schwab_refresh_token") == server.valid and store.linked("schwab")
+
+
+def test_an_older_sign_in_never_replaces_a_newer_one(store):
+    server, out = SingleUse(), []
+    assert adopt(server, schwab_bundle(1.0), out) == 0
+    old = {**schwab_bundle(3.0), "schwab_refresh_token": "O" * 60}
+    assert adopt(server, old, out) == 1
+    assert "newer sign-in" in out[-1] and "nothing changed" in out[-1]
+    assert store.get("schwab_refresh_token") == server.valid and server.reused == 0
+
+
+@pytest.mark.parametrize("token,word", [(401, "did not accept"), (503, "could not be verified")])
+def test_a_new_sign_in_that_is_not_accepted_leaves_the_link_that_was_working(store, token, word):
+    good, out = SingleUse(), []
+    assert adopt(good, schwab_bundle(2.0), out) == 0
+    kept, row = store.get("schwab_refresh_token"), link_state.read()["links"]["schwab"]
+    newer = {**schwab_bundle(1.0), "schwab_refresh_token": "B" * 60}
+    assert adopt(Schwab(token=token), newer, out, now=NOW + timedelta(hours=1)) == 1
+    assert "schwab: NOT linked" in out[-1] and word in out[-1] and "the link held before was kept" in out[-1]
+    assert store.get("schwab_refresh_token") == kept and store.get("schwab_login_at") == schwab_bundle(2.0)["schwab_login_at"]
+    assert link_state.read()["links"]["schwab"] == row                   # its row too: one failed hand-over is not its failure
+    assert runner.run(store, NOW + timedelta(hours=2), only="schwab", clients=clients(good))["links"]["schwab"]["stage"] == core.CONNECTED
+    assert no_secret("\n".join(out)) and "B" * 20 not in "\n".join(out)
+
+
+def test_a_link_put_back_with_no_row_of_its_own_is_checked_rather_than_shown_as_the_failed_one(store, tmp_path):
+    good, out = SingleUse(), []
+    assert adopt(good, schwab_bundle(2.0), out) == 0
+    (tmp_path / link_state.STATE).unlink()                               # the state file was lost
+    newer = {**schwab_bundle(1.0), "schwab_refresh_token": "B" * 60}
+    assert adopt(Schwab(token=401), newer, out) == 1 and "the link held before was kept" in out[-1]
+    row = link_state.read()["links"]["schwab"]
+    assert store.get("schwab_login_at") == schwab_bundle(2.0)["schwab_login_at"]
+    assert row["stage"] == core.REFUSED and "B" * 20 not in json.dumps(row)   # asked with the test's refusing server: the kept link's own answer
+
+
+def test_an_outage_during_a_first_hand_over_keeps_nothing_on_the_runner_and_says_what_the_mac_should_do(store):
+    out = []
+    assert adopt(Schwab(token=503), schwab_bundle(), out) == 1
+    assert "schwab: NOT linked" in out[-1] and "the copy sent here was deleted" in out[-1] and not store.linked("schwab")
+    assert "sign in again" in out[-1]                                   # in case the failed request spent the copy
+
+
+def test_a_webull_hand_over_that_fails_changes_nothing_webull_holds(store):
+    out, good = [], Webull(statuses=("NORMAL",))
+    assert adopt(good, webull_bundle(), out, broker="webull") == 0 and "webull: LINKED" in out[-1]
+    other = {**webull_bundle(), "webull_access_token": "W" * 40}
+    assert adopt(Webull(statuses=("NORMAL",), auth=401), other, out, broker="webull") == 1
+    assert "the link held before was kept" in out[-1] and store.get("webull_access_token") == TOKEN
+
+
+def test_reads_between_the_scheduled_checks_each_renew_once_and_never_reuse_a_spent_token(store):
+    """The access token lives about 30 minutes and is never stored: any read, at any hour, renews first. Every such
+    read goes through the one check, so the renewed sign-in is stored before the next read starts."""
+    server, out = SingleUse(), []
+    assert adopt(server, schwab_bundle(0.1), out) == 0
+    for hours in (0.2, 3, 9.5, 27):                              # between 08:20 and 18:20, and across a night
+        row = runner.run(store, NOW + timedelta(hours=hours), only="schwab", clients=clients(server))["links"]["schwab"]
+        assert row["stage"] == core.CONNECTED and store.get("schwab_refresh_token") == server.valid
+    assert server.renewals == 5 and server.reused == 0
+    assert store.get("schwab_login_at") == schwab_bundle(0.1)["schwab_login_at"]      # renewing never moves the 7 days
+
+
+def _race(tmp_path, server, n=4):
+    import threading
+    rows, errors = [], []
+
+    def one():
+        try:
+            rows.append(runner.run(runner.FileSecrets(tmp_path / "secrets"), NOW + timedelta(hours=1), only="schwab",
+                                   clients=clients(server))["links"]["schwab"]["stage"])
+        except Exception as exc:  # noqa: BLE001 - the test reports it
+            errors.append(exc)
+    threads = [threading.Thread(target=one) for _ in range(n)]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    return rows, errors
+
+
+def test_two_checks_at_once_never_spend_the_same_sign_in(store, tmp_path):
+    """Four checks start together against a token endpoint that takes its time and refuses any refresh token used
+    twice. Security review 2026-12-06 (low): the first form of this test passed with every lock removed (nothing
+    made the readers overlap), so the second half shows this set-up DOES see the collision once the locks are gone."""
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    rows, errors = _race(tmp_path, server)
+    assert errors == [] and rows == [core.CONNECTED] * 4
+    assert server.reused == 0 and server.renewals == 5 and store.get("schwab_refresh_token") == server.valid
+    assert json.loads((tmp_path / link_state.STATE).read_text())["links"]["schwab"]["stage"] == core.CONNECTED
+
+
+def test_without_the_locks_the_same_race_does_spend_a_sign_in_twice(store, tmp_path, monkeypatch):
+    """The control of the test above: the link's lock and the token manager's lock both taken away, the same four
+    checks send one refresh token more than once. If this ever stops failing-without-locks, the test above proves nothing."""
+    import contextlib
+
+    from sgt.brokers.schwab_auth import SchwabTokenManager
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    monkeypatch.setattr(runner, "locked", lambda root: contextlib.nullcontext())
+    monkeypatch.setattr(SchwabTokenManager, "_acquire_file_lock", lambda self: None)
+    _race(tmp_path, server)
+    assert server.reused >= 1
+
+
+@pytest.mark.parametrize("gone", ["link", "manager"])
+def test_either_lock_alone_still_keeps_checks_from_spending_a_sign_in_twice(store, tmp_path, monkeypatch, gone):
+    import contextlib
+
+    from sgt.brokers.schwab_auth import SchwabTokenManager
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    if gone == "link":
+        monkeypatch.setattr(runner, "locked", lambda root: contextlib.nullcontext())
+    else:
+        monkeypatch.setattr(SchwabTokenManager, "_acquire_file_lock", lambda self: None)
+    _race(tmp_path, server)
+    assert server.reused == 0 and server.renewals == 5
+
+
+def test_one_broker_can_be_checked_by_hand_and_the_runner_word_for_removal_says_what_it_does(store):
+    br, out = runner_cmd(), []
+    server = SingleUse()
+    assert adopt(server, schwab_bundle(), out) == 0
+    assert br.main(["check", "schwab"], say=out.append, now=NOW + timedelta(hours=2), clients=clients(server)) == 0
+    assert any(line.startswith("broker link: schwab: connected") for line in out) and not any("webull" in line for line in out[-2:])
+    out.clear()
+    assert br.main(["forget", "schwab"], say=out.append, now=NOW, clients={}) == 0
+    assert "this machine's copy of the link was deleted" in out[-1] and "not withdrawn" in out[-1] and not store.linked("schwab")
+
+
+# --- the Mac's side of a hand-over that fails or is never answered -----------------------------------------------------
+
+def test_the_mac_notes_a_hand_over_before_it_sends_and_an_unanswered_one_is_unresolved_not_failed():
+    bs, out, seen = setup_cmd(), [], []
+    store = mac_store()
+
+    def silent(args, stdin=None):
+        seen.append(store.get(runner.PENDING.format("schwab")))
+        return 1, "broker link: the runner did not answer (TimeoutExpired); nothing is known to have changed there"
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=silent) is False
+    text = "\n".join(out)
+    assert seen == [NOW.isoformat()]                                        # noted before anything left the Mac
+    assert store.get(runner.PENDING.format("schwab")) == NOW.isoformat() and store.get("schwab_refresh_token") == REFRESH
+    assert "NOT KNOWN" in text and "holds nothing new" not in text and "safe to repeat" in text and no_secret(text)
+    st = {s.broker: s for s in bs.statuses(store, NOW)}["schwab"]
+    assert st.stage == bs.UNRESOLVED and "handover schwab" in st.next_action
+    # the copy that may be spent is not used from the Mac: verify leaves it alone and says why
+    out.clear()
+    assert bs.main(["verify", "schwab"], store=store, say=out.append) == 1
+    assert bs.UNRESOLVED in "\n".join(out) and store.get("schwab_refresh_token") == REFRESH
+
+    def already(args, stdin=None):                                          # the repeat: the runner had it all along
+        return 0, "broker link: schwab: LINKED and verified read-only from this machine (this sign-in was already here; its renewed copy was kept)"
+    out.clear()
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=already) is True
+    assert store.get(runner.PENDING.format("schwab")) is None and store.get("schwab_refresh_token") is None
+    assert store.get(runner.MARK.format("schwab")) == NOW.isoformat()
+
+
+def test_a_sign_in_the_runner_holds_unverified_leaves_the_mac_and_is_said_to_be_unverified():
+    bs, out = setup_cmd(), []
+    store = mac_store()
+
+    def held(args, stdin=None):
+        return 0, ("broker link: schwab: HELD, not verified: the broker renewed this sign-in for this machine, but the read "
+                   "check after it did not complete (could not be verified: x). This machine keeps it")
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=held) is False
+    text = "\n".join(out)
+    assert [store.get(n) for n in runner.HANDED["schwab"]] == [None, None, None] and store.get(runner.PENDING.format("schwab")) is None
+    assert store.get(runner.MARK.format("schwab")) == NOW.isoformat() and "NOT verified" in text and "broker_setup.py runner" in text
+
+
+def test_a_refused_hand_over_keeps_the_mac_copy_and_claims_only_what_the_runner_said():
+    bs, out = setup_cmd(), []
+    store = mac_store()
+
+    def refuse(args, stdin=None):
+        return 1, "broker link: schwab: NOT linked: the broker did not accept it from this machine (refused by the broker: x); the copy sent here was deleted"
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=refuse) is False
+    assert store.get("schwab_refresh_token") == REFRESH and store.get(runner.PENDING.format("schwab")) is None
+    assert {s.broker: s for s in bs.statuses(store, NOW)}["schwab"].stage == core.CONNECTED
+
+
+def test_removing_a_copy_is_never_called_withdrawing_the_brokers_authorization():
+    from sgt.brokers.connect import schwab as cs
+    from sgt.brokers.connect import webull as cw
+    for text in (cs.disconnect(MemorySecrets()), cw.disconnect(MemorySecrets())):
+        assert "from this machine" in text and "withdraw" in text.lower()
+    assert "not verified" in cs.disconnect(MemorySecrets())            # where Schwab lists it was never read on its pages
+    runbook = (ROOT / "docs/runbooks/broker_connections.md").read_text()
+    assert "deletes our copy" in runbook and "does not withdraw" in runbook
+
+
+def test_no_wording_calls_a_check_twice_a_day_a_continuous_connection():
+    texts = [runner.SUPPORT["schwab"][1], runner.SUPPORT["webull"][1], (ROOT / "src/sgt/ops/templates/books.html").read_text(),
+             (ROOT / "docs/runbooks/broker_connections.md").read_text()]
+    for t in texts:
+        assert "keeps the sign-in alive" not in t and "continuously" not in t.replace("not continuously", "")
+    page = texts[2]
+    assert "one moment" in page and "08:20 and 18:20 ET" in page
+
+
+def test_the_page_is_rebuilt_after_a_link_changes_so_a_weekend_hand_over_is_not_shown_stale():
+    sh = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    block = sh[sh.index('if [ "${1:-}" = "brokerlink" ]'):sh.index('if [ "${1:-}" = "job" ]')]
+    assert "adopt|forget|revoke|check)" in block and '"$0" job books' in block
+    job = next(line for line in sh.splitlines() if line.strip().startswith("brokerlink)"))
+    assert "broker_runner.py check" in job
+    after = sh[sh.index(job):sh.index(job) + 400]
+    assert '"$0" job books' in after                 # the page's own job: a failed build is named as the page's, not the link's

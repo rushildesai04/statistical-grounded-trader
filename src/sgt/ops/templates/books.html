@@ -661,8 +661,8 @@ function renderLinks() {                   // what THIS server holds and last ve
     td(tr, "Sign-in due", r.due || "–");
     td(tr, "Could read", (r.caps || []).length ? r.caps.map(c => c[0] + ": " + c[1]).join(" · ") : "–");
     $("links-rows").append(tr); });
-  $("links-note").textContent = (head.ever ? "Last written " + (head.written || "at an unknown time") + " by the scheduled check on this server (08:20 and 18:20 ET, every day)." : "The scheduled check has not written a state yet.")
-    + " A link exists here only after a working sign-in was handed over from the Mac; the check then verifies and renews it, read-only. Order submission from this server is " + head.order_path
+  $("links-note").textContent = (head.ever ? "A snapshot: what the last check found at " + (head.written || "an unknown time") + ". The check runs at 08:20 and 18:20 ET every day and after a hand-over or a removal; each is one moment, not a standing connection, and this page is rebuilt after each." : "No check has written a state yet.")
+    + " A link exists here only after a working sign-in was handed over from the Mac; a check verifies and renews it, read-only. Removing a link deletes this server's copy; it does not withdraw the authorization at the broker. Order submission from this server is " + head.order_path
     + ". No key, sign-in or account number is on this page.";
 }
 function renderSetup() {

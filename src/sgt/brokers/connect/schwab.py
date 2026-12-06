@@ -45,10 +45,11 @@ ROTATING = ("schwab_refresh_token", "schwab_refresh_issued_at", "schwab_login_at
 APP = ("schwab_app_key", "schwab_app_secret")
 SOON = timedelta(hours=36)
 APP_STEPS = (f"At {PORTAL} (sign in with your Schwab login): register as an individual developer and create an app for "
-             f"the Trader API with both its account and its market-data product (use the names the portal shows: the "
-             f"portal refuses automated reading, so they are not verified here). Callback URL, exactly: {DEFAULT_CALLBACK} "
-             "(it must be HTTPS). Wait until the portal shows the app as approved and ready (this can take days). "
-             "Then run: broker_setup.py connect schwab")
+             f"the Trader API. Product: the one that covers account reads (community documentation names it 'Accounts "
+             f"and Trading Production' and says it covers market data too; that is not verified here, the portal refuses "
+             f"automated reading, so read each product's own description there and add the market-data product only if quotes are not in "
+             f"the first). Callback URL, exactly: {DEFAULT_CALLBACK} (HTTPS, no trailing slash). Wait until the portal "
+             f"shows the app as ready for use, not only approved (this can take days). Then run: broker_setup.py connect schwab")
 
 
 def _when(raw: str | None) -> datetime | None:
@@ -273,5 +274,6 @@ def disconnect(store: Secrets, forget_app: bool = False) -> str:
     for n in ROTATING + (APP + ("schwab_callback_url",) if forget_app else ()):
         store.delete(n)
     return ("Schwab: the stored sign-in was deleted from this machine" + (" with the app's key and secret" if forget_app else "")
-            + ". To withdraw the app's access at Schwab itself, remove it under your Schwab login's security settings "
-              "(third-party app access).")
+            + ". That is our copy only: it does not withdraw the app's authorization at Schwab. To withdraw it there, "
+              "remove the app's access under your Schwab login, or delete the app in the developer portal (where Schwab "
+              "lists it was not verified here: its pages refuse automated reading).")

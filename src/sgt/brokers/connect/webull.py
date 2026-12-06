@@ -15,7 +15,8 @@ the keychain of the machine it runs on and sends them nowhere else.
 
 Token requests (from Webull's own SDK 3.1.2, read not run): ``POST /auth/tokens/create`` with body ``{"token":
 <existing token, optional>}`` and ``POST /auth/tokens/check`` with body ``{"token": ...}``; each answers
-``{"token", "expires", "status"}``.
+``{"token", "expires", "status"}`` by the SDK's reading; the FAQ (read 2026-12-06) names the expiry ``expires_at``
+(Unix milliseconds). Both names are accepted.
 
 Stored: ``webull_app_key``, ``webull_app_secret``, ``webull_access_token``, ``webull_token_expires`` (production);
 ``webull_sandbox_app_key``, ``webull_sandbox_app_secret`` (the simulated environment; no token).
@@ -139,7 +140,7 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
                 except BrokerError:
                     break
                 if isinstance(got, dict) and got.get("status") is not None:
-                    tok = {**tok, **{k: got[k] for k in ("status", "expires") if k in got}}
+                    tok = {**tok, **{k: got[k] for k in ("status", "expires", "expires_at") if k in got}}
                 if tok["status"] in ("EXPIRED", "INVALID"):
                     break
             if tok["status"] != "NORMAL":
@@ -147,7 +148,8 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
                     "connect again and approve it in the app within 5 minutes.")
                 return False
             store.put("webull_access_token", str(tok["token"]))
-            store.put("webull_token_expires", str(tok.get("expires") or ""))
+            # Webull's FAQ (read 2026-12-06) names the field expires_at; its SDK 3.1.2 reads expires: either is taken
+            store.put("webull_token_expires", str(tok.get("expires_at") or tok.get("expires") or ""))
             say("Token approved and stored in the keychain (not shown). Verifying next.")
             return True
         finally:
@@ -232,4 +234,4 @@ def disconnect(store: Secrets, forget_app: bool = False, sandbox: bool = False) 
     for n in names + (_names(sandbox) if forget_app or sandbox else ()):
         store.delete(n)
     return (f"Webull{' sandbox' if sandbox else ''}: removed from this machine" + (" with the app key and secret" if forget_app or sandbox else " (the token)")
-            + ". To withdraw access at Webull itself, reset or delete the key in the Developer Console.")
+            + ". That is our copy only: to withdraw access at Webull itself, reset or delete the key in the Developer Console.")
