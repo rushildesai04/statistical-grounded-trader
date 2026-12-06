@@ -11,7 +11,7 @@
     python scripts/broker_setup.py disconnect schwab       # delete the stored sign-in (--forget-app: the app key too)
     python scripts/broker_setup.py handover schwab         # hand a working sign-in to the cloud runner (read-only link)
     python scripts/broker_setup.py runner                  # ask the runner what its links are (no secret is read back)
-    python scripts/broker_setup.py disconnect schwab --runner   # delete the runner's copy of the link
+    python scripts/broker_setup.py disconnect schwab --runner   # delete the runner's copy (not the broker's grant)
 
 It cannot place, change or cancel an order, move money or accept an agreement. Keys and secrets are typed at hidden
 prompts in THIS terminal and go to the keychain; nothing typed here is shown, logged or sent anywhere but the
@@ -52,12 +52,23 @@ def scrub(text: str, store) -> str:
 
 
 HANDED = "handed to the runner"          # the Mac's own view once a link was handed over: the runner holds the sign-in
+UNRESOLVED = "hand-over unresolved"      # a hand-over was sent and no answer came back: who holds the current copy is not known
+# The runner's answers that say it kept nothing of what was sent (or that nothing was sent at all)
+KEPT_NOTHING = ("NOT linked", "nothing was stored", "nothing changed", "nothing was read or written", "nothing was sent")
 FLY_APP = "sgt-runner"
 
 
 def _handed(st: Status, store) -> Status:
     """A broker whose sign-in was handed to the runner has no renewable sign-in on the Mac any more: that is not
     "nobody has signed in". Its stage here says where the sign-in lives; the runner says whether it works."""
+    pend = store.get(runner.PENDING.format(st.broker))
+    if pend and st.stage == core.CONNECTED:
+        # 2026-12-06: the runner may have renewed this sign-in before its answer was lost. Using the copy here could
+        # then send a spent token to the broker, so it is left alone until the hand-over is repeated (safe: the
+        # runner never replaces a sign-in it already holds with the same one)
+        return Status(st.broker, UNRESOLVED, st.environment, f"a hand-over to the cloud runner was sent {str(pend)[:16].replace('T', ' ')} UTC "
+                      "and its answer never arrived: the runner may hold this sign-in, renewed. The copy on this Mac is "
+                      "not used until that is settled", f"Run: broker_setup.py handover {st.broker}   (safe to repeat)")
     at = store.get(runner.MARK.format(st.broker))
     if not at or st.stage not in (core.NEEDS_LOGIN,):
         return st
@@ -77,7 +88,7 @@ def runner_call(args: list[str], stdin_text: str | None = None, timeout: float =
     fly = shutil.which("fly") or ("/opt/homebrew/bin/fly" if os.path.exists("/opt/homebrew/bin/fly") else None)
     if fly is None:
         return 127, "broker link: the fly command is not installed on this Mac; nothing was sent"
-    if not all(a in ("adopt", "revoke", "state", "check") + BROKERS for a in args):
+    if not all(a in ("adopt", "forget", "state", "check") + BROKERS for a in args):
         raise ValueError("not a runner command")
     try:
         r = subprocess.run([fly, "ssh", "console", "-a", FLY_APP, "-C", "/app/deploy/entrypoint.sh brokerlink " + " ".join(args)],
@@ -128,17 +139,35 @@ def handover(broker: str, store, now, *, say, confirm, call=runner_call) -> bool
     if confirm(f"Send the {broker} sign-in to the runner now? Type y to send, anything else to keep it on this Mac: ").strip().lower() not in ("y", "yes"):
         say(f"  not sent. The {broker} sign-in stays on this Mac only.")
         return False
+    pending = runner.PENDING.format(broker)
+    store.put(pending, now.isoformat())      # noted BEFORE anything leaves: an answer that never arrives is then known
     rc, out = call(["adopt", broker], json.dumps(got))
     say("  " + out.replace("\n", "\n  "))
-    if rc != 0 or f"{broker}: LINKED" not in out:
-        say(f"  NOT handed over. This Mac keeps its {broker} sign-in; the runner holds nothing new.")
+    linked, held = rc == 0 and f"{broker}: LINKED" in out, rc == 0 and f"{broker}: HELD" in out
+    if linked or held:
+        # the runner verified it (LINKED), or the broker renewed it for the runner (HELD): either way the copy here
+        # is no longer the one to use. Deleted only now, after the runner's own answer
+        for n in runner.HANDED[broker]:
+            store.delete(n)
+        store.put(runner.MARK.format(broker), now.isoformat())
+        store.delete(pending)
+        if linked:
+            say(f"  Handed over. This Mac deleted its own copy of the renewable sign-in: the runner is the one holder and the "
+                f"one that renews it. To take it back: broker_setup.py disconnect {broker} --runner, then connect {broker}.")
+        else:
+            say(f"  Held by the runner but NOT verified: the broker renewed the sign-in for the runner, then the runner's "
+                f"read check did not complete. The copy here may be spent, so this Mac deleted it. The runner checks again "
+                f"at its next run; see it with: broker_setup.py runner. If it stays unverified: connect {broker} again.")
+        return linked
+    if any(w in out for w in KEPT_NOTHING):
+        store.delete(pending)
+        say(f"  NOT handed over. This Mac keeps its {broker} sign-in. The runner answered that it kept no copy of what "
+            f"was sent.")
         return False
-    for n in runner.HANDED[broker]:
-        store.delete(n)
-    store.put(runner.MARK.format(broker), now.isoformat())
-    say(f"  Handed over. This Mac deleted its own copy of the renewable sign-in: the runner is the one holder and the one "
-        f"that renews it. To take it back: broker_setup.py disconnect {broker} --runner, then connect {broker}.")
-    return True
+    say(f"  NOT KNOWN whether the runner took it: no answer came back. This Mac keeps its {broker} sign-in but does not "
+        f"use it (the runner may hold it, renewed). Settle it with: broker_setup.py handover {broker}   (safe to repeat: "
+        f"the runner never replaces a sign-in it already holds with the same one).")
+    return False
 
 
 def show(st: Status, say) -> None:
@@ -179,14 +208,18 @@ def do_verify(broker: str, store, now, sandbox: bool, token: str | None = None) 
 
 def do_connect(broker: str, store, now, sandbox: bool, *, ask, say, open_browser) -> tuple[bool, str | None]:
     """Run one broker's sign-in. (connected, the Robinhood access token for the check that follows or None)."""
-    if broker == "schwab":
-        http = ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
-        try:
-            return schwab.connect(store, http, ask=ask, say=say, open_browser=open_browser, now=now), None
-        finally:
-            http.close()
-    if broker == "webull":
-        return webull.connect(store, ask=ask, say=say, sandbox=sandbox), None
+    if broker in ("schwab", "webull"):
+        if broker == "schwab":
+            http = ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
+            try:
+                ok = schwab.connect(store, http, ask=ask, say=say, open_browser=open_browser, now=now)
+            finally:
+                http.close()
+        else:
+            ok = webull.connect(store, ask=ask, say=say, sandbox=sandbox)
+        if ok and not sandbox:
+            store.delete(runner.PENDING.format(broker))   # a new sign-in replaces whatever an unanswered hand-over left
+        return ok, None
     wire = robinhood.Wire()
     try:
         token = robinhood.connect(store, wire, say=say, open_browser=open_browser, now=now)
@@ -229,6 +262,12 @@ def guided(store, now, sandbox: bool, *, ask, say, open_browser, confirm, call=N
         try:
             if st.stage == HANDED:
                 say("  nothing to do here: the runner holds it (its state is listed at the end).")
+                continue
+            if st.stage == UNRESOLVED:
+                if call is not None:
+                    handover(b, store, now, say=say, confirm=confirm, call=call)
+                else:
+                    say(f"  left as it is. NEXT: {st.next_action}")
                 continue
             if st.stage == core.CONNECTED:
                 got = do_verify(b, store, now, sandbox)
@@ -333,20 +372,24 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     if a.action == "verify":
         rc = 0
         for b in (BROKERS if a.broker == "all" else (a.broker,)):
-            st = do_verify(b, store, now, a.sandbox)
+            st = {x.broker: x for x in statuses(store, now, a.sandbox)}[b]
+            if st.stage != UNRESOLVED:           # an unresolved hand-over: the copy here is not sent to the broker
+                st = do_verify(b, store, now, a.sandbox)
             show(st, say)
             rc = max(rc, 0 if st.stage == core.CONNECTED and "checked" not in (st.capabilities or {}) else 1)
         return rc
     if a.action == "disconnect" and a.runner:
-        rc, answer = call(["revoke", a.broker])          # not "out": that name is the printer the say() above closes over
+        rc, answer = call(["forget", a.broker])          # not "out": that name is the printer the say() above closes over
         say(answer)
         if rc == 0:
             store.delete(runner.MARK.format(a.broker))
-            say(f"The runner's copy is gone. That does not end the sign-in at {a.broker} itself: to withdraw it there, "
-                "remove the app's access in the broker's own settings (or let it lapse). To use it on this Mac again: "
-                f"broker_setup.py connect {a.broker}")
+            store.delete(runner.PENDING.format(a.broker))
+            say(f"The runner's copy is deleted. That is our copy only: the authorization at {a.broker} itself is NOT "
+                "withdrawn by it. To withdraw it there, remove the app's access in the broker's own settings (or let it "
+                f"lapse). To use it on this Mac again: broker_setup.py connect {a.broker}")
         return 0 if rc == 0 else 1
     if a.action == "disconnect":
+        store.delete(runner.PENDING.format(a.broker))
         say({"schwab": lambda: schwab.disconnect(store, a.forget_app),
              "webull": lambda: webull.disconnect(store, a.forget_app, a.sandbox),
              "robinhood": lambda: robinhood.disconnect(store, a.forget_app)}[a.broker]())

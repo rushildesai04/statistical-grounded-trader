@@ -47,6 +47,12 @@ if [ "${1:-}" = "brokerlink" ]; then
   # not the failure marker of a scheduled job (the nightly report counts those): this ran by hand and its answer
   # went to the caller
   [ "$rc" -eq 0 ] || echo "--- ended with code $rc (answered to the caller; not a scheduled job)" >> reports/brokers/run.log
+  # 2026-12-06 (owner: "avoid leaving a successful weekend connection apparently disconnected until Monday"): the
+  # Books page is a built file, so it is built again after anything that can change a link. The answer above has
+  # already gone to the caller; the build is read-only, writes one file in one step, and its outcome is its own job's.
+  case "${1:-}" in
+    adopt|forget|revoke|check) "$0" job books >/dev/null 2>&1 || true ;;
+  esac
   exit "$rc"
 fi
 
@@ -170,7 +176,9 @@ if [ "${1:-}" = "job" ]; then
     # Read-only broker links (owner 2026-12-05): verify, and so renew, every link handed to this machine; write what
     # was found (no secret) for the site and the nightly report. With no link it writes "not linked" and asks no
     # broker anything. It sends GET requests and a broker's own token request only: no order call exists in it.
-    brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check ;;
+    brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check
+               # the page shows what this check found now, not at the next weekday build (2026-12-06)
+               "$0" job books || true ;;
     # Midnight day summary (owner request 2026-11-05): trades, count, $ made/lost, $ traded.
     summary)   run reports/ops/run.log python /app/scripts/sms_control.py summary ;;
     preflight) run reports/ops/run.log python /app/scripts/preflight.py ;;

@@ -1,13 +1,15 @@
 """The cloud runner's side of the read-only broker links (sgt.brokers.connect.runner). Runs ON the runner.
 
     python scripts/broker_runner.py check              # the scheduled job: verify (and so renew) every link, read-only
+    python scripts/broker_runner.py check schwab       # the same for one broker, at any hour (a read between the jobs)
     python scripts/broker_runner.py state              # print the last written state (no secret in it)
     python scripts/broker_runner.py adopt schwab       # take a hand-over from standard input, store it, verify it
-    python scripts/broker_runner.py revoke schwab      # delete this machine's copy of a link
+    python scripts/broker_runner.py forget schwab      # delete THIS machine's copy of a link (not the broker's grant)
 
 ``adopt`` reads one JSON object from standard input (sent by ``broker_setup.py handover`` over the encrypted
-``fly ssh`` session; at most 16 KB) and never echoes it: what it prints is the broker's name and the outcome. A
-hand-over the broker does not accept is deleted again, so a link either works or is not there.
+``fly ssh`` session; at most 16 KB) and never echoes it: what it prints is the broker's name and the outcome
+(LINKED / HELD, not verified / NOT linked / refused: ``sgt.brokers.connect.runner.adopt`` says what is true after
+each). ``forget`` deletes the file here; withdrawing the authorization is done at the broker, by the owner.
 
 Nothing here can place, change or cancel an order: it calls the connection package, which sends GET requests and POST
 only to a broker's own token endpoint. Exit code: 0 unless the command itself could not run. A broker that is
@@ -26,7 +28,8 @@ from sgt.brokers.connect import runner
 
 def main(argv: list[str] | None = None, *, stdin=None, say=print, now: datetime | None = None, clients=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=("check", "state", "adopt", "revoke"))
+    # "revoke" is the first name of "forget" (2026-12-05), still understood: it only ever deleted this machine's copy
+    ap.add_argument("action", choices=("check", "state", "adopt", "forget", "revoke"))
     ap.add_argument("broker", nargs="?", choices=runner.BROKERS)
     a = ap.parse_args(argv)
     now = now or datetime.now(timezone.utc)
@@ -39,19 +42,16 @@ def main(argv: list[str] | None = None, *, stdin=None, say=print, now: datetime 
         return 2
     store = runner.FileSecrets(root)
     if a.action == "check":
-        st = runner.run(store, now, clients=clients, say=lambda t: say("broker link: " + t))
+        st = runner.run(store, now, only=a.broker, clients=clients, say=lambda t: say("broker link: " + t))
         say(f"broker link: order path {st['order_path']}")
         return 0
     if a.broker is None:
         say("broker link: name one broker")
         return 2
-    if a.action == "revoke":
-        with runner.locked(root):
-            had = store.forget(a.broker)
-        st = runner.run(store, now, only=a.broker, clients=clients)
-        say(f"broker link: {a.broker}: " + ("this machine's copy of the link was deleted" if had else "there was no link")
-            + f"; now {st['links'][a.broker]['stage']}")
-        return 0
+    if a.action in ("forget", "revoke"):
+        rc, line = runner.forget(store, a.broker, now)
+        say("broker link: " + line)
+        return rc
     raw = (stdin or sys.stdin).read(runner.MAX_BUNDLE + 1)
     if len(raw) > runner.MAX_BUNDLE:
         say("broker link: the hand-over is larger than a hand-over can be; nothing was stored")
@@ -61,22 +61,9 @@ def main(argv: list[str] | None = None, *, stdin=None, say=print, now: datetime 
     except ValueError:
         say("broker link: the hand-over could not be read; nothing was stored")
         return 1
-    with runner.locked(root):
-        why = store.adopt(a.broker, bundle)
-    if why:
-        say(f"broker link: {a.broker}: refused: {why}; nothing was stored")
-        return 1
-    row = runner.run(store, now, only=a.broker, clients=clients)["links"][a.broker]
-    if row["stage"] != link_state.CONNECTED:
-        with runner.locked(root):
-            store.forget(a.broker)                  # a link that does not verify is not kept
-        runner.run(store, now, only=a.broker, clients=clients)
-        say(f"broker link: {a.broker}: NOT linked: the broker did not accept it from this machine ({row['stage']}: "
-            f"{row.get('detail') or 'no detail'}); the copy sent here was deleted")
-        return 1
-    say(f"broker link: {a.broker}: LINKED and verified read-only from this machine"
-        + (f"; next sign-in due by {row['expires_at'][:16].replace('T', ' ')} UTC" if row.get("expires_at") else ""))
-    return 0
+    rc, line = runner.adopt(store, a.broker, bundle, now, clients=clients)
+    say("broker link: " + line)
+    return rc
 
 
 if __name__ == "__main__":
