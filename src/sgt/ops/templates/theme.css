@@ -70,6 +70,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .tabs .lablink { margin-left: 0; align-self: auto; font: 600 14px var(--body); color: var(--muted); padding: 10px 14px; }
 .tabs .lablink:first-of-type { margin-left: auto; }
 .tabs .lablink + .lablink { margin-left: 0; }
+/* 2026-12-05, seen on the deployed Fade Tape at 390 px: five items on one row squeezed the two page links into
+   four-line columns. On a narrow screen the row wraps and a link keeps to one line. */
+@media (max-width: 720px) { .tabs { flex-wrap: wrap; } .tabs .lablink { white-space: nowrap; } .tabs .lablink:first-of-type { margin-left: 0; } }
 /* headings */
 h1 { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; }
 h1 em { background: var(--signal); -webkit-background-clip: text; background-clip: text; color: transparent; }

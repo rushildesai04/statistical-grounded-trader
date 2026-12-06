@@ -439,6 +439,8 @@ def test_the_site_rows_carry_a_verdict_never_a_sentence_or_an_account_digit(tmp_
     assert soon["tone"] == "wait" and soon["words"] == "connected; sign-in due soon"
     never = link_state.rows({}, NOW)
     assert never[0]["ever"] is False and [x["stage"] for x in never[1:]] == [link_state.NOT_LINKED] * 3
+    assert {(x["words"], x["detail"]) for x in never[1:]} == {("not linked", "no sign-in has been handed to this server")}
+    assert max(len(x["words"]) for st in (state, {}) for x in link_state.rows(st, NOW)[1:]) <= 28     # a status fits a phone
     p = tmp_path / "s.json"
     p.write_text("x" * (link_state.MAX_STATE + 1))
     assert link_state.read(p) == {} and link_state.read(tmp_path / "missing.json") == {}

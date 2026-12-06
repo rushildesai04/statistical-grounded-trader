@@ -72,12 +72,13 @@ def rows(state: dict, now: datetime) -> list[dict]:
         stage = r.get("stage") if r.get("stage") in STAGES else NOT_LINKED
         due, checked, last_ok = _t(r.get("expires_at")), _t(r.get("checked_at")), _t(r.get("last_ok_at"))
         tone = {CONNECTED: "ok", EXPIRED: "bad", REFUSED: "bad", UNVERIFIED: "wait"}.get(stage, "plain")
-        words = {CONNECTED: "connected, read-only", NOT_LINKED: "not linked: no sign-in on the runner"}.get(stage, stage)
+        words = {CONNECTED: "connected, read-only"}.get(stage, stage)     # short: a status is one glance (the rest is the detail)
         if stage == CONNECTED and due is not None and due - now <= SOON:
             tone, words = "wait", "connected; sign-in due soon"
         caps = r.get("capabilities") if isinstance(r.get("capabilities"), dict) else {}
         out.append({"broker": b, "title": title, "stage": stage, "words": words, "tone": tone,
-                    "detail": _text(r.get("detail") or "", 300) if stage in (NOT_SUPPORTED, UNVERIFIED, EXPIRED, REFUSED) else "",
+                    "detail": _text(r.get("detail") or "", 300) if stage in (NOT_SUPPORTED, UNVERIFIED, EXPIRED, REFUSED)
+                    else "no sign-in has been handed to this server" if stage == NOT_LINKED else "",
                     "checked": _et(checked), "last_ok": _et(last_ok), "due": _et(due) if stage == CONNECTED else None,
                     "caps": [[k, verdict(caps[k])] for k in SHOWN if k in caps] if stage == CONNECTED else []})
     return [{"written": _et(written), "order_path": "on" if state.get("order_path") == "on" else "off",
