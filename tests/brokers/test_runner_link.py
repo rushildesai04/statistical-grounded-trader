@@ -471,9 +471,9 @@ class SingleUse(Schwab):
     """Schwab's token endpoint under the strictest reading of it (not verified on Schwab's own pages: its portal
     refuses automated reading): every renewal returns a NEW refresh token and the one just used never works again."""
 
-    def __init__(self, first=REFRESH, crash_reads=False, **kw):
+    def __init__(self, first=REFRESH, crash_reads=False, slow=0.0, **kw):
         super().__init__(**kw)
-        self.valid, self.renewals, self.reused, self.crash_reads = first, 0, 0, crash_reads
+        self.valid, self.renewals, self.reused, self.crash_reads, self.slow = first, 0, 0, crash_reads, slow
 
     def __call__(self, request):
         import httpx
@@ -481,6 +481,9 @@ class SingleUse(Schwab):
         if request.url.path == "/v1/oauth/token" and self.token == 200:
             sent = parse_qs(request.content.decode()).get("refresh_token", [""])[0]
             self.seen.append(("POST", request.url.path, {}))
+            if self.slow:                        # the request is on its way: time for another reader to pick up the same token
+                import time
+                time.sleep(self.slow)
             if sent != self.valid:
                 self.reused += 1
                 return httpx.Response(400, json={"error": "invalid_grant"})
@@ -583,10 +586,9 @@ def test_reads_between_the_scheduled_checks_each_renew_once_and_never_reuse_a_sp
     assert store.get("schwab_login_at") == schwab_bundle(0.1)["schwab_login_at"]      # renewing never moves the 7 days
 
 
-def test_two_checks_at_once_never_spend_the_same_sign_in(store, tmp_path):
+def _race(tmp_path, server, n=4):
     import threading
-    server, out, rows, errors = SingleUse(), [], [], []
-    assert adopt(server, schwab_bundle(), out) == 0
+    rows, errors = [], []
 
     def one():
         try:
@@ -594,12 +596,51 @@ def test_two_checks_at_once_never_spend_the_same_sign_in(store, tmp_path):
                                    clients=clients(server))["links"]["schwab"]["stage"])
         except Exception as exc:  # noqa: BLE001 - the test reports it
             errors.append(exc)
-    threads = [threading.Thread(target=one) for _ in range(4)]
+    threads = [threading.Thread(target=one) for _ in range(n)]
     [t.start() for t in threads]
     [t.join(30) for t in threads]
+    return rows, errors
+
+
+def test_two_checks_at_once_never_spend_the_same_sign_in(store, tmp_path):
+    """Four checks start together against a token endpoint that takes its time and refuses any refresh token used
+    twice. Security review 2026-12-06 (low): the first form of this test passed with every lock removed (nothing
+    made the readers overlap), so the second half shows this set-up DOES see the collision once the locks are gone."""
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    rows, errors = _race(tmp_path, server)
     assert errors == [] and rows == [core.CONNECTED] * 4
     assert server.reused == 0 and server.renewals == 5 and store.get("schwab_refresh_token") == server.valid
     assert json.loads((tmp_path / link_state.STATE).read_text())["links"]["schwab"]["stage"] == core.CONNECTED
+
+
+def test_without_the_locks_the_same_race_does_spend_a_sign_in_twice(store, tmp_path, monkeypatch):
+    """The control of the test above: the link's lock and the token manager's lock both taken away, the same four
+    checks send one refresh token more than once. If this ever stops failing-without-locks, the test above proves nothing."""
+    import contextlib
+
+    from sgt.brokers.schwab_auth import SchwabTokenManager
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    monkeypatch.setattr(runner, "locked", lambda root: contextlib.nullcontext())
+    monkeypatch.setattr(SchwabTokenManager, "_acquire_file_lock", lambda self: None)
+    _race(tmp_path, server)
+    assert server.reused >= 1
+
+
+@pytest.mark.parametrize("gone", ["link", "manager"])
+def test_either_lock_alone_still_keeps_checks_from_spending_a_sign_in_twice(store, tmp_path, monkeypatch, gone):
+    import contextlib
+
+    from sgt.brokers.schwab_auth import SchwabTokenManager
+    server, out = SingleUse(slow=0.1), []
+    assert adopt(server, schwab_bundle(), out) == 0
+    if gone == "link":
+        monkeypatch.setattr(runner, "locked", lambda root: contextlib.nullcontext())
+    else:
+        monkeypatch.setattr(SchwabTokenManager, "_acquire_file_lock", lambda self: None)
+    _race(tmp_path, server)
+    assert server.reused == 0 and server.renewals == 5
 
 
 def test_one_broker_can_be_checked_by_hand_and_the_runner_word_for_removal_says_what_it_does(store):
