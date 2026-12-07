@@ -11,7 +11,7 @@
      "state": "not signed in; Mac only", "link": "https://robinhood.com",
      "action": "Decide on Robinhood's Agentic Trading terms in your account. If you accept them, on the Mac: python scripts/broker_setup.py setup, and sign in on Robinhood's own page. Its sign-in page being reachable (checked 2026-12-05) is not a sign-in and does not show your account has the beta. Robinhood documents this access for an AI platform's connector on a desktop only: no link on this server."},
     {"id": "vendor-message", "title": "data-vendor message", "since": "2026-12-04", "link": "https://alpaca.markets/support/request",
-     "action": "Send the 11-question message about the full-tape plan from your account at the vendor's support request form. One message, no commitment."},
+     "action": "Send message A (four questions about the stock-data plan: paper keys, permitted use, total cost, cancelling) from your account at the vendor's support request form. Subject: 'Algo Trader Plus (stock data): four questions before subscribing'. Description: the text of docs/findings/vendor_message_a_stock_data.txt. Name and e-mail address: the account's own. No commitment. The options and locate questions are a separate message and do not hold the trial up."},
     {"id": "capture-go", "title": "full-tape capture go-ahead", "since": "2026-12-04",
      "action": "The paid-feed comparison capture is installed and inactive. It starts only on your explicit word, after the account questions are answered."}
   ]

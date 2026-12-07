@@ -115,7 +115,8 @@ the old one, never a silent swap.
 
 Why this section exists: the same missing-feed finding has come back three times (the late-seen stop of 12-02, the
 six model names with no usable quote at the options capture, seven of 23 short entry steps not decided). It is one
-bottleneck. Everything that can be settled without the vendor is settled here; what is left is one message.
+bottleneck. Everything that can be settled without the vendor is settled here; what is left for the stock-data
+trial is one four-question message (message A below).
 
 | Question | Answer | How it is known |
 |---|---|---|
@@ -126,53 +127,71 @@ bottleneck. Everything that can be settled without the vendor is settled here; w
 | Option history | "since February 2024"; bars, trades and quotes | source 9 |
 | The option exchange feed for these keys | refused with "OPRA agreement is not signed": an agreement, apart from the plan | read on the runner, 2026-12-04 |
 | How to subscribe | dashboard, "Plans & Features" in the left sidebar, then "Upgrade to AlgoTrader Plus" in the Market Data box | vendor's market-data FAQ (source 10) |
-| Does the paid plan cover requests made with paper-trading keys | **not stated**; the pages say only that the free plan is the default "for both Paper and Live trading accounts" | question 1 |
-| Fees beyond $99; professional or non-professional category | **not stated** | question 2 |
-| Billing, activation time, cancelling, a partial month | **not stated** | question 3 |
-| Where the option agreement is signed, its cost, whether it needs the paid plan | **not stated**; the two support articles one would expect do not exist (HTTP 404) | question 5 |
+| Does the paid plan cover requests made with paper-trading keys | **not stated**; the pages say only that the free plan is the default "for both Paper and Live trading accounts" | message A, question 1 |
+| Fees beyond $99; professional or non-professional category | **not stated** | message A, question 3 |
+| Billing, activation time, cancelling, a partial month | **not stated** | message A, question 4 |
+| Where the option agreement is signed, its cost, whether it needs the paid plan | **not stated**; the two support articles one would expect do not exist (HTTP 404) | message B, question 1 |
 
-**The one message.** Destination: the vendor's support request form, https://alpaca.markets/support/request, sent
-by the owner while logged in to the account the questions are about (no support e-mail address is printed on the
-vendor's support or contact pages). It asks; it asserts nothing about the account. It replaces the 15-question
-draft of 12-03: four of those are answered above.
+**Two messages, kept apart (owner 2026-12-07: "stop making unrelated questions prerequisites to the equity-feed
+trial").** Destination of both: the vendor's support request form, https://alpaca.markets/support/request, sent by
+the owner while logged in to the account the questions are about (no support e-mail address is printed on the
+vendor's support or contact pages). Each asks; neither asserts anything about the account. The eleven-question
+draft of 12-04 is replaced by these.
 
-> Subject: Questions before subscribing to Algo Trader Plus and using locates
+**Message A: the stock-data plan. The only message the trial waits for.**
+
+The form (read 2026-12-07; it is shown without signing in and its markup offers no pre-filling by link): four
+required fields, "Name", "Email", "Subject", "Description", and "Submit". The e-mail address is what ties the
+request to the account, so it is the account's own. Subject: the line below. Description: the body, kept ready to
+paste in `docs/findings/vendor_message_a_stock_data.txt` (`pbcopy < docs/findings/vendor_message_a_stock_data.txt`
+puts it on the clipboard). Name, e-mail address and the submission are the owner's.
+
+> Subject: Algo Trader Plus (stock data): four questions before subscribing
+>
+> Hello. I would like written answers to four questions, for the account registered under the e-mail address this
+> request is sent from.
+>
+> 1. Paper keys. Does an Algo Trader Plus subscription apply to stock market-data requests (REST and streaming,
+>    the SIP feed) made with the paper-trading API keys of the same login, or only to live-trading keys? Can it
+>    be subscribed from an account that so far has only used paper trading?
+> 2. Permitted use. The data would be used by automated programs that the account holder runs on a cloud server,
+>    stored there, and shown to the account holder only: on a private web page behind a secret link that only the
+>    account holder opens, and in text messages to the account holder's own phone. Nobody else sees it and
+>    nothing is redistributed. Is that use permitted under the standard terms, and does it change the subscriber
+>    category or the fees?
+> 3. Total cost. Beyond the $99 a month shown on your plans page, are there exchange, per-user or other fees? Is a
+>    professional or non-professional declaration required, what decides the category, and what does each cost?
+> 4. Billing and cancelling. How is the subscription billed, how soon after upgrading is the entitlement active,
+>    can it be cancelled at any time, and is a partial month pro-rated or refunded?
+>
+> Thank you.
+
+**Message B: options data and short locates. Separate; its answers do not delay the stock-data trial.** Sent
+whenever the owner chooses; nothing in stages 1 to 3 below reads them.
+
+> Subject: Options data (OPRA) and short locates: questions
 >
 > Hello. I would like written answers to the questions below, for the account this request is sent from.
 >
-> Market data plan
-> 1. Does an Algo Trader Plus subscription apply to market-data requests made with the paper-trading API keys of
->    the same login, or only to live-trading keys? Can it be subscribed from an account that so far has only
->    used paper trading?
-> 2. Beyond the $99 a month shown on your plans page, are there exchange, per-user or other fees? Is a
->    professional or non-professional declaration required, what decides the category, and what does each cost?
-> 3. How is the subscription billed, how soon after upgrading is the entitlement active, can it be cancelled at any
->    time, and is a partial month pro-rated or refunded?
-> 4. The data would be used by automated programs that the account holder runs on a cloud server, stored there,
->    and shown to the account holder only: on a private web page behind a secret link that only the account holder
->    opens, and in text messages to the account holder's own phone. Nobody else sees it and nothing is
->    redistributed. Is that use (automated use, storage, and private display to the account holder alone) permitted
->    under the standard terms, and does it change the subscriber category or the fees?
->
 > Options data
-> 5. A request for the OPRA feed is refused with "OPRA agreement is not signed". Where is that agreement signed,
+> 1. A request for the OPRA feed is refused with "OPRA agreement is not signed". Where is that agreement signed,
 >    does it carry any fee, is it available without Algo Trader Plus, and does it apply to paper-trading keys?
-> 6. With the OPRA feed, can historical quotes and trades of expired contracts be queried?
+> 2. With the OPRA feed, can historical quotes and trades of expired contracts be queried?
 >
 > Short locates (the locate quote and locate request endpoints in your API reference)
-> 7. Your documentation says hard-to-borrow short sales are restricted to eligible margin accounts. What makes an
+> 3. Your documentation says hard-to-borrow short sales are restricted to eligible margin accounts. What makes an
 >    account eligible, and how is eligibility requested?
-> 8. Is there any charge, commitment or limit for calling the locate QUOTE endpoint without requesting a locate?
+> 4. Is there any charge, commitment or limit for calling the locate QUOTE endpoint without requesting a locate?
 >    What rate limit applies to it?
-> 9. During which hours are locate quotes served, and how fresh is the quantity and fee in a quote?
-> 10. How long does an accepted locate last, and is its fee charged when the locate is accepted or when it is used?
-> 11. Where can the stock borrow rate that applies to a held hard-to-borrow short position be read (API field or
->     report) before the position is opened?
+> 5. During which hours are locate quotes served, and how fresh is the quantity and fee in a quote?
+> 6. How long does an accepted locate last, and is its fee charged when the locate is accepted or when it is used?
+> 7. Where can the stock borrow rate that applies to a held hard-to-borrow short position be read (API field or
+>    report) before the position is opened?
 >
 > Thank you.
 
 **The trial, in three stages that are not to be confused (owner 2026-12-04; nothing is subscribed).** One month of
-the paid plan, $99 by the plans page, plus whatever question 2 adds. The definition is the 11-27 text with its
+the paid plan, $99 by the plans page, plus whatever message A's question 3 adds. The definition is the 11-27 text with its
 amendment of 12-04; this is its order of events.
 
 | Stage | When | What it can show | What it cannot |

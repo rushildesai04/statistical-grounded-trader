@@ -26,7 +26,7 @@ import pandas as pd
 from sgt.fast import est_costs, fade
 from sgt.fast import patterns as pt
 from sgt.fast.fade import ET
-from sgt.fast.tape_check import DELAY, LATE, RECHECK, Bars
+from sgt.fast.tape_check import BASIS, DELAY, LATE, RECHECK, Bars
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -89,8 +89,12 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             if not done:
                 continue
             n += 1
+            # 2026-12-07: the long row has no revision record, so the decision line is where the live observation
+            # this booking replaced is kept (the last mark; a live exit and its time when there was one)
             db.decide("long", r["id"], r["symbol"], r["status"], "est_closed", LATE, None, exit=px, exit_at=iso(at),
-                      official_tape_read_at=iso(now), was=r.get("reason"))
+                      official_tape_read_at=iso(now), was=r.get("reason"), basis=BASIS, decided_at=iso(now),
+                      was_last=r.get("est_last"), was_exit=r.get("est_exit"), was_exit_at=r.get("est_exit_at"),
+                      position_state="open -> closed at decided_at" if was_open else "unchanged (already closed live)")
             if was_open:
                 t = pt.Trade(r["kind"], "long", pd.Timestamp(started), entry, pd.Timestamp(at), px, "stop", px / entry - 1)
                 send(long_book.exit_text(db, r, t, late=True)        # 2026-12-07: a booked price, not worded as a sale

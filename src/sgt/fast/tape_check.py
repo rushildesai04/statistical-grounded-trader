@@ -26,7 +26,7 @@ from typing import Callable
 import pandas as pd
 
 from sgt.fast import est_costs
-from sgt.fast.fade import WEIGHT, day_est_pnl, exit_source_safe, nav
+from sgt.fast.fade import WEIGHT, day_est_pnl, exit_source_safe, exposure, nav
 from sgt.fast.fade_rule import ET, STOP, VETO_EXIT
 from sgt.ops.store import OpsStore, iso, utcnow
 
@@ -41,6 +41,30 @@ CORRECTABLE = ("60 min", "close", VETO_EXIT)        # exits the live feed chose;
 MAX_ROWS = 60
 Bars = Callable[[str, datetime, datetime], pd.DataFrame]   # (symbol, start, end) -> official 1-minute bars, ts = start
 REPLACED = ("est_exit", "est_exit_at", "reason", "est_last", "est_last_print_at")   # what a revision overwrites
+# Owner 2026-12-07 (ICCM): "A retrospective replay close must remain distinguishable from an observed live paper
+# exit." On the row it is: the reason ``LATE`` and the revision record. The decision line now says it in so many
+# words, with the two times apart (``exit_at`` = the candle's start, in the past; ``decided_at`` = when the position
+# left the live state) and what the booking did to the state the gates read.
+BASIS = "retrospective: booked by rule from an official candle, after the fact; not an exit our feed saw"
+
+
+def effects(was_open: bool, before: tuple[int, float] | None, after: tuple[int, float] | None) -> dict:
+    """What one booking changed in the state that trading decisions read, for the decision line. A correction of a
+    trade the live book had already closed changes none of it. Counts that could not be read are left out."""
+    out = {"position_state": "open -> closed at decided_at" if was_open else "unchanged (already closed live)",
+           "long_lock_on_stock": "released at decided_at" if was_open else "unchanged (released at the live exit)"}
+    if before is not None and after is not None:
+        out.update(open_before=before[0], open_after=after[0], gross_before=round(before[1], 6),
+                   gross_after=round(after[1], 6))
+    return out
+
+
+def _exposure(db: OpsStore) -> tuple[int, float] | None:
+    try:
+        return exposure(db)
+    except Exception:  # noqa: BLE001 - a record of the state: failing to read it must never stop the correction
+        log.exception("exposure not read for the decision line")
+        return None
 
 
 def revision(r: dict, src: dict) -> str | None:
@@ -117,6 +141,7 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             if src:                                  # empty = the record could not be built (logged); the stop stands
                 src["exit_src_note"] = AT_OPEN if px > entry * (1 + STOP) + 1e-9 else AT_LEVEL
             rev = revision(r, src)
+            before = _exposure(db)
             with db.tx() as c:
                 if was_open:
                     done = c.execute(
@@ -140,7 +165,9 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             n += 1
             db.decide("short", r["id"], r["symbol"], r["status"], "est_closed", LATE, None, exit=px, exit_at=iso(at),
                       official_tape_read_at=iso(now), was=r.get("reason"), was_exit=r.get("est_exit"),
-                      was_exit_at=r.get("est_exit_at"), src=src.get("exit_src"), src_note=src.get("exit_src_note"))
+                      was_exit_at=r.get("est_exit_at"), src=src.get("exit_src"), src_note=src.get("exit_src_note"),
+                      basis=BASIS, decided_at=iso(now), was_last=r.get("est_last"),
+                      was_last_print_at=r.get("est_last_print_at"), effects=effects(was_open, before, _exposure(db)))
             cost = est_costs.cost("short", r["symbol"], r["est_entry_at"], entry) or 0.0
             g = (entry - px) / entry - cost
             v = nav(db)

@@ -951,9 +951,10 @@ def official(due: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
         info = due.set_index("id")
         for i, r in out[ok].iterrows():
             d = info.loc[r.id]
-            if d.reason == fade.VETO_EXIT and isinstance(d.est_exit_at, str):
+            no_at = fade.owner_no_at(d.to_dict())      # 2026-12-07: also after a late-stop correction relabelled it
+            if no_at is not None:
                 c = early_cover(store, d.symbol, str(d.session), pd.Timestamp(r.entry_ts), float(r.entry),
-                                pd.Timestamp(d.est_exit_at))
+                                pd.Timestamp(no_at))
                 if c is not None:
                     g = (r.entry - c) / r.entry
                     out.at[i, "cover"], out.at[i, "gross"], out.at[i, "net"] = c, g, g - r.cost_rt - LOCATE
@@ -979,7 +980,7 @@ def with_v1(out: pd.DataFrame, due: pd.DataFrame, store: ParquetBarStore) -> pd.
             d = info.loc[r.id]
             if isinstance(r.why, str) and r.why:
                 v = calc_v1.not_computed("the result was scored at the live entry, not the tested way")
-            elif "reason" in info.columns and d.reason == fade.VETO_EXIT:
+            elif "reason" in info.columns and fade.owner_no(d.to_dict()):
                 v = calc_v1.not_computed("the owner's NO exit")
             else:
                 try:
