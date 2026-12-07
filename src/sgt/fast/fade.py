@@ -276,15 +276,33 @@ def _no_row(db: OpsStore, a: LiveAlert, now: datetime, what: str) -> str:
     return what
 
 
-def day_est_pnl(db: OpsStore, session: str) -> float:
-    """Estimated NAV fraction realized today (closed estimates; open trades at their last mark), after estimated
-    costs (2026-11-16, ``est_costs``: the texted day total used to be before costs)."""
+def day_est_parts(db: OpsStore, session: str) -> dict:
+    """The day's estimate in its two populations, each ``(trades, NAV fraction after estimated costs)``: ``closed``
+    (estimated exits on record) and ``open`` (still open, at their last mark, which is a last print and can be old).
+
+    2026-12-07 (owner brief on CHGA / STAK): the texted day line gave the COUNT of closed trades beside DOLLARS that
+    also held the open trades' marks. The CHGA exit text said "3 trades, -$848": -$803.46 was the three closed
+    trades and -$44.88 was the STAK short, still open, marked at a print 16 minutes old (the stock was halted). The
+    next text said -$220, not -$848 + $583. No number was wrong; the line named one population and summed two."""
     with db.tx() as c:
-        rows = c.execute("SELECT symbol, weight, est_entry, est_entry_at, COALESCE(est_exit, est_last) px FROM "
+        rows = c.execute("SELECT status, symbol, weight, est_entry, est_entry_at, COALESCE(est_exit, est_last) px FROM "
                          "fade_trades WHERE session=? AND status IN ('open','est_closed') AND est_entry > 0",
                          (session,)).fetchall()
-    nets = [(r["weight"], est_costs.net("short", r["symbol"], r["est_entry_at"], r["est_entry"], r["px"])) for r in rows]
-    return sum(w * n for w, n in nets if n is not None)
+    out = {"closed": [0, 0.0], "open": [0, 0.0]}
+    for r in rows:
+        n = est_costs.net("short", r["symbol"], r["est_entry_at"], r["est_entry"], r["px"])
+        part = out["open" if r["status"] == "open" else "closed"]
+        part[0] += 1
+        part[1] += r["weight"] * n if n is not None else 0.0
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+def day_est_pnl(db: OpsStore, session: str) -> float:
+    """Estimated NAV fraction realized today (closed estimates; open trades at their last mark), after estimated
+    costs (2026-11-16, ``est_costs``: the texted day total used to be before costs). The two populations apart:
+    ``day_est_parts``."""
+    parts = day_est_parts(db, session)
+    return parts["closed"][1] + parts["open"][1]
 
 
 def gate(db: OpsStore, session: str, now: datetime) -> str | None:
@@ -860,10 +878,9 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
         g = (entry - exit_px) / entry - cost             # 2026-11-16: the texted result is after estimated costs
         v = nav(db)
         usd = g * (r["weight"] or WEIGHT) * v
-        with db.tx() as c:
-            n_day = c.execute("SELECT COUNT(*) FROM fade_trades WHERE session=? AND status='est_closed'",
-                              (r["session"],)).fetchone()[0]
-        send(out_text(r, entry, exit_px, why, usd, day_est_pnl(db, r["session"]) * v, n_day, cost=cost, src=source))
+        day = day_est_parts(db, r["session"])           # 2026-12-07: closed and still-open apart, each with its count
+        send(out_text(r, entry, exit_px, why, usd, day["closed"][1] * v, day["closed"][0], cost=cost, src=source,
+                      open_day=(day["open"][0], day["open"][1] * v)))
 
 
 def _company_news(db: OpsStore, r, flags: dict | None) -> bool:

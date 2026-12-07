@@ -26,7 +26,7 @@ from typing import Callable
 import pandas as pd
 
 from sgt.fast import est_costs
-from sgt.fast.fade import WEIGHT, day_est_pnl, exit_source_safe, exposure, nav
+from sgt.fast.fade import WEIGHT, day_est_parts, exit_source_safe, exposure, nav
 from sgt.fast.fade_rule import ET, STOP, VETO_EXIT
 from sgt.ops.store import OpsStore, iso, utcnow
 
@@ -173,10 +173,9 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             v = nav(db)
             usd = g * (r["weight"] or WEIGHT) * v
             if was_open:
-                with db.tx() as c:
-                    n_day = c.execute("SELECT COUNT(*) FROM fade_trades WHERE session=? AND status='est_closed'",
-                                      (r["session"],)).fetchone()[0]
-                send(out_text(r, entry, px, LATE, usd, day_est_pnl(db, r["session"]) * v, n_day, cost=cost))
+                day = day_est_parts(db, r["session"])
+                send(out_text(r, entry, px, LATE, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
+                              open_day=(day["open"][0], day["open"][1] * v)))
             else:
                 send(correction_text(r, entry, px, at, g, usd, cost))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id
