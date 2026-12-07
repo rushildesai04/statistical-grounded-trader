@@ -83,7 +83,7 @@ def test_an_open_short_is_closed_at_the_stop_once_the_official_tape_shows_it(db)
     assert bold(f"({-0.2 - cost:+.1%})") in sent[0]
     # owner 2026-12-07 (ICCM): the booked price is the rule's assumption and is not worded as a cover
     assert "bought back" not in sent[0]
-    assert "no cover was seen. Booked by rule at $1.85, the stop level: an assumption, not a fill" in sent[0]
+    assert "Paper short reference $1.54 → reconstructed exit by rule at $1.85 (the stop level), not an observed fill" in sent[0]
     assert tc.check(db, sent.append, MPU, now=at("11:12")) == 0 and len(sent) == 1          # once
 
 
@@ -98,7 +98,7 @@ def test_a_timer_cover_after_an_official_stop_is_corrected_once(db):
     cost = est_costs.cost("short", "MPU", iso(IN), 1.54)
     (text,) = sent
     assert "CORRECTION" in text and "10:54 ET" in text and f"{-0.2 - cost:+.1%}" in text
-    assert f"not the {(1.54 - 1.70) / 1.54 - cost:+.1%} texted earlier" in text and "$1.7 later" in text
+    assert f"not the {(1.54 - 1.70) / 1.54 - cost:+.1%} texted earlier" in text and "(the estimated cover was $1.7, later)" in text and "we covered" not in text and "Paper short reference $1.54; reconstructed exit by rule at $1.848, not an observed fill" in text
     usd = (-0.2 - cost) * 0.0125 * fade.nav(db)
     assert f"(-${abs(usd):,.0f})" in text
     assert tc.check(db, sent.append, MPU, now=at("11:20")) == 0 and len(sent) == 1
@@ -213,8 +213,8 @@ def test_a_stop_booked_afterwards_is_never_texted_as_a_cover_and_says_what_our_f
     sent = []
     assert tc.check(db, sent.append, lambda s, a, b: f, now=day("10:17:10")) == 1
     (text,) = sent
-    assert "bought back" not in text and "→ no cover was seen. Booked by rule at $1.45, the stop level" in text
-    assert "an assumption, not a fill" in text and "the free live feed did not show it" in text
+    assert "bought back" not in text and "Paper short reference $1.21 → reconstructed exit by rule at $1.45 (the stop level)" in text
+    assert "not an observed fill" in text and "the free live feed did not show it" in text and "    Reconstructed exit $1.45: at the stop level" in text
     assert "Our live feed's last print before that: $1.08 at 10:13:53 ET" in text
     r = row(db, rid)                                      # the record itself is unchanged by the wording
     assert (r["status"], r["reason"]) == ("est_closed", tc.LATE) and r["est_exit"] == pytest.approx(1.205 * 1.2)
@@ -226,9 +226,10 @@ def test_a_stop_booked_at_a_gap_open_says_so_and_a_live_exit_keeps_its_own_words
 
     r = {"symbol": "GAPX", "est_last": None, "est_last_print_at": None}
     gap = ft.out_text(r, 2.00, 2.60, tc.LATE, -30.0, -30.0, 1)
-    assert "Booked by rule at $2.60, that minute's open, above the stop: an assumption, not a fill" in gap
+    assert "reconstructed exit by rule at $2.60 (that minute's open, above the stop), not an observed fill" in gap
     assert "last print" not in gap                        # no live print on the row: the line is left out, never guessed
     bad = ft.out_text({"symbol": "GAPX", "est_last": 2.1, "est_last_print_at": "not a time"}, 2.00, 2.40, tc.LATE, -20.0, -20.0, 1)
-    assert "Booked by rule at $2.40, the stop level" in bad and "last print" not in bad      # unreadable: left out
+    assert "reconstructed exit by rule at $2.40 (the stop level)" in bad and "last print" not in bad      # unreadable: left out
     live = ft.out_text(r, 2.00, 2.45, "stop", -22.0, -22.0, 1)                               # seen live: a cover, as before
-    assert "Shorted $2.00 → bought back $2.45 · 🛑 stop triggered: price rose 20% over our short" in live
+    assert "Paper short reference $2.00 → estimated cover $2.45 · 🛑 stop triggered: price rose 20% over our short" in live
+    assert "    Estimated cover $2.45:" in live and "bought back" not in live and "filled" not in live

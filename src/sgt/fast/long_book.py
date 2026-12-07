@@ -1199,7 +1199,7 @@ def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str =
     name, win = NAMES.get(s.kind, s.kind), TESTED_WIN.get(s.kind)
     cost = est_costs.cost("long", symbol, t.entry_ts.to_pydatetime(), t.entry) or 0.0
     lines = [f"[SGT] ✅ {bold('LONG IN')} · {bold(f'BUY {symbol}')} @ {bold(f'${t.entry:.2f}')}",
-             f"💬 Bought ${usd:,.0f} of {symbol}: we make money if it rises",
+             f"💬 Paper buy reference ${t.entry:.2f}: ${usd:,.0f} of {symbol}; we make money if it rises",
              "🎲 " + (f"Past win rate {bold(f'{win:.0%}')} · " if win is not None else "") + f"{name}: "
              + italic(f"avg {long_shadow.TESTED.get(s.kind, 0):+.1%}/trade over {TESTED_N.get(s.kind, 0):,} past trades")
              + " (live paper test)",
@@ -1262,15 +1262,16 @@ def exit_text(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late
     if late:
         level = dict(r).get("stop")
         how = "that minute's open, under the stop" if level and t.exit < float(level) - 1e-9 else "the stop level"
-        lines.append(f"Bought ${t.entry:.2f} → no sale was seen. Booked by rule at ${t.exit:.2f}, {how}: an assumption, "
-                     f"not a fill · {EXIT_WHY.get(t.reason, t.reason)}")
+        lines.append(f"Paper buy reference ${t.entry:.2f} → reconstructed exit by rule at ${t.exit:.2f} ({how}), not an "
+                     f"observed fill · {EXIT_WHY.get(t.reason, t.reason)}")
     else:
-        lines.append(f"Bought ${t.entry:.2f} → sold ${t.exit:.2f} · {EXIT_WHY.get(t.reason, t.reason)}")
+        lines.append(f"Paper buy reference ${t.entry:.2f} → estimated sale ${t.exit:.2f} · "
+                     f"{EXIT_WHY.get(t.reason, t.reason)}")
     move = t.exit / t.entry - 1
     lines.append("💡 Why: " + (f"price rose {move:.1%} while we were long" if move > 0 else
                               f"price fell {abs(move):.1%} while we were long" if move < 0 else "price did not move"))
     if t.reason == "stop" and dict(r).get("stop"):     # owner 2026-11-25: the stop's loss in its parts, never "capped"
-        lines += stop_lines("long", t.entry, float(r["stop"]), t.exit, cost)
+        lines += stop_lines("long", t.entry, float(r["stop"]), t.exit, cost, late=late)
     if seen:                                           # 2026-11-25: how this stop was seen, and what that is not
         at = pd.Timestamp(seen["print_at"]).tz_convert(ET)
         lines.append(italic(f"Seen on a free-feed print of ${seen['print_px']:.2f} at {at:%H:%M:%S} ET, before its candle "

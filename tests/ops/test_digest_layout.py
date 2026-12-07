@@ -280,7 +280,7 @@ def test_fills_show_the_last_position_per_symbol(db):
              dict(strategy="megacap", symbol="META", target=-0.25, price=641.37),
              dict(strategy="megacap", symbol="GOOGL", target=0.0, price=288.15)]
     text = digest.build(db, NOW, fills=fills, problems=[], broker=None, research=[])
-    assert f"{bold('Filled at close')}: megacap: META short 25% @641.37, GOOGL flat @288.15" in text
+    assert f"{bold('Booked at close (paper)')}: megacap: META short 25% @641.37, GOOGL flat @288.15" in text
     assert text.count("META") == 1
 
 

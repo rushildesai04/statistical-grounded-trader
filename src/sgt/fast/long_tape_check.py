@@ -118,7 +118,8 @@ def correction_text(db: OpsStore, r: dict, entry: float, px: float, at: datetime
     sign = ("+" if usd >= 0 else "-") + f"${abs(usd):,.0f}"
     return (f"[SGT] ✏️ CORRECTION · {r['symbol']} long: the stop traded at {at.astimezone(ET):%H:%M} ET on the official "
             f"tape, before our sale. The free live feed did not show it.\n"
-            f"Result: {g:+.1%} ({sign}), not the {was:+.1%} texted earlier. Bought ${entry:.4g}, stop ${px:.4g} "
-            f"(we sold ${was_px:.4g} later: {r['reason']}).\n"
+            f"Result: {g:+.1%} ({sign}), not the {was:+.1%} texted earlier. Paper buy reference ${entry:.4g}; "
+            f"reconstructed exit by rule at ${px:.4g}, not an observed fill (the estimated sale was ${was_px:.4g}, "
+            f"later: {r['reason']}).\n"
             f"Estimate after about {cost:.1%} costs; the official number comes tonight. A late correction, not stop "
             "protection.")

@@ -824,7 +824,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
             w = f["target"]
             by.setdefault(name(strat), []).append(
                 f"{sym} {'flat' if abs(w) < 1e-6 else ('long' if w > 0 else 'short') + f' {abs(w):.0%}'} @{f['price']:.2f}")
-        lines += ["", f"\U0001F9FE {bold('Filled at close')}: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items())]
+        lines += ["", f"\U0001F9FE {bold('Booked at close (paper)')}: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items())]
 
     if broker:
         lines += ["", f"\U0001F3E6 {broker}"]

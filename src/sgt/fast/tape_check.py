@@ -191,6 +191,7 @@ def correction_text(r: dict, entry: float, px: float, at: datetime, g: float, us
     sign = lambda x: ("+" if x >= 0 else "-") + f"${abs(x):,.0f}"  # noqa: E731
     return (f"[SGT] ✏️ CORRECTION · {r['symbol']} short: the stop was hit at {at.astimezone(ET):%H:%M} ET on the "
             f"official tape, before our cover. The free live feed did not show it.\n"
-            f"Result: {g:+.1%} ({sign(usd)}), not the {was:+.1%} texted earlier. Shorted ${entry:.4g}, stop "
-            f"${px:.4g} (we covered ${was_px:.4g} later on the timer).\n"
+            f"Result: {g:+.1%} ({sign(usd)}), not the {was:+.1%} texted earlier. Paper short reference ${entry:.4g}; "
+            f"reconstructed exit by rule at ${px:.4g}, not an observed fill (the estimated cover was ${was_px:.4g}, "
+            f"later).\n"
             f"Estimate after about {cost:.1%} costs; the official number comes tonight.")

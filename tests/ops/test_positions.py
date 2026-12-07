@@ -174,7 +174,7 @@ def test_an_order_waiting_for_its_fill_and_a_refused_order_are_never_shown_as_ch
     assert msft["status"] == "open" and [f["k"] for f in msft["flags"]] == ["waiting"]
     waiting = by(got["events"], status="waiting")
     assert sorted((e["symbol"], e["kind"], e["price"], e["usd"], e["cost"], e["price_kind"]) for e in waiting) == [
-        ("AAPL", "open", None, None, None, "not filled yet"), ("MSFT", "close", None, None, None, "not filled yet")]
+        ("AAPL", "open", None, None, None, "not booked yet"), ("MSFT", "close", None, None, None, "not booked yet")]
     aapl = by(got["episodes"], symbol="AAPL")[0]
     assert aapl["status"] == "waiting" and aapl["result"] is None and aapl["entry_px"] is None and aapl["alloc"] is None
     assert aapl["waiting_note"] == "fills at the 2026-11-20 close" and msft["waiting_note"] is None
@@ -233,12 +233,17 @@ def test_alert_trades_are_an_open_and_a_close_each_with_the_books_own_dollars_an
     assert a["live"]["entry"] == 10.1 and a["live"]["exit"] == 9.2                         # the estimate, shown beside
     assert c3["result_kind"] == "live estimate" and [x["k"] for x in c3["flags"]] == ["estimate"] and c3["status"] == "closed"
     assert [e["status"] for e in by(got["events"], ep="fade:3")] == ["estimate", "estimate"]
+    # owner 2026-12-07: a paper entry is a reference price and a live exit an estimate; neither is worded as a fill
+    assert [e["price_kind"] for e in sorted(by(got["events"], ep="fade:3"), key=lambda e: e["id"])][0] == \
+        "paper short reference (live estimate)"
+    assert [e["price_kind"] for e in sorted(by(got["events"], ep="fade:3"), key=lambda e: e["id"])][1].startswith(
+        "estimated cover (live estimate)")
     wait = eps["fade:4"]                                   # review 2026-12-05: not a held position with blank numbers
     assert wait["status"] == "waiting" and wait["result"] is None and wait["alloc"] is None and wait["entry_px"] is None
     assert [(e["status"], e["price"], e["usd"]) for e in by(got["events"], ep="fade:4")] == [("waiting", None, None)]
     assert wait["waiting_note"].startswith("waiting for its entry") and [x["k"] for x in wait["flags"]] == ["waiting"]
     assert [(e["kind"], e["price"], e["price_kind"]) for e in sorted(by(got["events"], ep="fade:1"), key=lambda e: e["id"])] == [
-        ("open", 10.0, "settled (official bars)"), ("close", 9.0, "settled (official bars); 60 min")]
+        ("open", 10.0, "settled replay (official bars)"), ("close", 9.0, "settled replay (official bars); 60 min")]
     assert b["timeline"] and b["timeline"][0]["text"] == "pending -> open: entered" and a["timeline"] == []
     d = eps["long:1"]
     assert d["side"] == "long" and d["result"] == pytest.approx(NAV0 * 0.1 * 0.09) and "rules: B1" in d["provenance"]

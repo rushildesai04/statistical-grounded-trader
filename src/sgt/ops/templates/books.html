@@ -183,13 +183,13 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   <div id="top">
     <h1>All <em>books</em></h1>
     <p class="lede">What each book holds now, what it traded before, and how every position changed. Every book is paper:
-      no figure here is broker-confirmed. A change is an order the book filled; a day a position was only kept is
+      no figure here is broker-confirmed. A change is an order the book booked on paper; a day a position was only kept is
       renewed or carried, never a purchase.</p>
     <div class="legend" aria-label="What kind of record a figure is">
       <span class="badge settled" title="The book's own booked figure: official closes, or the official bars replayed by the tested rule">settled / booked</span>
       <span class="badge est" title="The listener's own path on the free feed, until the nightly settle replaces it">live estimate</span>
       <span class="badge model" title="The nightly execution model's own line: shown beside the settled result, never instead of it">execution model</span>
-      <span class="badge waiting" title="Ordered or alerted, not filled yet: no price and no dollars">waiting</span>
+      <span class="badge waiting" title="Ordered or alerted, not booked yet: no price and no dollars">waiting</span>
       <span class="badge plain" title="No broker is connected and no order is sent: nothing here is a broker fill">broker-confirmed: none (paper)</span>
     </div>
   </div>
@@ -261,7 +261,7 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
       <label>Direction<select id="f-side"><option value="">long and short</option><option value="long">long</option><option value="short">short</option></select></label>
       <label>Change<select id="f-kind"><option value="">every change</option><option value="open">open</option><option value="increase">increase</option>
         <option value="reduce">reduce</option><option value="close">close</option><option value="reversal">reversal</option>
-        <option value="waiting">waiting for its fill</option><option value="estimate">live estimate</option><option value="void">void</option></select></label>
+        <option value="waiting">waiting to be booked</option><option value="estimate">live estimate</option><option value="void">void</option></select></label>
     </div>
     <div class="rowbar">
       <span class="small" id="hist-range"></span>
@@ -326,7 +326,7 @@ function bookRank(k) { const i = DATA.books.findIndex(b => b.key === k); return 
 function jump(id) { const n = $(id); if (n) n.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" }); }
 function recordBadge(e) {                  // which kind of record a history row is
   if (e.status === "void") return badge("void", "plain", "The book refused this order: nothing changed");
-  if (e.status === "waiting") return badge("waiting", "waiting", "Not filled yet: no price and no dollars");
+  if (e.status === "waiting") return badge("waiting", "waiting", "Not booked yet: no price and no dollars");
   if (e.status === "estimate") return badge("live estimate", "est", "Not settled yet: the listener's own path on the free feed");
   return badge("settled", "settled", "The book's own booked figure");
 }
@@ -474,7 +474,7 @@ function renderPositions() {
     const d = td(tr, "Direction", e.side); d.append(el("span", "sub", e.kind_short || ""));
     const a = td(tr, "Allocation", e.status === "waiting" ? wt(e.weight_first) : pct(Math.abs(e.weight), 1), "r"); a.append(el("span", "sub", e.status === "waiting" ? "ordered" : usd(e.alloc)));
     if (e.status !== "waiting" && num(e.weight)) { const w = el("span", "wbar"); w.style.width = Math.min(100, Math.round(Math.abs(e.weight) * 100)) + "%"; a.append(w); }
-    const en = td(tr, "Entry", e.status === "waiting" ? "not filled yet" : px(e.entry_px), "nw"); en.append(el("span", "sub", e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET"));
+    const en = td(tr, "Entry", e.status === "waiting" ? "not booked yet" : px(e.entry_px), "nw"); en.append(el("span", "sub", e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET"));
     const m = td(tr, "Latest mark", px(e.mark_px), "nw"); m.append(el("span", "sub", e.mark_at ? when(e.mark_at) + " ET" : "none yet"));
     const r = td(tr, "Unrealized", usd(e.result, true), "r " + cls(e.result)); r.append(el("span", "sub", num(e.gross) ? "price move " + pct(e.gross, 2) : e.result_kind));
     const s = td(tr, "Status"); const fl = el("div", "flags"); fl.append(badge(e.status === "waiting" ? "waiting" : "open", e.status === "waiting" ? "waiting" : "open"));
@@ -593,7 +593,7 @@ function renderDetail(id) {
   const k = $("d-kpis"); k.replaceChildren();
   kpi(k, "Realized", closed && num(e.result) ? usd(e.result, true) : "none", closed ? e.result_kind : daily ? "nothing is realized while it is open: the book marks the whole holding to each close and keeps no separate figure for a partial reduction" : "none until it closes", closed ? cls(e.result) : "");
   kpi(k, "Unrealized", !closed && num(e.result) ? usd(e.result, true) : "none", closed ? "the position is closed" : e.result_kind, !closed ? cls(e.result) : "");
-  kpi(k, "Original entry", e.status === "waiting" ? "not filled" : px(e.entry_px), e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET · " + wt(e.side === "short" ? -Math.abs(e.weight_first) : Math.abs(e.weight_first)));
+  kpi(k, "Original entry", e.status === "waiting" ? "not booked" : px(e.entry_px), e.status === "waiting" ? (e.waiting_note || "waiting") : when(e.opened_at) + " ET · " + wt(e.side === "short" ? -Math.abs(e.weight_first) : Math.abs(e.weight_first)));
   if (closed) kpi(k, "Final close", px(e.exit_px), when(e.closed_at) + " ET");
   else if (e.status === "open") kpi(k, "Latest mark", px(e.mark_px), (e.mark_at ? when(e.mark_at) + " ET · " : "") + "weight " + pct(Math.abs(e.weight), 1) + " · " + usd(e.alloc));
   if (num(e.gross)) kpi(k, "Price move", pct(e.gross, 2), num(e.net) ? "after costs " + pct(e.net, 2) : daily ? plural(e.sessions, "session") + " held" : "");

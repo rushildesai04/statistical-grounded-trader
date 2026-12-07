@@ -77,7 +77,7 @@ def test_first_long_to_fill_with_tie_order_and_honest_text(db):
     # owner 2026-11-20 ("why are the texts different"): the long card is laid out like the fade's entry card
     assert sent[0].split("\n") == [
         f"[SGT] ✅ {bold('LONG IN')} · {bold('BUY ABCD')} @ {bold('$10.55')}",
-        "💬 Bought $404 of ABCD: we make money if it rises",
+        "💬 Paper buy reference $10.55: $404 of ABCD; we make money if it rises",
         "🎲 red-candle break: " + italic("avg -2.4%/trade over 754 past trades") + " (live paper test)",
         "    " + italic("Past figures: a replay of past alerts on candles, no real fills. Averages, not a forecast for "
                         "this trade."),
@@ -108,7 +108,7 @@ def test_live_book_equals_the_research_simulator(db):
     # 2026-11-16: the texted estimate is after the estimated round-trip spread (+6.6% move, 0.8% costs)
     assert len(sent) == 2 and sent[1].split("\n") == [                                  # at test size
         f"[SGT] 🟢 {bold('LONG OUT')} · {bold('ABCD')} · made {bold('+$24 (+5.9%)')}",
-        "Bought $10.55 → sold $11.25 · 🎯 target hit", "💡 Why: price rose 6.6% while we were long",
+        "Paper buy reference $10.55 → estimated sale $11.25 · 🎯 target hit", "💡 Why: price rose 6.6% while we were long",
         f"📅 Today: 1 long, {bold('+$24')}", "📈 https://www.tradingview.com/chart/?symbol=ABCD",
         italic("Paper, estimate after about 0.8% costs (spread); official numbers in the midnight summary.")]
 
@@ -478,7 +478,7 @@ def test_a2_long_sells_at_the_next_open_after_a_red_fill_candle(db, monkeypatch)
     lb.tick(db, feed(RED_DAY), sent.append, now=at(4))
     (t,) = trades(db)
     assert (t["status"], t["reason"], t["est_exit"]) == ("est_closed", "red", 10.40)
-    assert "fill candle closed red, out at the next open" in sent[-1] and "Bought $10.55 → sold $10.40" in sent[-1]
+    assert "fill candle closed red, out at the next open" in sent[-1] and "Paper buy reference $10.55 → estimated sale $10.40" in sent[-1]
 
 
 def test_a_long_opened_before_a2_keeps_its_old_exit_live_and_official(db):
@@ -511,10 +511,10 @@ def test_a_stopped_long_card_reads_like_fade_out_and_adds_up_the_day(db, monkeyp
     # owner 2026-11-25: never "loss capped". The stop's loss in its parts (the row's stop is 1.20: the sale at 1.19 is
     # 0.8 points past it), and a stop that is a trigger, not a cap.
     stop_part = [f"🛑 Stop $1.20 triggered: intended price risk {(1.20 - 1.28) / 1.28:+.1%}. A stop is a trigger, not a cap.",
-                 f"    Estimated exit $1.19: 0.8 points beyond the stop · about {c_lo * 100:.1f} points of costs"]
+                 f"    Estimated sale $1.19: 0.8 points beyond the stop · about {c_lo * 100:.1f} points of costs"]
     assert lb.exit_text(db, r, t).split("\n") == [
         f"[SGT] 🛑 {bold('LONG OUT')} · {bold('LOSR')} · lost {bold(f'-${abs(usd):,.0f} ({net:+.1%})')}",
-        "Bought $1.28 → sold $1.19 · 🛑 stop triggered", "💡 Why: price fell 7.0% while we were long",
+        "Paper buy reference $1.28 → estimated sale $1.19 · 🛑 stop triggered", "💡 Why: price fell 7.0% while we were long",
         *stop_part,
         f"📅 Today: 2 longs, {bold(lb._usd(day))}", "📈 https://www.tradingview.com/chart/?symbol=LOSR",
         "🖼 All trades: https://example.invalid/page/",
