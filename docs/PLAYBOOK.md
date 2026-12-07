@@ -853,6 +853,74 @@ The day's other two shorts, same three records: EZGO +25.0% live, +22.54% settle
 thin, borrow conflict, restriction flag); TDIC +0.4% live, +2.38% settled, +1.65% modeled. Settled, the three
 shorts sum to about +$44 on $1,186 each.
 
+### 2026-12-07 (Mon): ICCM short, stop seen late (live record -20.0% before costs; our feed showed +10.4% when the stop was booked)
+
+A focused verification of the known missing-stop class (MPU 11-17, GLXG, BFRG 12-02), not a new audit. Read from the
+alert rows, the decision record, the exit-source record and the official tape (23,769 prints from 09:51 to 10:18,
+read whole; the one-exchange feed's 105 prints beside it). Times ET. Size: 1.25% of $95,194.42 =
+$1,189.93 (988 shares at 1.205), read from the decision record.
+
+| Step | Time | What |
+|---|---|---|
+| Alert (volume increasing) posted | 09:50:10 | received 09:50:17.0 (7.0 s; push) |
+| Sources read | 09:50:18 | a broker's stock-loan list of 09:40:28: 85,000 shares at 191% a year (a list, not a locate); the paper broker: not shortable. The vendor's news feed held nothing; the row carries a current-report flag (posts cite a 6-K that morning; the filing itself was not read for this review, and a flag is context, not a cause) |
+| Channel's own NEWS alert for the stock | 09:50:33 | its row refused (news rule); it does not touch the first alert's row, by design |
+| Entry, inside the registered entry minute | 09:51:08.3 | estimate 1.205 = the one-exchange print of 09:51:05.9. Official quote then: bid 1.21 x 300, ask 1.22 x 1,200 |
+| Path | to 10:01 | official minute bars from the entry minute: low 1.19, high 1.43 |
+| **Stop crossed** (stop 1.446) | **10:01:45.222** | first official print at or above it: 1.45, 2 shares (odd lot); the first of 100 shares or more 94 ms later (1.45, 129 shares). 352 prints and 71,052 shares at or above the stop, all inside 6.08 seconds (the last at 10:01:51.303); high 1.47. Quote at the crossing: bid 1.44 x 300, ask 1.45 x 2,500 |
+| What our live feed showed | 09:51 to 10:18 | nothing at the stop: its highest print was 1.435 (26 shares, 10:01:44.997, a quarter of a second before the crossing) |
+| After the crossing | 10:02 to 10:17 | the official tape fell to 1.00 (10:14) |
+| **Detected** | **10:17:10.6** | by the official-tape check, reading the 10:01 one-minute candle once it was free: 15 min 25.4 s after the first print at the stop. Our feed's last print then: 1.08 (10:13:53). Official quote then: bid 1.08 x 5,100, ask 1.09 x 500 |
+
+**Two records kept apart on the row.** The live paper observation: the position open, last print 1.08 at 10:13:53,
++10.4% before costs, no exit. The delayed reconstruction: cover booked at 1.446, the stop level, exit time 10:01:00
+(the candle's start, labelled "not a print time"), decided 10:17:10.64, source age 970.6 s, -20.0% before costs. The
+revision record holds every value the check replaced. The booked price is the rule's assumption. It is not an
+execution and it is not a price anything of ours saw. It is not the favourable choice either: at detection the ask
+was 1.09, where the short was up about 9.5%; the rule cannot take that exit because its stop had triggered 15
+minutes earlier. A resting stop order would have become a market order at the crossing, against 2,500 shares shown
+at 1.45 and prints to 1.47 in the next six seconds: at or a little past the stop, by an amount nobody can know. This
+one difference of about 30 points is one observation. In BFRG the same delay hid a loss that stayed a loss. The delay
+neither helps nor hurts as a rule; it removes the stop for a quarter of an hour.
+
+**What the delayed booking changed in the live state, and what it did not.**
+
+| State | Rule in the code | This trade |
+|---|---|---|
+| The position | open to closed at 10:17:10.64; live marks stop; the owner's pending NO request is expired ("trade closed") | so recorded |
+| Short book limits | count requests and open shorts only: 40 open, 200% of the book | 1 open and 1.25% before, 0 after. Never near a limit: the next short (JLHL, 10:59:08) would have passed with ICCM still open |
+| Size of later trades | book value from settled trades only | unchanged: JLHL sized on the same $95,194.42 at 1.25% |
+| Second short on the stock, 7-day repeat rule | count the alert in any state | unchanged |
+| A long on the same stock (owner 2026-11-20: no long while our short on it is open) | the lock follows the short's status | released at 10:17:10, by the reconstruction alone until 10:51:08 (when the live timer would have closed the short); on the full tape the short had ended at 10:01:45. In those windows no ICCM long was armed, opened or recorded |
+| The day's texted total | closed estimates, open trades at their last mark | from 10:17:10 carries the booked stop in place of the last mark (1.08) |
+
+So the delayed booking does change live state: it closes the position, removes it from the open count and releases
+the long lock on that stock. Today it released no limit that was binding and permitted no trade that was taken.
+
+**One defect, fixed with this entry.** The exit text of 10:17:10 read "Shorted $1.21 → bought back $1.45" above the
+late-stop line: a price booked by rule, worded as a cover, sent while the market was 1.08 x 1.09. (The trade card on
+the site has said "an assumption, not an execution" since #250; the text had not been changed.) A stop booked
+afterwards now reads "no cover was seen. Booked by rule at $1.45, the stop level: an assumption, not a fill", with
+our feed's last print before the check on its own line; the long book's text the same ("no sale was seen"). Wording
+only: no price, result, state or rule changes.
+
+**The settled and execution-model records** are written tonight (20:40 and 21:25) and are added here when they
+exist. Stated beforehand so it is not read as a contradiction: the settled replay uses its own entry (the first
+official minute after the alert plus ten seconds) and therefore its own stop level; it need not show a stop where
+the live record does. None of the three is a broker fill and none is preferred.
+
+**Classification.** The known data limitation of the live path: the one-exchange feed missed the crossing by a cent
+and a half, so for 15 minutes 25 seconds the paper position had no stop in any live sense. Not a recording defect;
+one wording defect, fixed. No rule is proposed and no search is opened from this trade. Whether the short could have
+been opened at all (the paper broker listed no shares; the other list showed them at 191% a year) is the open
+question of the whole book, not of this trade.
+
+**What would change it, and what that would not prove.** A real-time full tape in the live stop check would have
+seen the crossing at 10:01:45. That is a paid entitlement, not bought: the runner's keys were refused the full tape
+again today (seven checks, 11:10). The blocking step is the owner's one support message
+(`locate_feasibility_2026-12-02.md`, section 5). A timely stop would make this record's stop an observation instead
+of an assumption. It would not make the trade a winner: the full tape did trade through the stop.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

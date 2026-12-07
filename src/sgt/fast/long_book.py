@@ -1246,16 +1246,24 @@ def _day(db: OpsStore, session: str) -> tuple[int, float]:
     return n, usd
 
 
-def exit_text(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None) -> str:
+def exit_text(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late: bool = False) -> str:
     """The LONG OUT card, laid out like FADE OUT (owner 2026-11-20): result first, the two prices and why it closed,
-    what the price did, the day so far, the links. Quoted after the estimated round-trip spread (2026-11-16)."""
+    what the price did, the day so far, the links. Quoted after the estimated round-trip spread (2026-11-16).
+    ``late`` (owner 2026-12-07): the exit was booked afterwards by the official-tape check; its price is the rule's
+    assumption (the stop, or that minute's open when it opened under the stop) and is not worded as a sale."""
     cost = est_costs.cost("long", r["symbol"], dict(r).get("entry_ts"), t.entry) or 0.0
     net = t.gross - cost
     usd = (r["weight"] or fade.WEIGHT) * nav(db) * net               # final pass F-2: the long book's own value
     mark = "🛑" if t.reason == "stop" else ("🟢" if net > 0 else "🔴")
     sym, both = r["symbol"], f"{_usd(usd)} ({net:+.1%})"
-    lines = [f"[SGT] {mark} {bold('LONG OUT')} · {bold(sym)} · {'made' if net > 0 else 'lost'} {bold(both)}",
-             f"Bought ${t.entry:.2f} → sold ${t.exit:.2f} · {EXIT_WHY.get(t.reason, t.reason)}"]
+    lines = [f"[SGT] {mark} {bold('LONG OUT')} · {bold(sym)} · {'made' if net > 0 else 'lost'} {bold(both)}"]
+    if late:
+        level = dict(r).get("stop")
+        how = "that minute's open, under the stop" if level and t.exit < float(level) - 1e-9 else "the stop level"
+        lines.append(f"Bought ${t.entry:.2f} → no sale was seen. Booked by rule at ${t.exit:.2f}, {how}: an assumption, "
+                     f"not a fill · {EXIT_WHY.get(t.reason, t.reason)}")
+    else:
+        lines.append(f"Bought ${t.entry:.2f} → sold ${t.exit:.2f} · {EXIT_WHY.get(t.reason, t.reason)}")
     move = t.exit / t.entry - 1
     lines.append("💡 Why: " + (f"price rose {move:.1%} while we were long" if move > 0 else
                               f"price fell {abs(move):.1%} while we were long" if move < 0 else "price did not move"))

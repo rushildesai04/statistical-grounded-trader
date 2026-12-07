@@ -59,6 +59,9 @@ def test_an_open_long_whose_stop_the_tape_crossed_is_closed_there_with_its_exit_
     assert pd.Timestamp(r["est_exit_at"]) == pd.Timestamp("2026-11-12 10:05", tz="America/New_York")
     assert len(sent) == 1 and bold("LONG OUT") in sent[0] and "stop triggered" in sent[0] and "A stop is a trigger, not a cap." in sent[0] and "capped" not in sent[0]
     assert "Seen late: the stop traded at 10:05 ET on the official tape" in sent[0]
+    # owner 2026-12-07: the booked price is the rule's assumption and is not worded as a sale
+    assert "→ sold" not in sent[0]
+    assert "Bought $5.30 → no sale was seen. Booked by rule at $5.14, the stop level: an assumption, not a fill" in sent[0]
     assert lt.check(db, sent.append, tape(("10:05", 5.20, 5.22, 5.10)), now=LATER) == 0 and len(sent) == 1   # once
 
 
@@ -129,3 +132,15 @@ def test_first_stop_reads_only_sane_rows():
     f = pd.DataFrame({"ts": [IN + timedelta(minutes=1)], "open": [5.2], "high": [5.2], "low": [5.14]})
     assert lt.first_stop(f, IN, LATER, STOP, TARGET) == ((IN + timedelta(minutes=1)), STOP)             # at the stop counts
     assert lt.first_stop(f, IN, LATER, STOP - 0.01, TARGET) is None
+
+
+def test_a_long_stop_booked_at_a_gap_open_says_so_and_a_live_exit_is_still_a_sale(db):
+    import sgt.fast.long_book as lb
+    from sgt.fast import patterns as pt
+
+    rid, sent = long(db), []
+    assert lt.check(db, sent.append, tape(("10:03", 5.30, 5.35, 5.28), ("10:05", 5.00, 5.02, 4.95)), now=LATER) == 1
+    assert "Booked by rule at $5.00, that minute's open, under the stop: an assumption, not a fill" in sent[0]
+    t = pt.Trade("L4b", "long", pd.Timestamp(IN), ENTRY, pd.Timestamp(IN + timedelta(minutes=2)), 5.13, "stop", 5.13 / ENTRY - 1)
+    live = lb.exit_text(db, row(db, rid), t)
+    assert "Bought $5.30 → sold $5.13 · 🛑 stop triggered" in live and "Booked by rule" not in live
