@@ -61,7 +61,7 @@ def test_an_open_long_whose_stop_the_tape_crossed_is_closed_there_with_its_exit_
     assert "Seen late: the stop traded at 10:05 ET on the official tape" in sent[0]
     # owner 2026-12-07: the booked price is the rule's assumption and is not worded as a sale
     assert "→ sold" not in sent[0]
-    assert "Bought $5.30 → no sale was seen. Booked by rule at $5.14, the stop level: an assumption, not a fill" in sent[0]
+    assert "Paper buy reference $5.30 → reconstructed exit by rule at $5.14 (the stop level), not an observed fill" in sent[0]
     assert lt.check(db, sent.append, tape(("10:05", 5.20, 5.22, 5.10)), now=LATER) == 0 and len(sent) == 1   # once
 
 
@@ -75,7 +75,7 @@ def test_a_long_texted_as_target_is_corrected_once_when_the_tape_stopped_it_firs
     cost = est_costs.cost("long", "ADXN", iso(IN), ENTRY) or 0.0
     assert len(sent) == 1 and sent[0].startswith("[SGT] ✏️ CORRECTION · ADXN long: the stop traded at 10:04 ET")
     assert f"Result: {STOP / ENTRY - 1 - cost:+.1%}" in sent[0] and f"not the {TARGET / ENTRY - 1 - cost:+.1%} texted earlier" in sent[0]
-    assert "(we sold $5.62 later: target)" in sent[0] and "not stop\nprotection" not in sent[0] and "not stop protection" in sent[0]
+    assert "(the estimated sale was $5.62, later: target)" in sent[0] and "we sold" not in sent[0] and "not stop\nprotection" not in sent[0] and "not stop protection" in sent[0]
     assert lt.check(db, sent.append, bars, now=LATER) == 0 and len(sent) == 1
 
 
@@ -140,7 +140,7 @@ def test_a_long_stop_booked_at_a_gap_open_says_so_and_a_live_exit_is_still_a_sal
 
     rid, sent = long(db), []
     assert lt.check(db, sent.append, tape(("10:03", 5.30, 5.35, 5.28), ("10:05", 5.00, 5.02, 4.95)), now=LATER) == 1
-    assert "Booked by rule at $5.00, that minute's open, under the stop: an assumption, not a fill" in sent[0]
+    assert "reconstructed exit by rule at $5.00 (that minute's open, under the stop), not an observed fill" in sent[0]
     t = pt.Trade("L4b", "long", pd.Timestamp(IN), ENTRY, pd.Timestamp(IN + timedelta(minutes=2)), 5.13, "stop", 5.13 / ENTRY - 1)
     live = lb.exit_text(db, row(db, rid), t)
-    assert "Bought $5.30 → sold $5.13 · 🛑 stop triggered" in live and "Booked by rule" not in live
+    assert "Paper buy reference $5.30 → estimated sale $5.13 · 🛑 stop triggered" in live and "econstructed" not in live

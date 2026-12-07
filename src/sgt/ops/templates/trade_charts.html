@@ -654,14 +654,20 @@ function card(t, i) {
   const model = t.kind === "model";
   const top = el("div", "top");
   const kindText = model
-    ? (isLong(t) ? "LONG" : "SHORT") + " · " + (t.book || "model") + " · decided " + clock(t.alert_at) + " ET, filled at the close"
+    ? (isLong(t) ? "LONG" : "SHORT") + " · " + (t.book || "model") + " · decided " + clock(t.alert_at) + " ET, booked at the close (paper)"
     : (isLong(t) ? "LONG · " + (t.setup || "") : "SHORT · " + (KIND[t.alert_type] || t.alert_type)) + " · alert " + hhmm(t.alert_at) + " ET";
   top.append(el("span", "sym", t.symbol), el("span", "kind", kindText));
   const label = t.ret == null ? "open" : (t.usd != null ? money(t.usd) + " · " : "") + pct(t.ret) + (t.official ? "" : " est");
   top.append(el("span", "pill", label));
   const facts = el("div", "facts");
   const fact = (k, v) => { const s = el("span", null, k + " "); s.append(el("b", null, v)); facts.append(s); };
-  if (t.entry) fact(isLong(t) ? "buy" : "short", "$" + t.entry.toFixed(2));
+  // Owner 2026-12-07: one vocabulary. A paper trade's entry is a reference price, its live exit an estimate, an exit
+  // booked afterwards from the official tape a reconstruction, a settled figure a replay; none is a fill.
+  const refK = model ? (isLong(t) ? "buy" : "short") : t.official ? (isLong(t) ? "replay buy" : "replay short")
+    : (isLong(t) ? "paper buy reference" : "paper short reference");
+  const outK = t.official ? (isLong(t) ? "replay sale" : "replay cover") : t.exit_note ? "reconstructed exit"
+    : (isLong(t) ? "estimated sale" : "estimated cover");
+  if (t.entry) fact(refK, "$" + t.entry.toFixed(2));
   if (model) {
     if (t.status === "closed" && t.exit) fact(isLong(t) ? "sell" : "cover", "$" + t.exit.toFixed(2));
     if (t.weight != null) fact("size", (Math.abs(t.weight) * 100).toFixed(1) + "% of book");
@@ -674,7 +680,7 @@ function card(t, i) {
     scoreBox(t.score).forEach(n => c.append(n));
     c.append(el("div", "conf-note", t.timeframe === "1Day" ? "daily bars" : "5-minute bars"));
   } else {
-    if (t.exit) fact(isLong(t) ? "sell" : "cover", "$" + t.exit.toFixed(2));
+    if (t.exit) fact(outK, "$" + t.exit.toFixed(2));
     if (t.reason) fact("exit", t.reason);
     // audit 2026-11-21: a settled card shows the official exit; what the live feed texted is kept when it differed
     if (t.live_reason) fact("texted live", t.live_reason);
@@ -1045,11 +1051,12 @@ const jnCap = s => String(s || "").charAt(0).toUpperCase() + String(s || "").sli
 // The owner's title line: "ZDGE — short $3.13, cover $2.82: about a 9.9% gain (live estimate)".
 function jnHeadline(e) {
   const k = jnKind(e), long = jnSide(e) === "LONG", r = jnResult(e);
-  if (k === "book") return e.symbol + " — " + (e.strategy || "model") + " " + jnSide(e).toLowerCase() + (e.fill_price != null ? ", filled " + jnPx(e.fill_price) : "");
+  if (k === "book") return e.symbol + " — " + (e.strategy || "model") + " " + jnSide(e).toLowerCase() + (e.fill_price != null ? ", booked " + jnPx(e.fill_price) + " (paper)" : "");
   const off = e.status === "settled" && e.entry != null && e.cover != null;
   const a = off ? e.entry : e.est_entry, b = off ? e.cover : e.est_exit;
-  let s = e.symbol + " — " + (long ? "long " : "short ") + (jnPx(a) || "–");
-  if (b != null) s += ", " + (long ? "sell " : "cover ") + jnPx(b);
+  const late = !off && e.reason === "stop (official tape, seen late)";
+  let s = e.symbol + " — " + (off ? (long ? "long " : "short ") : (long ? "paper buy reference " : "paper short reference ")) + (jnPx(a) || "–");
+  if (b != null) s += ", " + (off ? (long ? "sell " : "cover ") : late ? "reconstructed exit by rule " : (long ? "estimated sale " : "estimated cover ")) + jnPx(b);
   if (r.ret != null) s += ": about a " + Math.abs(r.ret * 100).toFixed(1) + "% " + (r.ret > 0 ? "gain" : "loss") + (r.official ? " (settled rule replay, after costs)" : " (live estimate)");
   return s;
 }
@@ -1063,7 +1070,7 @@ function jnBorrow(e) {          // owner note on STAK 2026-11-10: a short nobody
 
 function jnTimeline(e) {
   return [["alert", jnEt(e.posted_at)], ["spike bar", jnEt(e.bar_ts)], ["live entry", jnEt(e.est_entry_at)],
-    ["live exit", jnEt(e.est_exit_at)], ["filled", e.fill_session], ["alert type", e.alert_type], ["proposal", e.label],
+    ["live exit", jnEt(e.est_exit_at)], ["booked (paper)", e.fill_session], ["alert type", e.alert_type], ["proposal", e.label],
     ["setup", e.kind ? e.kind + (jnViews[e.key] && jnViews[e.key].setup ? " · " + jnViews[e.key].setup : "") : null],
     ["buy trigger", jnPx(e.trigger)], ["target", jnKind(e) === "long" ? jnPx(e.target) : null]];
 }
@@ -1076,9 +1083,11 @@ function jnKnew(e) {
 }
 function jnPrices(e) {
   const v = jnViews[e.key], long = jnKind(e) === "long";
-  return [["entry (official)", jnPx(e.entry)], ["entry (live)", jnPx(e.est_entry)], [long ? "sell (official)" : "cover (official)", jnPx(e.cover)],
-    ["exit (live)", jnPx(e.est_exit)], ["exit reason", e.reason], ["status", e.status], ["stop", v && v.stop ? jnPx(v.stop) : jnPx(e.stop)],
-    ["weight", jnKind(e) === "book" && e.target != null ? (e.target * 100).toFixed(1) + "%" : null], ["fill", jnPx(e.fill_price)],
+  const lateX = e.reason === "stop (official tape, seen late)";
+  return [["entry (settled replay)", jnPx(e.entry)], [long ? "paper buy reference (live)" : "paper short reference (live)", jnPx(e.est_entry)],
+    [long ? "sale (settled replay)" : "cover (settled replay)", jnPx(e.cover)],
+    [lateX ? "reconstructed exit by rule (not an observed fill)" : long ? "estimated sale (live)" : "estimated cover (live)", jnPx(e.est_exit)], ["exit reason", e.reason], ["status", e.status], ["stop", v && v.stop ? jnPx(v.stop) : jnPx(e.stop)],
+    ["weight", jnKind(e) === "book" && e.target != null ? (e.target * 100).toFixed(1) + "%" : null], ["booked at (paper)", jnPx(e.fill_price)],
     ["money score", v && v.score ? scoreText(v.score) + (v.score.go != null ? (v.score.go ? " · GO" : " · NO-GO") : "") : null]];
 }
 function jnXPosts(e) { let xp = []; try { xp = JSON.parse(e.x_cat_posts || "[]"); } catch (err) { xp = []; } return Array.isArray(xp) ? xp.slice(0, 5) : []; }
@@ -1480,7 +1489,7 @@ function ovCallSet(c) {
 
 function ovCalls(body, calls) {
   const sec = el("section", "ov-sec");
-  sec.append(el("h2", null, "Latest model calls (decided 15:50 ET, filled at the close)"));
+  sec.append(el("h2", null, "Latest model calls (decided 15:50 ET, booked at the close, paper)"));
   sec.append(el("p", "ov-note", "The tested record is how often calls like this won in the model's own 2018-2026 out-of-sample record. It is not a prediction."));
   if (calls == null) sec.append(el("p", "ov-muted", "unavailable"));
   else if (!calls.length) sec.append(el("p", "ov-muted", "All flat"));

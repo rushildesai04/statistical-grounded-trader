@@ -214,7 +214,9 @@ def ask_text(symbol: str, alert_type: str, px: float | None, size: float, ctx: d
     head = f"{bold(f'SHORT {symbol}')} @ {bold('$' + _fmt(px)) if px else 'market'}"
     (_, win, avg, n_past), label = _row(alert_type, ctx, at)
     lines = [f"✅ {bold('FADE IN')} · {head}" if out_at else f"🔻 {head}",
-             f"💬 {'Shorted' if out_at else 'Short'} ${size:,.0f} of {symbol}: we make money if it falls",
+             # Owner 2026-12-07: the entry price of a paper trade is a reference (a print of our feed), never a fill.
+             (f"💬 Paper short reference ${_fmt(px)}: ${size:,.0f} of {symbol}; we make money if it falls" if out_at and px
+              else f"💬 Short ${size:,.0f} of {symbol}: we make money if it falls"),
              # OMH review 2026-11-09: "Confidence 98/100" read as "98% sure this trade wins". Owner 2026-11-10: the
              # confidence "makes no sense". The stored ``conf`` (how sure the AVERAGE is positive) is no per-trade
              # number, so the text shows only the win rate and average of the past trades it comes from, and how
@@ -311,8 +313,8 @@ def late_stop_lines(r: dict, entry: float, exit_px: float) -> list[str]:
     and is worded as one; our feed's last print before the check, when the row still holds it, is said beside it.
     ``r`` is the row as it stood BEFORE the check closed it. Never raises: the text must go out."""
     how = "that minute's open, above the stop" if exit_px > entry * (1 + STOP) + 1e-9 else "the stop level"
-    lines = [f"Shorted ${_fmt(entry)} → no cover was seen. Booked by rule at ${_fmt(exit_px)}, {how}: an assumption, "
-             "not a fill", EXIT_WHY[LATE_STOP]]
+    lines = [f"Paper short reference ${_fmt(entry)} → reconstructed exit by rule at ${_fmt(exit_px)} ({how}), not an "
+             "observed fill", EXIT_WHY[LATE_STOP]]
     try:
         last, last_at = r.get("est_last"), r.get("est_last_print_at")
         if last and last_at:
@@ -323,7 +325,26 @@ def late_stop_lines(r: dict, entry: float, exit_px: float) -> list[str]:
     return lines
 
 
-def stop_lines(side: str, entry: float, stop: float, exit_px: float, cost: float) -> list[str]:
+# Owner 2026-12-07: one vocabulary for every text and the site. An entry price of a paper trade is a "paper short
+# reference" / "paper buy reference"; an exit the live feed gave is an "estimated cover" / "estimated sale"; an exit
+# booked afterwards from the official tape is a "reconstructed exit by rule, not an observed fill". "Filled" and
+# "broker-confirmed" are kept for records a broker supplies; none exists in a paper book.
+EXIT_LABEL = {"short": "Estimated cover", "long": "Estimated sale"}
+RECONSTRUCTED = "Reconstructed exit"
+
+
+def age_words(src: dict | None) -> str:
+    """" (last trade, 6 s old)" for an exit whose price is a print with a known age, else "". Read from the exit's
+    own source record (``exit_src_age_s``); never raises and never guesses an age."""
+    try:
+        age = (src or {}).get("exit_src_age_s")
+        note = str((src or {}).get("exit_src_note") or "")
+        return f" (last trade, {float(age):.0f} s old)" if age is not None and note == "observed" else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def stop_lines(side: str, entry: float, stop: float, exit_px: float, cost: float, late: bool = False) -> list[str]:
     """What a stop exit actually cost, in parts (owner 2026-11-25): the stop level and the price risk it stood for,
     the estimated exit price and how far past the stop that is, and the estimated costs. ``side`` "short" | "long".
     An estimate from the free feed: a real stop order becomes a market order when it triggers and fills where the
@@ -334,11 +355,12 @@ def stop_lines(side: str, entry: float, stop: float, exit_px: float, cost: float
     beyond = got - risk                                        # <= 0 when the exit is worse than the stop
     past = (f"{abs(beyond) * 100:.1f} points beyond the stop" if beyond < -0.00005 else "at the stop level")
     return [f"🛑 Stop ${_fmt(stop)} triggered: intended price risk {risk:+.1%}. A stop is a trigger, not a cap.",
-            f"    Estimated exit ${_fmt(exit_px)}: {past}" + (f" · about {cost * 100:.1f} points of costs" if cost > 0 else "")]
+            f"    {RECONSTRUCTED if late else EXIT_LABEL[side]} ${_fmt(exit_px)}: {past}"
+            + (f" · about {cost * 100:.1f} points of costs" if cost > 0 else "")]
 
 
 def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: float, n_day: int,
-             cost: float = 0.0) -> str:
+             cost: float = 0.0, src: dict | None = None) -> str:
     """FADE OUT text (owner request 2026-11-05: plain words): result first, what happened, why, the day so far.
     ``cost`` = the trade's estimated cost (``est_costs``, 2026-11-16): the headline percent is after it, like ``usd``
     and ``day_usd``; the two prices and the price move stay as traded."""
@@ -348,7 +370,8 @@ def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: flo
     verb = "made" if usd >= 0 else "lost"
     lines = [f"[SGT] {mark} {bold('FADE OUT')} · {bold(r['symbol'])} · {verb} {bold(f'{_usd(usd)} ({g:+.1%})')}"]
     lines += (late_stop_lines(r, entry, exit_px) if why == LATE_STOP else
-              [f"Shorted ${_fmt(entry)} → bought back ${_fmt(exit_px)} · {EXIT_WHY.get(why, why)}"])
+              [f"Paper short reference ${_fmt(entry)} → estimated cover ${_fmt(exit_px)}{age_words(src)} · "
+               f"{EXIT_WHY.get(why, why)}"])
     move = exit_px / entry - 1
     because = (f"price fell {abs(move):.1%} while we were short" if move < 0 else
                f"price rose {move:.1%} while we were short" if move > 0 else "price did not move")
@@ -364,7 +387,7 @@ def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: flo
     if known:
         lines.append("📎 Known at entry, not the cause: " + " · ".join(known))
     if why.startswith("stop"):                       # owner 2026-11-25: the stop's loss in its parts, never "capped"
-        lines += stop_lines("short", entry, entry * (1 + STOP), exit_px, cost)
+        lines += stop_lines("short", entry, entry * (1 + STOP), exit_px, cost, late=why == LATE_STOP)
     lines.append(f"📅 Today: {n_day} trades, {bold(_usd(day_usd))}")
     chart = news.chart_url(r["symbol"])
     if chart:

@@ -863,7 +863,7 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
         with db.tx() as c:
             n_day = c.execute("SELECT COUNT(*) FROM fade_trades WHERE session=? AND status='est_closed'",
                               (r["session"],)).fetchone()[0]
-        send(out_text(r, entry, exit_px, why, usd, day_est_pnl(db, r["session"]) * v, n_day, cost=cost))
+        send(out_text(r, entry, exit_px, why, usd, day_est_pnl(db, r["session"]) * v, n_day, cost=cost, src=source))
 
 
 def _company_news(db: OpsStore, r, flags: dict | None) -> bool:

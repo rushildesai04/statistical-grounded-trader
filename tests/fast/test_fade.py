@@ -93,7 +93,7 @@ def test_live_estimates_entry_stop_and_time_exit(db):
     fade.monitor(db, out, px.get, now=T10 + timedelta(seconds=20))
     assert [r["status"] for r in rows(db)] == ["open", "open", "filtered"]
     assert out[0].startswith(f"[SGT] ✅ {bold('FADE IN')} · {bold('SHORT UP')} @ {bold('$10.00')}\n"
-                             "💬 Shorted $5,000 of UP: we make money if it falls")             # 5% of $100k
+                             "💬 Paper short reference $10.00: $5,000 of UP; we make money if it falls")             # 5% of $100k
     assert "🛑 stop $12.00" in out[0] and "⏰ out 11:00 ET" in out[0]
     px.update(UP=12.5, DN=9.0)
     fade.monitor(db, out, px.get, now=T10 + timedelta(minutes=30))
@@ -108,17 +108,17 @@ def test_live_estimates_entry_stop_and_time_exit(db):
     c = est_costs.cost("short", "DN", dn["est_entry_at"], 10.0)
     assert c == pytest.approx(0.0127, abs=5e-5)
     assert out[-1] == (f"[SGT] 🟢 {bold('FADE OUT')} · {bold('DN')} · made {bold('+$436 (+8.7%)')}\n"
-                       "Shorted $10.00 → bought back $9.00 · ⏰ 60 minutes up\n"
+                       "Paper short reference $10.00 → estimated cover $9.00 · ⏰ 60 minutes up\n"
                        "💡 Why: price fell 10.0% while we were short\n"
                        f"📅 Today: 2 trades, {bold('-$877')}\n"
                        "📈 https://www.tradingview.com/chart/?symbol=DN\n"
                        + italic("Estimate after about 1.3% costs (spread + locate); official numbers in the midnight "
                                 "summary."))
     assert out[-2].startswith(f"[SGT] 🛑 {bold('FADE OUT')} · {bold('UP')} · lost {bold('-$1,314 (-26.3%)')}\n"
-                              "Shorted $10.00 → bought back $12.50 · 🛑 stop triggered: price rose 20% over our short\n")
+                              "Paper short reference $10.00 → estimated cover $12.50 · 🛑 stop triggered: price rose 20% over our short\n")
     # owner 2026-11-25: a stop is a trigger, not a cap. The loss in its parts: to the stop, beyond it, costs
     assert ("🛑 Stop $12.00 triggered: intended price risk -20.0%. A stop is a trigger, not a cap.\n"
-            "    Estimated exit $12.50: 5.0 points beyond the stop · about 1.3 points of costs\n") in out[-2]
+            "    Estimated cover $12.50: 5.0 points beyond the stop · about 1.3 points of costs\n") in out[-2]
     assert "capped" not in out[-2] and "Stop $" not in out[-1]                  # a timer exit carries no stop lines
     assert fade.day_est_pnl(db, DAY.isoformat()) == pytest.approx(0.05 * (-0.25 + 0.10 - 2 * c))
 
@@ -503,7 +503,7 @@ def test_no_exits_at_the_next_quote_and_late_codes_say_closed(db):
     assert got["NOX"]["status"] == "est_closed" and got["NOX"]["reason"] == fade.VETO_EXIT
     assert got["KEEP"]["status"] == "open"
     assert out[-1].startswith(f"[SGT] 🟢 {bold('FADE OUT')} · {bold('NOX')} · made")
-    assert "bought back $9.50 · 👋 you texted NO" in out[-1]
+    assert "estimated cover $9.50 · 👋 you texted NO" in out[-1]
     fade.monitor(db, out, lambda s: 9.5, now=T10 + timedelta(minutes=61))
     assert {r["symbol"]: r["reason"] for r in rows(db)}["KEEP"] == "60 min"
     assert ap.answer(db, ap.Command("NO", keep), "SM3", now=T10 + timedelta(minutes=62))[0] == \

@@ -109,7 +109,7 @@ def late_exit_note(t: dict) -> str | None:
         was = rev.get("replaced") if isinstance(rev.get("replaced"), dict) else {}
         last = _num(was.get("est_last"))
         last_at = pd.Timestamp(was["est_last_print_at"]).tz_convert(ET) if was.get("est_last_print_at") else None
-        note = (f"booked at ${_px4(float(rev['src_px']))} by rule: an assumption, not an execution. The official tape "
+        note = (f"reconstructed exit by rule at ${_px4(float(rev['src_px']))}: not an observed fill. The official tape "
                 f"reached the stop in the minute starting {candle:%H:%M} ET; our check saw it at {seen:%H:%M:%S} ET, "
                 f"{late:.0f} min later")
         if last is not None:

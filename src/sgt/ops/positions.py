@@ -42,7 +42,7 @@ MAX_TIMELINE = 400                          # sessions on one position's timelin
 MAX_SERIES = 260                            # sessions of a book's value drawn on its card (about a year)
 HEADLINE_SESSIONS = 8                       # sessions in the page's "report headline by session" table
 DAILY_COST = f"the book's {COST_BP:g} bp on every change of weight, charged on the book's value before that day's mark"
-MODEL_POLICY = ("re-decided every session at 15:50 ET and filled at that close; kept while the day's valid live "
+MODEL_POLICY = ("re-decided every session at 15:50 ET and booked at that close (paper); kept while the day's valid live "
                 "decision still calls it; with no valid decision it is closed at the next session's official open "
                 "(paper assumption)")
 
@@ -238,7 +238,7 @@ def _event(ep: dict, c: dict, cal, n: int, result: float | None = None) -> dict:
     return {"id": f"{ep['id']}:{n}", "ep": ep["id"], "book": ep["book"], "symbol": ep["symbol"], "side": ep["side"],
             "date": c["session"], "ts": _iso(_fill_time(cal, c)), "kind": c["kind"], "reversal": bool(c.get("reversal")),
             "w_from": c["w_from"], "w_to": c["w_to"], "usd": c["usd"], "price": None if waiting else c["price"],
-            "price_kind": "not filled yet" if waiting else PRICE_KIND.get(c["at"], c["at"]),
+            "price_kind": "not booked yet" if waiting else PRICE_KIND.get(c["at"], c["at"]),
             "cost": c["cost"], "result": result, "status": "waiting" if waiting else "filled",
             "source": c.get("source"), "label": c.get("label"), "orders": c.get("order_ids") or [],
             "decided": _iso(_dt(c.get("decided_at")))}
@@ -383,7 +383,7 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
                                if e["status"] == "scheduled" else None),
               "provenance": [f"order ids {', '.join(str(i) for c in e['changes'] for i in c['order_ids'])}",
                              f"first order written {e['decided_at']}",
-                             "prices: the official closes the book filled at"
+                             "prices: the official closes the book booked at (paper; no broker fill)"
                              + ("; an exit at the open used the listing exchange's opening-auction print"
                                 if any(c["at"] == "open" for c in e["changes"]) else "")]}
         if e.get("estimated"):
@@ -557,19 +557,25 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
         common = {"ep": ep["id"], "book": key, "symbol": r["symbol"], "side": side, "date": r["session"],
                   "reversal": False, "source": r.get("alert_type") or r.get("kind"), "label": None,
                   "orders": [r["id"]], "decided": _iso(_dt(r.get("posted_at") or r.get("created_at")))}
-        kind = "settled (official bars)" if settled else "live estimate"
+        # Owner 2026-12-07: one vocabulary. A paper trade's entry is a reference price, its live exit an estimate,
+        # an exit booked afterwards from the official tape a reconstruction; none is a fill.
+        kind = "settled replay (official bars)" if settled else "live estimate"
+        ref = kind if settled else ("paper buy reference" if side == "long" else "paper short reference") + " (live estimate)"
+        late = str(r.get("reason") or "") == "stop (official tape, seen late)"
+        out = kind if settled else ("reconstructed exit by rule, not an observed fill" if late else
+                                    ("estimated sale" if side == "long" else "estimated cover") + " (live estimate)")
         if status == "waiting":
             evs.append({**common, "id": f"{ep['id']}:0", "ts": None, "kind": "open", "w_from": 0.0, "w_to":
                         (w if side == "long" else -w), "usd": None, "price": None, "price_kind": "not entered yet",
                         "cost": None, "result": None, "status": "waiting"})
         elif r["status"] != "void":
             evs.append({**common, "id": f"{ep['id']}:0", "ts": ep["opened_at"], "kind": "open", "w_from": 0.0, "w_to":
-                        (w if side == "long" else -w), "usd": w * base, "price": entry_px, "price_kind": kind,
+                        (w if side == "long" else -w), "usd": w * base, "price": entry_px, "price_kind": ref,
                         "cost": None, "result": None, "status": "filled" if settled else "estimate"})
         if status == "closed":
             evs.append({**common, "id": f"{ep['id']}:1", "ts": ep["closed_at"], "kind": "close", "w_from":
                         (w if side == "long" else -w), "w_to": 0.0, "usd": w * base, "price": exit_px,
-                        "price_kind": kind + (f"; {why}" if why else ""), "cost": None, "result": usd,
+                        "price_kind": out + (f"; {why}" if why else ""), "cost": None, "result": usd,
                         "status": "filled" if settled else "estimate"})
     off = {"fade": fade.is_off, "long": long_book.is_off}.get(key)
     last = max((r["session"] for r in rows if r["status"] == "settled"), default=None)

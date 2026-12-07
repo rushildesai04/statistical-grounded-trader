@@ -363,7 +363,7 @@ BFRG_REV = json.dumps({"by": "official-tape stop check", "decided_at": "2026-12-
 def test_a_late_seen_stop_says_when_it_was_seen_and_that_its_price_is_an_assumption():
     """The row as the runner held it on 2026-12-02: the card must not read as a cover made at 14:11."""
     note = charts.late_exit_note({"exit_rev": BFRG_REV})
-    assert note == ("booked at $3.636 by rule: an assumption, not an execution. The official tape reached the stop in "
+    assert note == ("reconstructed exit by rule at $3.636: not an observed fill. The official tape reached the stop in "
                     "the minute starting 14:11 ET; our check saw it at 14:27:05 ET, 16 min later. Our live feed's last "
                     "print then: $3.43 at 14:26:41 ET")
     t = {"id": 691, "symbol": "BFRG", "session": "2026-12-02", "alert_type": "volume_increasing", "status": "est_closed",
