@@ -1,0 +1,11 @@
+Hello. I would like written answers to four questions, for the account registered under the e-mail address this request is sent from.
+
+1. Paper keys. Does an Algo Trader Plus subscription apply to stock market-data requests (REST and streaming, the SIP feed) made with the paper-trading API keys of the same login, or only to live-trading keys? Can it be subscribed from an account that so far has only used paper trading?
+
+2. Permitted use. The data would be used by automated programs that the account holder runs on a cloud server, stored there, and shown to the account holder only: on a private web page behind a secret link that only the account holder opens, and in text messages to the account holder's own phone. Nobody else sees it and nothing is redistributed. Is that use permitted under the standard terms, and does it change the subscriber category or the fees?
+
+3. Total cost. Beyond the $99 a month shown on your plans page, are there exchange, per-user or other fees? Is a professional or non-professional declaration required, what decides the category, and what does each cost?
+
+4. Billing and cancelling. How is the subscription billed, how soon after upgrading is the entitlement active, can it be cancelled at any time, and is a partial month pro-rated or refunded?
+
+Thank you.

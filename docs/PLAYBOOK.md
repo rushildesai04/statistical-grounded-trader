@@ -896,6 +896,9 @@ neither helps nor hurts as a rule; it removes the stop for a quarter of an hour.
 
 So the delayed booking does change live state: it closes the position, removes it from the open count and releases
 the long lock on that stock. Today it released no limit that was binding and permitted no trade that was taken.
+That is one day's observation and no proof for a day when a limit binds: the general case is in the JLHL entry
+below ("State after a stop booked afterwards") and in `tests/fast/test_retro_close.py`. After estimated costs
+(1.750%) the live record is -21.750%, about -$258.81.
 
 **One defect, fixed with this entry.** The exit text of 10:17:10 read "Shorted $1.21 → bought back $1.45" above the
 late-stop line: a price booked by rule, worded as a cover, sent while the market was 1.08 x 1.09. (The trade card on
@@ -917,9 +920,102 @@ question of the whole book, not of this trade.
 
 **What would change it, and what that would not prove.** A real-time full tape in the live stop check would have
 seen the crossing at 10:01:45. That is a paid entitlement, not bought: the runner's keys were refused the full tape
-again today (seven checks, 11:10). The blocking step is the owner's one support message
-(`locate_feasibility_2026-12-02.md`, section 5). A timely stop would make this record's stop an observation instead
+again today (seven checks, 11:10). The blocking step is the owner's four-question message about the stock-data plan
+(`locate_feasibility_2026-12-02.md`, section 5, message A). A timely stop would make this record's stop an observation instead
 of an assumption. It would not make the trade a winner: the full tape did trade through the stop.
+
+### 2026-12-07 (Mon): JLHL short, stop seen live (-21.95% before costs, -22.90% after), and the two stops of the day side by side
+
+Reported with ICCM (above) on the owner's word, as one investigation. Read from the alert rows, the decision record,
+the exit-source record and the official tape (42,645 prints in the 13.5 minutes before the exit, read whole; the
+one-exchange feed's 787 prints beside it). Times ET. Size: 1.25% of $95,194.42 = $1,189.93 (146 shares at 8.20).
+
+| Step | Time | What |
+|---|---|---|
+| Before the alert | 10:44 to 10:47, 10:54 to 10:57 | two halts (no official minute bars); the channel posted "halted" 10:54:37 and a NEWS alert 10:55:41 that carried no headline flag (not a tested kind: no row). Reopening print 10:58:40.739: 7.77, 29,880 shares |
+| Alert (resumed) posted | 10:58:41 | received 10:58:46.6 (5.6 s; push). A tested kind, the first tested alert of the stock that day |
+| Eligibility | 10:58:48 to 10:58:52 | vendor news: none; beta 1.48 (under 3); no alert in the prior 7 days; price inside $1 to $50; a broker's stock-loan list of 10:43:04: 9,000 shares at 119.8% a year (a list, not a locate); the paper broker: not shortable. An F-3 filed in the prior 30 days is flagged on the row: context known at the entry, not a cause |
+| Entry, inside the registered entry minute | 10:59:08.32 | estimate 8.20 = the one-exchange print of 10:59:06.05 (100 shares, 2.3 s old). Official quote 0.05 s before: bid 8.24 x 100, ask 8.26 x 100; 0.3 s after: bid 8.11 x 700; official prints in the next 2 s: 8.09 to 8.26 |
+| Path | 10:59 to 11:39 | official low 6.89 (11:05, the short up 16%), then a rally: highs 8.70 (11:18), 9.59 (11:30), 9.69 (11:34). Every official minute from 10:59 to 11:50 has a bar: no halt between the entry and the stop, none in the 11 minutes after |
+| **Stop crossed** (stop 9.84 = 8.20 x 1.2) | **11:39:03.387** | first official print at the stop: 9.84, 19 shares (odd lot, sweep); the first of 100 shares 0.15 ms later at 9.85. Quote just before: bid 9.76 x 200, ask 9.84 x 100. No official print reached 9.84 before this one (the highest was 9.6899) |
+| What our live feed showed | 11:39:03.545 | its first print at or above the stop, 158 ms after the official one: **10.00, 300 shares** (a sweep). Its print before that: 9.735 (25 shares, 11:39:02.67). The feed stepped over 9.84 to 10.00 |
+| **Detected and closed** | **11:39:09.30** | by the live monitor's next pass (it runs every 10 s): 5.92 s after the official crossing, 5.76 s after the feed's print. Booked at 10.00 |
+| The market at the decision | 11:39:03.5 to 11:39:09.3 | 1,136 official prints, 81,696 shares, 9.77 to 10.21. Official quote at the decision: bid 10.09 to 10.10, ask 10.12 to 10.16 for 100 to 200 shares. Two seconds later: 9.80 x 9.90 |
+
+**Was $10.00 observed, stale or assumed?** Observed: a print of our own feed, recorded with its time, the feed's
+latest print of 100 shares or more when the monitor decided (the three later prints it had were odd lots at 9.95,
+9.95 and 10.10). It was 5.76 seconds old, and in those seconds the official tape had moved on: the ask at the
+decision was 10.12 to 10.16. So the booked cover is an observed price that a buy order sent at the decision would
+not have got: such an order pays the ask, about 1.5 to 2.0 points of the entry worse than what was booked. The
+execution model prices exactly that tonight. It is not a retrospective assumption: nothing was booked for a time
+before the monitor looked.
+
+**The reported loss, unrounded.** (8.20 - 10.00) / 8.20 = -21.951% before costs. Estimated costs 0.952% (spread
+and the assumed locate). Net -22.903% = -$272.53. In parts: -20.000 points to the stop level, -1.951 points beyond
+it (the text's "2.0 points beyond the stop"), -0.952 points of costs (the text's "about 1.0"). Twenty of the 22.9
+points are the stop itself: the stock rose 20% from the entry, and that part is the rule's loss, not slippage and
+not data. The 1.95 points beyond the stop are the feed's step from 9.735 to 10.00 and the monitor's pass; with the
+ask at the decision the overrun would be nearer 3.4 to 3.9 points.
+
+**The two mechanisms.**
+
+| | ICCM | JLHL |
+|---|---|---|
+| How the stop was found | afterwards: the official one-minute candle, read when it became free | live: a print of our own feed |
+| Official crossing to our decision | 15 min 25.4 s | 5.92 s |
+| Booked price | 1.446, the stop level: a rule's assumption, no print of ours | 10.00: our feed's own print, 5.76 s old |
+| Booked exit time | 10:01:00, the candle's start: 16 minutes before the decision | 11:39:09.30, the decision itself |
+| State changed retrospectively | the position closed at the decision (10:17:10), with an exit time and price in the past | no: everything is dated at the decision |
+| Entry support | 1.205 against an official bid of 1.21 x 300 for 988 shares: at the bid or better for 300, unknown beyond | 8.20 against an official bid of 8.24 x 100 that became 8.11 x 700 0.3 s later, for 146 shares: not supported for the whole order |
+| Borrow | assumed: the paper broker listed none; another broker's list showed 85,000 at 191% a year | assumed: the paper broker listed none; the other list showed 9,000 at 120% a year |
+| Cover support | a resting stop order would have met 2,500 shares at 1.45 and prints to 1.47 | a buy at the decision meets the ask, 10.12 to 10.16 |
+| Halt, gap or missing interval at the stop | none on the official tape; the feed missed the crossing by 1.1 cents | none on the official tape; the feed stepped over the stop by 16 cents in one print |
+| Defect beyond the known feed limitation | the exit text worded the booked price as a cover (fixed, #266); the decision line did not say the booking was retrospective (fixed with this entry) | none found |
+
+Both are losses of the rule as implemented: each stock rose 20% from its entry inside the hour and the stop is what
+the rule pays for that. In both the borrow is an assumption, which is the open question of the whole book and the
+reason neither is expected in the registered sample (no listed shares at the paper broker).
+
+**State after a stop booked afterwards: the general case, not this example.** "No binding limit was released" on
+12-07 says nothing about a day when one binds. What the code does, now pinned by `tests/fast/test_retro_close.py`:
+
+| State a decision reads | Source | A stop booked afterwards |
+|---|---|---|
+| Open count and gross of the short book (40 open, 200%) | the row's status at that moment | the position counts as open until the check decides, and not from then on. With the limit binding, an alert one second before the decision is refused and one second after is taken. Nothing reads the back-dated exit time |
+| Second short on the stock that day; the 7-day repeat rule | any row of the stock, whatever its state | no effect: no second short before or after |
+| The long book's lock on the stock | the short's status at that moment | ends at the decision. A long that fills between the official crossing and the decision is recorded "our short was open", although on the full tape it was not: the feed limitation again, on the cautious side |
+| Size of later trades | settled trades only (book value), the nightly drift flag | no effect during the day |
+| The day's texted total, the site | closed estimates at their booked price | carries the booked stop; labelled as an assumption on the card, in the text (#266) and now in the decision line |
+| The nightly settle (the frozen replay) | official bars and the alert time; for the owner's NO, the live reason and exit time | **one coupling found and removed**: the check rewrites the live reason when it corrects a trade the owner had closed with NO, and the settle found the NO by that reason alone, so it would have replayed the full hour in place of the registered exit at the NO (amendment F5). It now reads the NO from the revision record as well. No such trade exists (0 rows on 12-07); no settled result changes |
+| A real-order pilot (never enabled) | the paper row leaving "open" | would send its cover at the decision, at the market then |
+
+The position does leave the live state through a retrospective booking, and that is deliberate: from the decision
+on no accounting holds it open (the paper rule ended it at the stop; a real account would be covering at that
+moment). What must not happen is a decision reading the booked time or price as if they had been observed, and
+none does. The decision line of such a booking now carries the word "retrospective", the two times apart (the
+candle's start and the decision), the live observation it replaced, and the open count and gross before and after.
+
+**A choice that is the owner's, not changed here.** Whether a stop booked afterwards should free the short book's
+limits and the long lock at the decision (as now and as always), or hold them until the live 60-minute timer. The
+first follows the position; the second would keep capacity reserved for a position no record holds. Recommended:
+leave it. It is named because it is eligibility, and eligibility is not changed silently.
+
+**Is there a recurring decision failure worth its own hypothesis?** Checked against the tests that already exist;
+none is opened.
+
+| Pattern in these trades | Earlier test | Applies? |
+|---|---|---|
+| ICCM: the channel's own NEWS alert 23 s after the alert we shorted, before the entry (as BIAF 12-01, BFRG 12-02) | `prereg_fade_channel_news_2026-11-20`, one held-out run: FAIL as a gate (those fades made +3.27%, n 36) | yes: the same population. Three live stop-outs do not reopen it |
+| JLHL: a channel NEWS alert without a headline flag, three minutes BEFORE the alert we shorted, during a halt | none: the 11-20 test reads news alerts after the fade's own alert, from the alerts that carry a headline | no. One trade; an observation, not a hypothesis |
+| JLHL: a short on the "resumed" alert after a halt | the cells of the original test: resumed alerts are the best fade cell (+3.16% held-out, n 218); RETO 11-12 reviewed the same way | yes: skipping them is tested and worse |
+| Both: an offering or current-report flag at the entry | the filing splits shown on every entry card; BIAF 12-01: a flag is context, not a cause | yes: no rule |
+| Both: the stop reached within the hour | the stop study (194 of 764 held-out fades reach it) | yes: the expected share of the rule's losses |
+
+The instrument for "are these shorts profitable as executed" is the registered review (11 of 50, early look at 25),
+not a filter cut from two losses.
+
+**Three records for both trades** are completed here once the settle (20:40) and the execution model (21:25) have
+written theirs.
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.

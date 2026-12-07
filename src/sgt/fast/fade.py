@@ -294,8 +294,22 @@ def gate(db: OpsStore, session: str, now: datetime) -> str | None:
     return caps(db, session)
 
 
+def exposure(db: OpsStore) -> tuple[int, float]:
+    """(shorts requested or open, their summed share of the book) as the caps count them, read at this moment."""
+    with db.read() as c:
+        n, gross = c.execute("SELECT COUNT(*), COALESCE(SUM(weight), 0) FROM fade_trades WHERE status IN "
+                             "('ask','pending','open')").fetchone()
+    return int(n), float(gross)
+
+
 def caps(db: OpsStore, session: str) -> str | None:
-    """Risk caps that block any new entry (automatic or approved), or None."""
+    """Risk caps that block any new entry (automatic or approved), or None.
+
+    What "open" means here (owner 2026-12-07, ICCM): the row's status AT THIS MOMENT. A stop that the official-tape
+    check books afterwards (``sgt.fast.tape_check``) closes the position when the check DECIDES, and from then on
+    it no longer counts; until then it counts as open, although the tape had crossed its stop a quarter of an hour
+    earlier. The exit time that check stores is the candle's start, a time in the past: no cap, lock or size reads
+    it. (tests/fast/test_retro_close.py pins this for an alert that arrives right after such a close.)"""
     with db.tx() as c:
         n_day = c.execute("SELECT COUNT(*) FROM fade_trades WHERE session=? AND status IN "
                           "('ask','pending','open','est_closed','settled')", (session,)).fetchone()[0]   # void: not a trade
@@ -889,6 +903,42 @@ def _set(db: OpsStore, rid: int, expect: str, **cols) -> bool:
     return done
 
 
+def owner_no_at(r) -> str | None:
+    """When the owner's NO closed this short on the live path (ISO time), or None when it never did.
+
+    Amendment F5 settles such a trade at the last official close before the NO. The settle used to find it by the
+    row's ``reason`` alone, and the official-tape stop check rewrites that reason when it books a stop afterwards
+    (``tape_check``: the owner's NO is one of the exits it corrects). So a correction made at 10:53 would have changed
+    which replay the 20:40 settle ran: the full 60 minutes in place of the registered exit at the NO. That check's
+    own contract is "Nothing official changes". The NO is an observed event; it is read here from the live reason or,
+    after a correction, from the revision record that kept it (owner 2026-12-07: a retrospective booking must not
+    mutate what the frozen replay reads). No such row existed when this was written (0 on 2026-12-07)."""
+    r = dict(r)
+    if r.get("reason") == VETO_EXIT:
+        at = r.get("est_exit_at")
+    else:
+        was = _replaced(r)
+        at = was.get("est_exit_at") if was.get("reason") == VETO_EXIT else None
+    return at if isinstance(at, str) and at else None
+
+
+def owner_no(r) -> bool:
+    """True when the owner's NO closed this short on the live path, whether or not a later correction relabelled
+    the row (see ``owner_no_at``, which also needs the NO's time)."""
+    r = dict(r)
+    return r.get("reason") == VETO_EXIT or _replaced(r).get("reason") == VETO_EXIT
+
+
+def _replaced(r: dict) -> dict:
+    """The row values the official-tape check replaced, from its revision record; {} when there is none."""
+    try:
+        rev = json.loads(r.get("exit_rev") or "null")
+    except (TypeError, ValueError):
+        return {}
+    was = rev.get("replaced") if isinstance(rev, dict) else None
+    return was if isinstance(was, dict) else {}
+
+
 def settled_exit(r) -> str | None:
     """How a SETTLED short's rule replay ended, read off its own stored numbers (2026-11-24). The row's ``reason``
     is the LIVE path's exit and stays that after the settle, so GLXG 11-24 read "60 min" beside a settled cover at
@@ -901,7 +951,7 @@ def settled_exit(r) -> str | None:
         return None
     if cover >= entry * (1 + STOP) - 1e-9:
         return "stop"
-    if r.get("reason") == VETO_EXIT:
+    if owner_no(r):
         return VETO_EXIT
     try:
         started = datetime.fromisoformat(str(r["entry_ts"]))

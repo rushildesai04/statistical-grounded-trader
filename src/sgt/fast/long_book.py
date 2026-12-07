@@ -242,7 +242,9 @@ SHORT_TESTED, SHORT_REREAD = -0.0147, 50      # held-out mean net of the longs t
 
 
 def short_open(db: OpsStore, symbol: str, session: str) -> bool:
-    """True while the short book holds an open fade on this stock today."""
+    """True while the short book holds an open fade on this stock today: the row's status at THIS moment. A stop
+    the official-tape check books afterwards ends the lock when the check decides, not at the candle time it
+    stores (owner 2026-12-07; tests/fast/test_retro_close.py)."""
     with db.tx() as c:
         return c.execute("SELECT 1 FROM fade_trades WHERE symbol=? AND session=? AND status='open' LIMIT 1",
                          (symbol, session)).fetchone() is not None
