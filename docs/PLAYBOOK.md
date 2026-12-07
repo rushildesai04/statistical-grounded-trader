@@ -67,6 +67,13 @@ review may name a research question. It may not prescribe a fix from hindsight, 
 rule change needs a registered test on data the idea was not found in. "Known limitation" is a description, never a
 closure: the limitation stays listed with its owner decision or its open question.
 
+**Simulated position accounting (owner 2026-12-07, after ICCM).** The paper books' limits (open count, gross, the
+long book's lock on a stock we are short) release when the system RECORDS the close, whether the close was seen live
+or booked afterwards from the official tape. Decided: keep it; no hold-until-the-60-minute-timer rule. This is
+simulated position accounting and nothing more. Exposure controls of any future broker-connected book must follow
+actual orders, fills and reconciled positions, never a retrospective replay close: a stop booked afterwards is a
+model's statement about the past, and a real position is closed only when a real order has filled.
+
 ## 1. What we trade and why it works
 Short small caps ($1-50) right after a MetaTradings momentum alert. Mechanism: retail-attention buying sprees in small
 caps are followed by falling prices (Barber, Huang, Odean, Schwarz, "Attention Induced Trading and Returns"); the alert
@@ -942,20 +949,29 @@ one-exchange feed's 787 prints beside it). Times ET. Size: 1.25% of $95,194.42 =
 | **Detected and closed** | **11:39:09.30** | by the live monitor's next pass (it runs every 10 s): 5.92 s after the official crossing, 5.76 s after the feed's print. Booked at 10.00 |
 | The market at the decision | 11:39:03.5 to 11:39:09.3 | 1,136 official prints, 81,696 shares, 9.77 to 10.21. Official quote at the decision: bid 10.09 to 10.10, ask 10.12 to 10.16 for 100 to 200 shares. Two seconds later: 9.80 x 9.90 |
 
-**Was $10.00 observed, stale or assumed?** Observed: a print of our own feed, recorded with its time, the feed's
-latest print of 100 shares or more when the monitor decided (the three later prints it had were odd lots at 9.95,
-9.95 and 10.10). It was 5.76 seconds old, and in those seconds the official tape had moved on: the ask at the
-decision was 10.12 to 10.16. So the booked cover is an observed price that a buy order sent at the decision would
-not have got: such an order pays the ask, about 1.5 to 2.0 points of the entry worse than what was booked. The
-execution model prices exactly that tonight. It is not a retrospective assumption: nothing was booked for a time
-before the monitor looked.
+**What $10.00 is (corrected on the owner's word, 2026-12-07).** An observed last trade: a print of our own feed,
+recorded with its time, 5.76 seconds old when the monitor decided. It is not a retrospective assumption: nothing was
+booked for a time before the monitor looked. It is also not a demonstrated executable buy price at the decision.
+Kept apart:
+
+| | Value | What it is |
+|---|---|---|
+| Booked cover | 10.00 (300 shares printed, 11:39:03.545) | our feed's last trade of 100 shares or more; three later prints it had were odd lots at 9.95, 9.95 and 10.10 |
+| Age at the decision | 5.757 s | recorded, not judged: the live exit applies no age limit to the print it uses (a look that returns a price is used). So "fresh" or "not stale" cannot be said of it; no criterion exists here to say it by |
+| Official ask at the decision (11:39:09.27 to 09.31) | 10.12 to 10.16 | what a buy order sent then would have faced first |
+| Size shown at that ask | 100 to 200 shares | against 146 to buy: at 100 shown the order is larger than the quote, and nothing is known beyond the top of the book |
+| Ask-based estimate of the cover | 10.12 to 10.16, i.e. -23.41% to -23.90% before costs | 1.46 to 1.95 points of the entry worse than what was booked; an estimate from a quote, not a fill |
+| Official prints between our feed's print and the decision | 1,136 prints, 81,696 shares, 9.77 to 10.21 | the market moved through the booked price in both directions in those 5.76 s |
+
+The execution model prices this cover from quotes tonight; its figure is reported beside the booked one, not in its
+place.
 
 **The reported loss, unrounded.** (8.20 - 10.00) / 8.20 = -21.951% before costs. Estimated costs 0.952% (spread
-and the assumed locate). Net -22.903% = -$272.53. In parts: -20.000 points to the stop level, -1.951 points beyond
-it (the text's "2.0 points beyond the stop"), -0.952 points of costs (the text's "about 1.0"). Twenty of the 22.9
-points are the stop itself: the stock rose 20% from the entry, and that part is the rule's loss, not slippage and
-not data. The 1.95 points beyond the stop are the feed's step from 9.735 to 10.00 and the monitor's pass; with the
-ask at the decision the overrun would be nearer 3.4 to 3.9 points.
+and the assumed locate). Net -22.903% = -$272.53. In parts: -20.000 points from the entry to the stop level, -1.951
+points beyond it (the text's "2.0 points beyond the stop"), -0.952 points of costs (the text's "about 1.0"). The
+1.951 points beyond the stop are our feed's step from 9.735 to 10.00; on the ask at the decision the overrun would
+be 3.41 to 3.90 points. Arithmetic only: 20 of the 22.9 points lie between the entry and the stop level, so the
+larger part of the reported loss is the adverse move up to the stop, not what happened at or after it.
 
 **The two mechanisms.**
 
@@ -963,18 +979,23 @@ ask at the decision the overrun would be nearer 3.4 to 3.9 points.
 |---|---|---|
 | How the stop was found | afterwards: the official one-minute candle, read when it became free | live: a print of our own feed |
 | Official crossing to our decision | 15 min 25.4 s | 5.92 s |
-| Booked price | 1.446, the stop level: a rule's assumption, no print of ours | 10.00: our feed's own print, 5.76 s old |
+| Booked price | 1.446, the stop level: a rule's assumption, no print of ours | 10.00: an observed last trade of our feed, 5.76 s old; not a demonstrated executable price |
 | Booked exit time | 10:01:00, the candle's start: 16 minutes before the decision | 11:39:09.30, the decision itself |
 | State changed retrospectively | the position closed at the decision (10:17:10), with an exit time and price in the past | no: everything is dated at the decision |
 | Entry support | 1.205 against an official bid of 1.21 x 300 for 988 shares: at the bid or better for 300, unknown beyond | 8.20 against an official bid of 8.24 x 100 that became 8.11 x 700 0.3 s later, for 146 shares: not supported for the whole order |
 | Borrow | assumed: the paper broker listed none; another broker's list showed 85,000 at 191% a year | assumed: the paper broker listed none; the other list showed 9,000 at 120% a year |
-| Cover support | a resting stop order would have met 2,500 shares at 1.45 and prints to 1.47 | a buy at the decision meets the ask, 10.12 to 10.16 |
+| Cover support | a resting stop order would have met 2,500 shares shown at 1.45 and prints to 1.47; depth beyond the top unknown | a buy at the decision faces the ask, 10.12 to 10.16, with 100 to 200 shares shown for 146; depth beyond the top unknown |
 | Halt, gap or missing interval at the stop | none on the official tape; the feed missed the crossing by 1.1 cents | none on the official tape; the feed stepped over the stop by 16 cents in one print |
 | Defect beyond the known feed limitation | the exit text worded the booked price as a cover (fixed, #266); the decision line did not say the booking was retrospective (fixed with this entry) | none found |
 
-Both are losses of the rule as implemented: each stock rose 20% from its entry inside the hour and the stop is what
-the rule pays for that. In both the borrow is an assumption, which is the open question of the whole book and the
-reason neither is expected in the registered sample (no listed shares at the paper broker).
+**What these two trades show, and what they do not.** Verified mechanics: in each the price moved against the
+short by enough to reach its stop inside the hour, and the records above say when and how that was seen. Not
+established: why either stock rose (a filing flag, a news alert or a halt beside the entry is context, and no cause
+is attributed); that the strategy is sound (two stop-outs prove nothing either way); that no enhancement exists.
+The borrow is an assumption in both, which is the open question of the whole book: the paper broker listed no
+shares, so neither trade is expected in the registered sample. The earlier favourable results for these alert
+kinds are tests on historical bars with modeled costs; they stay subject to the execution and validation limits
+listed in `exec_baseline_2026-11-21.md`, section 7.
 
 **State after a stop booked afterwards: the general case, not this example.** "No binding limit was released" on
 12-07 says nothing about a day when one binds. What the code does, now pinned by `tests/fast/test_retro_close.py`:
@@ -995,21 +1016,21 @@ moment). What must not happen is a decision reading the booked time or price as 
 none does. The decision line of such a booking now carries the word "retrospective", the two times apart (the
 candle's start and the decision), the live observation it replaced, and the open count and gross before and after.
 
-**A choice that is the owner's, not changed here.** Whether a stop booked afterwards should free the short book's
-limits and the long lock at the decision (as now and as always), or hold them until the live 60-minute timer. The
-first follows the position; the second would keep capacity reserved for a position no record holds. Recommended:
-leave it. It is named because it is eligibility, and eligibility is not changed silently.
+**Decided by the owner, 2026-12-07.** A stop booked afterwards frees the simulated book's limits and the long
+lock when the system records the close, as it always has; no hold-until-the-timer rule is added. It is simulated
+position accounting. Exposure controls of a future broker-connected book must follow actual orders, fills and
+reconciled positions, never a retrospective replay close (section 0).
 
 **Is there a recurring decision failure worth its own hypothesis?** Checked against the tests that already exist;
 none is opened.
 
 | Pattern in these trades | Earlier test | Applies? |
 |---|---|---|
-| ICCM: the channel's own NEWS alert 23 s after the alert we shorted, before the entry (as BIAF 12-01, BFRG 12-02) | `prereg_fade_channel_news_2026-11-20`, one held-out run: FAIL as a gate (those fades made +3.27%, n 36) | yes: the same population. Three live stop-outs do not reopen it |
+| ICCM: the channel's own NEWS alert 23 s after the alert we shorted, before the entry (as BIAF 12-01, BFRG 12-02) | `prereg_fade_channel_news_2026-11-20`, one held-out run: FAIL as a gate (those fades made +3.27%, n 36) | yes: the same population. Three live stop-outs are an observation and do not reopen it; they do not confirm it either |
 | JLHL: a channel NEWS alert without a headline flag, three minutes BEFORE the alert we shorted, during a halt | none: the 11-20 test reads news alerts after the fade's own alert, from the alerts that carry a headline | no. One trade; an observation, not a hypothesis |
-| JLHL: a short on the "resumed" alert after a halt | the cells of the original test: resumed alerts are the best fade cell (+3.16% held-out, n 218); RETO 11-12 reviewed the same way | yes: skipping them is tested and worse |
+| JLHL: a short on the "resumed" alert after a halt | the cells of the original test: on historical bars with modeled costs, resumed alerts were the best fade cell (+3.16% held-out, n 218); RETO 11-12 reviewed the same way | yes, within that test's limits (no executed fills, borrow assumed): skipping them was tested and was worse there |
 | Both: an offering or current-report flag at the entry | the filing splits shown on every entry card; BIAF 12-01: a flag is context, not a cause | yes: no rule |
-| Both: the stop reached within the hour | the stop study (194 of 764 held-out fades reach it) | yes: the expected share of the rule's losses |
+| Both: the stop reached within the hour | the stop study (194 of 764 held-out fades reach it) | yes: a stop-out is inside what that test counted; it says nothing about these two causes |
 
 The instrument for "are these shorts profitable as executed" is the registered review (11 of 50, early look at 25),
 not a filter cut from two losses.

@@ -118,3 +118,6 @@ the connection package.
 - Robinhood's grant covers whatever Agentic Trading allows on your account, not only reading. The limit is in our code (the request guard), not at the broker. `disconnect robinhood` forgets our copy of the sign-in; to end the grant itself, also remove the connected app in Robinhood's own settings, or switch Agentic Trading off.
 - Text that comes back from a broker is treated as untrusted: it is cut to plain printable characters before it is shown or stored, and a capability record that looks like it holds a credential or an account number is refused, not written.
 - Order submission stays in the separate, disabled pilot code. Enabling any order path is its own authorization.
+- Exposure controls of a broker-connected book follow actual orders, fills and reconciled positions (owner 2026-12-07). The paper
+  books release their limits when the system records a close, including a stop booked afterwards from the official tape:
+  that is simulated position accounting and is never the basis of a real exposure decision.
