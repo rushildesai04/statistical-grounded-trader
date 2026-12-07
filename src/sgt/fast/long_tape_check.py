@@ -93,8 +93,9 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                       official_tape_read_at=iso(now), was=r.get("reason"))
             if was_open:
                 t = pt.Trade(r["kind"], "long", pd.Timestamp(started), entry, pd.Timestamp(at), px, "stop", px / entry - 1)
-                send(long_book.exit_text(db, r, t) + f"\nSeen late: the stop traded at {at.astimezone(ET):%H:%M} ET on "
-                                                     "the official tape; the free live feed did not show it.")
+                send(long_book.exit_text(db, r, t, late=True)        # 2026-12-07: a booked price, not worded as a sale
+                     + f"\nSeen late: the stop traded at {at.astimezone(ET):%H:%M} ET on the official tape; the free "
+                       "live feed did not show it.")
             else:
                 send(correction_text(db, r, entry, px, at))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id

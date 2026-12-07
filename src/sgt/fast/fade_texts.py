@@ -296,12 +296,31 @@ def ask_text(symbol: str, alert_type: str, px: float | None, size: float, ctx: d
 # Owner 2026-11-25 (ALGS: stop $2.316, estimated exit $2.35, -23.5% after costs under "loss capped"): a stop is a
 # trigger, not a cap. The exit says that the stop triggered; ``stop_lines`` then gives the intended price risk, the
 # estimated exit price, what was lost beyond the stop and the costs, each as its own number.
+LATE_STOP = "stop (official tape, seen late)"       # = sgt.fast.tape_check.LATE (a test pins the two together)
 EXIT_WHY = {"stop": "🛑 stop triggered: price rose 20% over our short", "60 min": "⏰ 60 minutes up",
             "close": "🔔 market close", VETO_EXIT: "👋 you texted NO",
             # sgt.fast.tape_check (2026-11-17): the official tape crossed the stop and the free live feed did not show it
-            "stop (official tape, seen late)": "🛑 stop triggered on the official tape about 15 minutes ago (the free "
-                                               "live feed did not show it); booked at the stop level, or at that "
-                                               "minute's open when it opened above it"}
+            LATE_STOP: "🛑 stop triggered on the official tape about 15 minutes ago; the free live feed did not show it"}
+
+
+def late_stop_lines(r: dict, entry: float, exit_px: float) -> list[str]:
+    """The two prices of a stop that the official-tape check booked afterwards (owner 2026-12-07, ICCM: "Do not
+    present a retrospective model close as an observed execution"). The text of 10:17:10 ET said "bought back $1.45"
+    while our own feed's last print was 1.08 and nothing of ours had watched the tape when it crossed at 10:01:45.
+    The booked price is the rule's assumption (the stop level, or that minute's open when it opened above the stop)
+    and is worded as one; our feed's last print before the check, when the row still holds it, is said beside it.
+    ``r`` is the row as it stood BEFORE the check closed it. Never raises: the text must go out."""
+    how = "that minute's open, above the stop" if exit_px > entry * (1 + STOP) + 1e-9 else "the stop level"
+    lines = [f"Shorted ${_fmt(entry)} → no cover was seen. Booked by rule at ${_fmt(exit_px)}, {how}: an assumption, "
+             "not a fill", EXIT_WHY[LATE_STOP]]
+    try:
+        last, last_at = r.get("est_last"), r.get("est_last_print_at")
+        if last and last_at:
+            at = datetime.fromisoformat(str(last_at)).astimezone(ET)
+            lines.append(f"👁 Our live feed's last print before that: ${_fmt(float(last))} at {at:%H:%M:%S} ET")
+    except (TypeError, ValueError):
+        pass                                     # a display line read from the row: without it the text still says all
+    return lines
 
 
 def stop_lines(side: str, entry: float, stop: float, exit_px: float, cost: float) -> list[str]:
@@ -327,8 +346,9 @@ def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: flo
     g = (entry - exit_px) / entry - cost
     mark = "🛑" if why.startswith("stop") else ("🟢" if g > 0 else "🔴")
     verb = "made" if usd >= 0 else "lost"
-    lines = [f"[SGT] {mark} {bold('FADE OUT')} · {bold(r['symbol'])} · {verb} {bold(f'{_usd(usd)} ({g:+.1%})')}",
-             f"Shorted ${_fmt(entry)} → bought back ${_fmt(exit_px)} · {EXIT_WHY.get(why, why)}"]
+    lines = [f"[SGT] {mark} {bold('FADE OUT')} · {bold(r['symbol'])} · {verb} {bold(f'{_usd(usd)} ({g:+.1%})')}"]
+    lines += (late_stop_lines(r, entry, exit_px) if why == LATE_STOP else
+              [f"Shorted ${_fmt(entry)} → bought back ${_fmt(exit_px)} · {EXIT_WHY.get(why, why)}"])
     move = exit_px / entry - 1
     because = (f"price fell {abs(move):.1%} while we were short" if move < 0 else
                f"price rose {move:.1%} while we were short" if move > 0 else "price did not move")

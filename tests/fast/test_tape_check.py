@@ -80,7 +80,10 @@ def test_an_open_short_is_closed_at_the_stop_once_the_official_tape_shows_it(db)
     from sgt.ops.sms_style import bold
 
     assert len(sent) == 1 and bold("FADE OUT") in sent[0] and "official tape" in sent[0] and "🛑" in sent[0]
-    assert bold(f"({-0.2 - cost:+.1%})") in sent[0] and "bought back $1.85" in sent[0]
+    assert bold(f"({-0.2 - cost:+.1%})") in sent[0]
+    # owner 2026-12-07 (ICCM): the booked price is the rule's assumption and is not worded as a cover
+    assert "bought back" not in sent[0]
+    assert "no cover was seen. Booked by rule at $1.85, the stop level: an assumption, not a fill" in sent[0]
     assert tc.check(db, sent.append, MPU, now=at("11:12")) == 0 and len(sent) == 1          # once
 
 
@@ -188,3 +191,44 @@ def test_a_trade_younger_than_the_official_delay_costs_no_request(db):
     assert tc.check(db, [].append, feed, now=IN + timedelta(minutes=10)) == 0 and feed.calls == []
     assert tc.check(db, [].append, feed, now=IN + timedelta(minutes=30)) == 1 and len(feed.calls) == 1
     assert row(db, rid)["est_exit"] == 2.00
+
+
+def test_a_stop_booked_afterwards_is_never_texted_as_a_cover_and_says_what_our_feed_last_showed(db):
+    """ICCM 2026-12-07: short 1.205 at 09:51:08 ET, stop 1.446. The official tape crossed it at 10:01:45 for six
+    seconds; the one-exchange feed's highest print was 1.435 and its last, at 10:13:53, was 1.08. The check booked the
+    stop at 10:17:10 and the text said "Shorted $1.21 -> bought back $1.45": a price nothing of ours saw, worded as an
+    execution, sent while the market was 1.08 x 1.09."""
+    from sgt.fast import fade_texts as ft
+
+    assert ft.LATE_STOP == tc.LATE                        # one label: the text's wording hangs on it
+    day = lambda hm: pd.Timestamp(f"2026-12-07 {hm}", tz="America/New_York").tz_convert("UTC").to_pydatetime()  # noqa: E731
+    with db.tx() as c:
+        rid = c.execute(
+            "INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status, reason, weight,"
+            " est_entry, est_entry_at, est_last, est_last_print_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("ICCM", "2026-12-07", "volume_increasing", iso(day("09:50:10")), "-1", 9, "open", VETO, 0.0125, 1.205,
+             iso(day("09:51:08")), 1.08, iso(day("10:13:53")), iso(day("09:50:17")))).lastrowid
+    f = pd.DataFrame([{"ts": pd.Timestamp(day("10:00")), "open": 1.36, "high": 1.43},
+                      {"ts": pd.Timestamp(day("10:01")), "open": 1.405, "high": 1.47}])
+    sent = []
+    assert tc.check(db, sent.append, lambda s, a, b: f, now=day("10:17:10")) == 1
+    (text,) = sent
+    assert "bought back" not in text and "→ no cover was seen. Booked by rule at $1.45, the stop level" in text
+    assert "an assumption, not a fill" in text and "the free live feed did not show it" in text
+    assert "Our live feed's last print before that: $1.08 at 10:13:53 ET" in text
+    r = row(db, rid)                                      # the record itself is unchanged by the wording
+    assert (r["status"], r["reason"]) == ("est_closed", tc.LATE) and r["est_exit"] == pytest.approx(1.205 * 1.2)
+    assert '"est_last": 1.08' in r["exit_rev"] and r["est_exit_at"] == iso(day("10:01"))
+
+
+def test_a_stop_booked_at_a_gap_open_says_so_and_a_live_exit_keeps_its_own_words(db):
+    from sgt.fast import fade_texts as ft
+
+    r = {"symbol": "GAPX", "est_last": None, "est_last_print_at": None}
+    gap = ft.out_text(r, 2.00, 2.60, tc.LATE, -30.0, -30.0, 1)
+    assert "Booked by rule at $2.60, that minute's open, above the stop: an assumption, not a fill" in gap
+    assert "last print" not in gap                        # no live print on the row: the line is left out, never guessed
+    bad = ft.out_text({"symbol": "GAPX", "est_last": 2.1, "est_last_print_at": "not a time"}, 2.00, 2.40, tc.LATE, -20.0, -20.0, 1)
+    assert "Booked by rule at $2.40, the stop level" in bad and "last print" not in bad      # unreadable: left out
+    live = ft.out_text(r, 2.00, 2.45, "stop", -22.0, -22.0, 1)                               # seen live: a cover, as before
+    assert "Shorted $2.00 → bought back $2.45 · 🛑 stop triggered: price rose 20% over our short" in live
