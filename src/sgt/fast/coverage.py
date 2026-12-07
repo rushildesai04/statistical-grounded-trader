@@ -37,7 +37,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 
-from sgt.fast import fade, would_have
+from sgt.fast import fade, first_event, would_have
 from sgt.ops.store import OpsStore
 
 SESSIONS = 10
@@ -50,6 +50,7 @@ UNKNOWN = "unknown, no official bars"
 OUTSIDE = "outside the entry hours"
 FEED = (FEED_MINUTE, FEED_LATER)
 GATES = {fade.REPEAT_REASON: "repeat", fade.NEWS_REASON: "news", fade.BETA_REASON: "beta",
+         first_event.LATER_REASON: "after the day's news event",          # first-event rule 2026-12-07
          fade.BETA_UNKNOWN: "beta unknown", fade.BORROW_NONE: "no shares", fade.BORROW_FEW: "too few shares",
          fade.BORROW_UNKNOWN: "borrow unknown", fade.OFF_REASON: "book off"}
 PRINT_SKIPS = (fade.NO_PRINT_REASON, "no quote within 5 min", fade.SUBSTITUTE_REASON)
@@ -70,6 +71,8 @@ def classify(r: dict) -> tuple[int, str]:
                 return 2, FEED_LATER
             note = r.get("wh_note")
             return 2, (ABSENT if note == would_have.NO_TRADE else UNKNOWN if note else PENDING)
+        if reason == first_event.LATER_UNKNOWN:
+            return 2, "news event unknown"
         return 2, reason[:60] or "skipped"
     if status == "filtered":
         if reason.startswith("outside "):

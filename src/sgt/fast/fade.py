@@ -221,7 +221,11 @@ RULE_VERSION = ("fade 2026-11-21: F6 no-news, F7 beta<3 (unknown = no short), F8
                 "60 min | restart rules 2026-11-23: a recovered alert is recorded, not entered; no entry on a print from "
                 "before the listener was back; the 5 min entry limit is not stretched by downtime | entry 2026-11-25: "
                 "decided inside the registered entry minute, else record-only, late delivery included (not: approved, "
-                "restart)")
+                "restart) | first event 2026-12-07 (first-event-v1): a headline NEWS alert that qualifies as an event "
+                "holds the stock's slot for the day; a later alert is recorded with its row id, not shorted; unknown "
+                "qualification = not shorted")
+# 2026-12-07: decision lines written by runner v137 and earlier carry the label without the first-event part; the rule
+# took effect with the deploy of this change (docs/PLAYBOOK.md, section 5, 2026-12-07).
 RECORDED = ("status", "reason", "news_own", "beta")     # a row update that touches one of these is a decision
 
 
@@ -232,8 +236,11 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
     """The alert's row and its durable identifier (``alert_log``), in ONE transaction: either both are stored or
     neither. Returns the row id, None for a second alert of a stock that already has a live row today (recorded,
     no row), or ALREADY when this very alert was handled before (a second delivery: nothing is written)."""
+    from sgt.fast import first_event          # it imports this module: read here, never at import time
+
     w = trade_weight(db) * drift_scale(db) if status in ("pending", "ask") else None   # fixed at entry; settle uses it
     k, rec = alert_log.key(a), a.recovered_at
+    event_q = None                                  # a headline NEWS row's qualification record (first_event.mark)
     with db.tx() as c:
         if alert_log.find(c, k) is not None:
             return ALREADY
@@ -241,11 +248,19 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
         if old is not None:      # its row exists without an identifier (an older build wrote it): handled, never twice
             alert_log.put(c, k, a.posted_at, now, None, None, old["status"], alert_log.LEGACY, old["id"])
             return ALREADY
+        first = None
         if status != "filtered" and c.execute("SELECT 1 FROM fade_trades WHERE symbol=? AND session=? AND "
                                               "status!='filtered'", (a.symbol, session)).fetchone():
             db_dup = True
             alert_log.put(c, k, a.posted_at, now, a.via, rec, alert_log.DUPLICATE,
                           "the stock already has a live alert today", None)
+        elif status != "filtered" and (held := first_event.holder(c, a.symbol, session, iso(a.posted_at))) is not None \
+                and held[0] == first_event.QUALIFIED:
+            # Owner 2026-12-07 (first-event rule): a headline NEWS alert posted earlier already qualified as the
+            # stock's event of the day. This alert is on the record with that event's row id; it gets no row.
+            db_dup, first = True, held[1]
+            alert_log.put(c, k, a.posted_at, now, a.via, rec, alert_log.DUPLICATE,
+                          f"{first_event.LATER_REASON}: {first_event.said(first)}", None)
         else:
             db_dup = False
             rid = c.execute("INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status,"
@@ -253,20 +268,26 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
                             (a.symbol, session, a.alert_type, iso(a.posted_at), a.channel, a.message_id, status, reason,
                              w, iso(now), a.via, iso(rec) if rec else None)).lastrowid
             alert_log.put(c, k, a.posted_at, now, a.via, rec, status, reason, rid)
+            event_q = (first_event.mark(c, rid, a.symbol, session, a.posted_at, now)
+                       if a.alert_type == "news" and status == "filtered" and reason == NEWS_REASON else None)
     how = {"via": a.via, "recovered_at": iso(rec) if rec else None,                  # the replay label, on the record
            "recovered_age_s": round((rec - a.posted_at).total_seconds(), 1) if rec else None}
     if db_dup:      # the stock already has a live row today: no second trade, but the alert is on the record
-        db.decide("short", None, a.symbol, None, "duplicate", "the stock already has a live alert today", RULE_VERSION,
-                  alert_type=a.alert_type, posted_at=iso(a.posted_at), received_at=iso(now), message_id=a.message_id,
-                  **how)
+        why = ({"event_id": first["id"], "event": first_event.said(first), "event_rule": first_event.RULE}
+               if first is not None else {})
+        db.decide("short", None, a.symbol, None, "duplicate",
+                  first_event.LATER_REASON if first is not None else "the stock already has a live alert today",
+                  RULE_VERSION, alert_type=a.alert_type, posted_at=iso(a.posted_at), received_at=iso(now),
+                  message_id=a.message_id, **why, **how)
         return None
     try:                                             # recording only (owner 2026-12-01); it can never cost the line below
         sizing = sizing_inputs(db, now)
     except Exception as exc:  # noqa: BLE001
         sizing = {"version": SIZING_VERSION, "at": iso(now), "missing": {"all": f"not read ({type(exc).__name__})"}}
+    q = {"event_q": event_q, "event_rule": first_event.RULE} if event_q is not None else {}
     db.decide("short", rid, a.symbol, None, status, reason or None, RULE_VERSION, alert_type=a.alert_type,
               posted_at=iso(a.posted_at), received_at=iso(now), received_after_s=round((now - a.posted_at).total_seconds(), 1),
-              weight=w, sizing=sizing, **how)
+              weight=w, sizing=sizing, **q, **how)
     return rid
 
 
@@ -475,6 +496,19 @@ def monitor(db: OpsStore, send, quote: Quote, now: datetime | None = None, borro
 
     last = sweep()
     db.set_flag("fade_heartbeat", iso(now))
+
+    def due_sweep() -> None:
+        nonlocal last
+        if monotonic() - last >= SWEEP_EVERY:
+            last = sweep()
+
+    # Owner 2026-12-07 (first-event rule): headline NEWS alerts are qualified as events BEFORE any entry of this pass
+    # is decided, oldest posting first, so an entry always reads the freshest record of an earlier NEWS alert.
+    try:
+        from sgt.fast import first_event
+        first_event.qualify_pending(db, quote, now, up_since, between=due_sweep)
+    except Exception:  # noqa: BLE001 - a row left pending is "unknown" to a later alert (not shorted), never a crash
+        log.exception("event qualification pass failed")
     with db.read() as c:
         rows = c.execute("SELECT * FROM fade_trades WHERE status IN ('ask','pending') ORDER BY id").fetchall()
     for r in rows:
@@ -599,6 +633,25 @@ def _floor(r, start: datetime, up_since: datetime | None) -> datetime:
     return max([start, *marks])
 
 
+def _entry_print(quote: Quote, r, start: datetime, now: datetime, up_since: datetime | None):
+    """The free feed's print for an alert's entry bar, as the short book reads it: ``(price or None, what the quote
+    saw, late, over, aware)``. One reader for the entry (``_enter``) and for the event qualification of a headline
+    NEWS alert (``first_event.qualify``, 2026-12-07), so the two can never use different evidence."""
+    posted = datetime.fromisoformat(r["posted_at"])
+    aware, floor = getattr(quote, "since_aware", False), _floor(r, start, up_since)
+    late = floor > start                            # recovered, or the listener restarted, inside the entry bar or after
+    over = now - posted > MAX_ENTRY_DELAY
+    if late and (over or not aware):
+        # After a restart the entry window is never stretched: a row that waited through the 5 minutes while the
+        # listener was down is not entered on the first print it sees afterwards (before 2026-11-22 it was, however
+        # late). And a quote that cannot prove its time is never a restart entry.
+        px = None
+    else:
+        px = quote(r["symbol"], since=floor) if aware else quote(r["symbol"])
+    saw = (getattr(quote, "seen", None) or {}).get(r["symbol"]) or {}     # what the quote saw (a record, not a rule)
+    return px, saw if isinstance(saw, dict) else {}, late, over, aware
+
+
 def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, news: NewsCheck | None = None,
            beta: BetaCheck | None = None, need_borrow: bool = False, up_since: datetime | None = None) -> None:
     posted = datetime.fromisoformat(r["posted_at"])
@@ -613,6 +666,8 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
     if not allowed:                                   # DISARM / PAUSE after the alert cancels the entry
         _set(db, r["id"], "pending", status="skipped", reason="disarmed before entry")
         return
+    if _not_first(db, r, start, now):                 # owner 2026-12-07: the registered first-event rule
+        return
     if NO_NEWS and news is not None and r["news_own"] is None and _company_news(db, r, news(r["symbol"], now)):
         return
     no_beta = False
@@ -621,17 +676,7 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
         if _high_beta(db, r, b):
             return
         no_beta = b is None                           # owner 2026-11-21: unknown beta is no short (BETA_UNKNOWN)
-    aware, floor = getattr(quote, "since_aware", False), _floor(r, start, up_since)
-    late = floor > start                            # recovered, or the listener restarted, inside the entry bar or after
-    over = now - posted > MAX_ENTRY_DELAY
-    if late and (over or not aware):
-        # After a restart the entry window is never stretched: a row that waited through the 5 minutes while the
-        # listener was down is not entered on the first print it sees afterwards (before 2026-11-22 it was, however
-        # late). And a quote that cannot prove its time is never a restart entry.
-        px = None
-    else:
-        px = quote(r["symbol"], since=floor) if aware else quote(r["symbol"])
-    saw = (getattr(quote, "seen", None) or {}).get(r["symbol"]) or {}     # what the quote saw (a record, not a rule)
+    px, saw, late, over, aware = _entry_print(quote, r, start, now, up_since)
     if px is None or not px > 0:
         if "entry_wait" in r.keys() and r["entry_wait"] is None:
             # 2026-11-24: the FIRST pass without a price writes down why, once. What the live CODE does is unchanged:
@@ -696,6 +741,34 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
         how = " " + italic("(auto: no reply in time)") if r["reason"] == "auto" else ""
         send("[SGT] " + ask_text(r["symbol"], r["alert_type"], px, entry_notional(db), ctx, borrow_note(r), record(db),
                                  out_at=out, at=now, forward=forward_alarm(db)) + how)
+
+
+def _not_first(db: OpsStore, r, start: datetime, now: datetime) -> bool:
+    """True when this alert must not be entered now because an EARLIER headline NEWS alert of the stock decides who
+    the day's event is (``first_event``; owner 2026-12-07, option A). Read at this alert's own decision, from what is
+    on record at that moment:
+
+    - that NEWS alert qualified as an event -> this one is not the stock's event: filtered, with the event's row id;
+    - its qualification is unknown, or still undecided when this alert's registered minute has ended -> recorded,
+      not shorted, and the reason says unknown (never read as "no event", never as "event");
+    - still undecided inside this alert's registered minute -> wait for the next pass (it reads the same feed: a
+      print that could enter this alert decides that one first, in the same pass)."""
+    from sgt.fast import first_event as fe
+
+    with db.read() as c:
+        held = fe.holder(c, r["symbol"], r["session"], r["posted_at"], r["id"])
+    if held is None:
+        return False
+    state, n = held
+    if state == fe.QUALIFIED:
+        _set(db, r["id"], "pending", status="filtered", reason=fe.LATER_REASON, event_ref=n["id"], event_rule=fe.RULE,
+             entry_evidence=fe.said(n))
+        return True
+    if state == fe.UNKNOWN or now >= start + ENTRY_MINUTE:
+        why = "" if state == fe.UNKNOWN else "; still undecided when this alert's registered entry minute ended"
+        _set(db, r["id"], "pending", status="skipped", reason=fe.LATER_UNKNOWN, event_ref=n["id"], event_rule=fe.RULE,
+             entry_evidence=(fe.said(n) + why)[:400])
+    return True
 
 
 def _earlier_trading(quote, symbol: str, start: datetime, now: datetime) -> tuple[str, str]:

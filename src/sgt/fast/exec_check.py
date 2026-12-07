@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 import pandas as pd
@@ -40,6 +40,19 @@ OFF_DELAYED = "official tape first traded {at} ET, after the registered minute: 
 OFF_NONE = "no official bar within 5 minutes of the alert: not an event under the registered rule"
 ENTRY_REACTION, ENTRY_LIMIT = timedelta(seconds=10), timedelta(minutes=5)
 LOOKBACK_DAYS, MAX_ROWS = 14, 200
+# Owner 2026-12-07 (first-event rule, ``sgt.fast.first_event``): what the official bars show for a headline NEWS alert
+# under the REGISTERED event rules (``telegram_alert_test.attach_trades`` / ``primary_events``: the first official
+# minute at or after alert + 10 s, starting within 5 minutes, inside 09:30 to the last entry minute, opening at $1 to
+# $50; edited messages are excluded). Written once per NEWS row, beside the live qualification (``event_q``), never
+# over it (the two can differ: live reads the free feed's print, this reads the official bar's open). When the NEWS alert IS a registered event, every short that was TAKEN on a later alert of that stock-day
+# gets ``event_note``: it lies outside the tested population (the tested event of the day was the NEWS alert, which
+# the no-news rule leaves out). That is how the shorts taken before the rule existed are identified (4 of the 35
+# from 2026-11-10 to 2026-12-07). A record: no status, price, result or review membership is changed.
+EVENT_YES, EVENT_NO = "registered event: ", "not a registered event: "
+EVENT_NOTE = ("shorted on an alert posted after the stock's registered event of the day (NEWS alert, row #{id}): outside "
+              "the tested population; taken before first-event-v1 or without live knowledge of that event. Status, "
+              "result and review membership unchanged")
+NEWS_SINCE, NEWS_PER_RUN, NEWS_GIVE_UP_DAYS = "2026-11-09", 15, 5    # F6 began 2026-11-09; a few rows a night
 REREAD = 50                                             # settled shorts with both figures at which the pair is reread
 
 
@@ -111,7 +124,75 @@ def run(db: OpsStore, bars: RthBars, cost_fn: Cost, now: datetime | None = None)
             continue
         if line:
             out.append(line)
+    # A few rows a night (one bar read each). First the NEWS alerts with a short taken later the same stock-day (the
+    # rows this record exists to identify), then the newest; within a night, in posting order.
+    with db.read() as c:
+        news = [dict(r) for r in c.execute(
+            "SELECT n.id, n.symbol, n.session, n.posted_at, n.edited, n.event_q FROM fade_trades n WHERE n.alert_type='news' AND "
+            "n.status='filtered' AND n.reason=? AND n.event_official IS NULL AND n.session>=? ORDER BY EXISTS(SELECT 1 "
+            "FROM fade_trades t WHERE t.symbol=n.symbol AND t.session=n.session AND t.posted_at>n.posted_at AND "
+            "t.est_entry IS NOT NULL) DESC, n.id DESC LIMIT ?", (fade.NEWS_REASON, NEWS_SINCE, NEWS_PER_RUN))]
+    for r in sorted(news, key=lambda x: (x["posted_at"], x["id"])):
+        try:
+            line = _news_event(db, r, bars, now)
+        except Exception:  # noqa: BLE001 - as above
+            log.exception("registered-event evidence failed for news alert %s", r["id"])
+            continue
+        if line:
+            out.append(line)
     return out
+
+
+def news_event_on(day: pd.DataFrame, posted: pd.Timestamp, session: str, edited: bool = False) -> str:
+    """A headline NEWS alert under the registered event rules, from official bars: EVENT_YES / EVENT_NO + why."""
+    from sgt.fast import fade
+
+    if edited:
+        return EVENT_NO + "the channel edited the message (edited alerts are excluded)"
+    after = day[day.ts >= posted + ENTRY_REACTION]
+    if after.empty or after.ts.iloc[0] - posted > ENTRY_LIMIT:
+        return EVENT_NO + "no official bar within 5 minutes of the alert"
+    t0, o = after.ts.iloc[0].tz_convert(ET), float(after.open.iloc[0])
+    if not fade.FIRST_ENTRY <= t0.time() <= fade.last_entry(date.fromisoformat(session)):
+        return EVENT_NO + f"entry bar {t0:%H:%M} ET is outside the entry hours"
+    if not fade.PRICE_MIN <= o <= fade.PRICE_MAX:
+        return EVENT_NO + f"entry bar {t0:%H:%M} ET opened at {o:g}, outside $1-50"
+    return EVENT_YES + f"entry bar {t0:%H:%M} ET, open {o:g}"
+
+
+def _news_event(db: OpsStore, r: dict, bars: RthBars, now: datetime) -> str | None:
+    """Stamp one NEWS row with what the official bars show, once; mark the shorts taken after a registered event."""
+    posted, day = _utc(r["posted_at"]), _day(bars, r["symbol"], r["session"])
+    if posted is None:
+        return None
+    if day is None:                                        # no bars yet: retried for a few days, then said, not guessed
+        old = (now.astimezone(ET).date() - date.fromisoformat(r["session"])).days > NEWS_GIVE_UP_DAYS
+        what = UNKNOWN + "no official bars could be read for that day" if old else None
+    else:
+        what = news_event_on(day, posted, r["session"], bool(r.get("edited")))
+    if what is None:
+        return None
+    with db.tx() as c:
+        if c.execute("UPDATE fade_trades SET event_official=? WHERE id=? AND event_official IS NULL",
+                     (what[:300], r["id"])).rowcount != 1:
+            return None
+        later = []
+        if what.startswith(EVENT_YES):
+            later = [x[0] for x in c.execute(
+                "SELECT id FROM fade_trades WHERE symbol=? AND session=? AND posted_at>? AND est_entry IS NOT NULL AND "
+                "event_note IS NULL ORDER BY id", (r["symbol"], r["session"], r["posted_at"]))]
+            # the stock-day's event is its EARLIEST registered NEWS alert (this one, unless an earlier one is stamped)
+            first = c.execute("SELECT id FROM fade_trades WHERE symbol=? AND session=? AND alert_type='news' AND "
+                              "event_official LIKE ? ORDER BY posted_at, id LIMIT 1",
+                              (r["symbol"], r["session"], EVENT_YES + "%")).fetchone()[0]
+            for i in later:
+                c.execute("UPDATE fade_trades SET event_note=?, event_ref=COALESCE(event_ref, ?) WHERE id=? AND "
+                          "event_note IS NULL", (EVENT_NOTE.format(id=first), first, i))
+    at = posted.tz_convert(ET).strftime("%H:%M:%S")
+    live = f" (live record: {r['event_q']})" if r.get("event_q") else ""       # both kept; neither replaces the other
+    return (f"{r['symbol']} NEWS alert {r['session']} {at} ET: {what}{live}"
+            + (f"; {len(later)} short(s) taken after it marked outside the tested population (#"
+               + ", #".join(str(i) for i in later) + ")" if later else ""))
 
 
 # Owner 2026-11-25: "Keep feed-only, tape-confirmed, timing-different, and unknown classifications distinct." Every
