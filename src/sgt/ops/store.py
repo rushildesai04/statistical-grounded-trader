@@ -165,6 +165,17 @@ COLUMNS = {
         # time). ``ib_received`` is when our job stored that list, ``ib_read_at`` when the book read it for this
         # alert. The book reads only the list in hand (``BorrowBook``), and a row is stamped once.
         "ib_received": "TEXT", "ib_read_at": "TEXT",
+        # Owner 2026-12-07 (first-event rule, sgt.fast.first_event). On a headline NEWS row: ``event_q`` = is the
+        # alert an event under the registered rules ("pending", "qualified", "not qualified: ...", "unknown: ...",
+        # "not evaluated: ..."), decided at ``event_q_at`` from the free feed's print ``event_q_px`` of
+        # ``event_q_print_at``. On a LATER alert of the stock: ``event_ref`` = the row id of the earlier event that
+        # decided it. ``event_rule`` = the rule version that wrote either. ``event_official`` (nightly, exec_check):
+        # what the official bars show for the NEWS alert under the registered event rules; ``event_note`` (nightly):
+        # on a short that was TAKEN after a registered NEWS event, that it lies outside the tested population. A
+        # record: no status, price, result or review membership is changed by the nightly stamps. NULL = a row from
+        # before this rule (runner v137 and earlier), never read as qualified or as unknown.
+        "event_q": "TEXT", "event_q_at": "TEXT", "event_q_px": "REAL", "event_q_print_at": "TEXT",
+        "event_ref": "INTEGER", "event_rule": "TEXT", "event_official": "TEXT", "event_note": "TEXT",
     },
     "scan_trades": {"beta": "REAL"},         # owner 2026-11-10 ground rule: beta >= 3 first (sgt.fast.beta)
     "long_trades": {                         # 2026-11-11: official result = the live order replayed on SIP bars

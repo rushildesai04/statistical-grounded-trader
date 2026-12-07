@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sgt.fast import alert_context, fade, would_have
+from sgt.fast import alert_context, fade, first_event, would_have
 from sgt.ops.store import OpsStore
 
 ET = ZoneInfo("America/New_York")
@@ -37,6 +37,10 @@ WHY = {
     fade.RESTART_NO_PRINT: "the stock traded, but not after our listener was back, inside the 5 minutes",
     fade.RECOVERED_ONLY: "posted while our listener was down: recorded, not shorted",
     "declined": "you declined it",
+    # first-event rule (owner 2026-12-07): the stock's event of the day was an earlier NEWS alert
+    first_event.LATER_REASON: "an earlier NEWS alert was this stock's event today: recorded, not shorted",
+    first_event.LATER_UNKNOWN: ("an earlier NEWS alert may have been this stock's event today (it could not be "
+                                "decided): recorded, not shorted"),
 }
 _CODE = re.compile(r"\s*\((?:[^()]*(?:amendment|owner|prereg)[^()]*)\)")
 _WINDOW = re.compile(r"^outside 09:30-(\d\d:\d\d)$")
