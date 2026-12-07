@@ -84,6 +84,9 @@ def test_an_open_short_is_closed_at_the_stop_once_the_official_tape_shows_it(db)
     # owner 2026-12-07 (ICCM): the booked price is the rule's assumption and is not worded as a cover
     assert "bought back" not in sent[0]
     assert "Paper short reference $1.54 → reconstructed exit by rule at $1.85 (the stop level), not an observed fill" in sent[0]
+    # 2026-12-07: the day line counts this closed trade beside its own dollars; nothing else is open, so nothing more
+    usd = (-0.2 - cost) * 0.0125 * fade.nav(db)
+    assert f"📅 Today: 1 closed trade, {bold(f'-${abs(usd):,.0f}')}\n" in sent[0] and "still open" not in sent[0]
     assert tc.check(db, sent.append, MPU, now=at("11:12")) == 0 and len(sent) == 1          # once
 
 

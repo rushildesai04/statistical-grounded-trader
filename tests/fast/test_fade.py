@@ -110,7 +110,7 @@ def test_live_estimates_entry_stop_and_time_exit(db):
     assert out[-1] == (f"[SGT] 🟢 {bold('FADE OUT')} · {bold('DN')} · made {bold('+$436 (+8.7%)')}\n"
                        "Paper short reference $10.00 → estimated cover $9.00 · ⏰ 60 minutes up\n"
                        "💡 Why: price fell 10.0% while we were short\n"
-                       f"📅 Today: 2 trades, {bold('-$877')}\n"
+                       f"📅 Today: 2 closed trades, {bold('-$877')}\n"
                        "📈 https://www.tradingview.com/chart/?symbol=DN\n"
                        + italic("Estimate after about 1.3% costs (spread + locate); official numbers in the midnight "
                                 "summary."))
@@ -121,6 +121,23 @@ def test_live_estimates_entry_stop_and_time_exit(db):
             "    Estimated cover $12.50: 5.0 points beyond the stop · about 1.3 points of costs\n") in out[-2]
     assert "capped" not in out[-2] and "Stop $" not in out[-1]                  # a timer exit carries no stop lines
     assert fade.day_est_pnl(db, DAY.isoformat()) == pytest.approx(0.05 * (-0.25 + 0.10 - 2 * c))
+    # 2026-12-07 (CHGA / STAK): the day line names each population beside its own dollars. When UP stopped out, DN was
+    # still open: the old line said "1 trades, -$1,378", a closed count beside closed + open dollars, and the
+    # next text's total did not follow from it. Now: the closed trade, then the open one at its last print, apart.
+    # (DN's mark at that moment is still its $10.00 entry, read before this look reached it: its estimated costs, -$64)
+    assert f"📅 Today: 1 closed trade, {bold('-$1,314')} · 1 still open, -$64 at its last print\n" in out[-2]
+    assert "still open" not in out[-1]                                          # nothing open: nothing said
+    parts = fade.day_est_parts(db, DAY.isoformat())
+    assert parts["open"] == (0, 0.0) and parts["closed"][0] == 2
+    assert parts["closed"][1] + parts["open"][1] == fade.day_est_pnl(db, DAY.isoformat())    # the sum is unchanged
+
+
+def test_the_day_line_gives_each_count_its_own_dollars():
+    """2026-12-07: "3 trades, -$848" held -$803 of three closed trades and -$45 of a fourth, open one."""
+    from sgt.fast import fade_texts as ft
+    assert ft.day_line(3, -803.46, (1, -44.88)) == f"📅 Today: 3 closed trades, {bold('-$803')} · 1 still open, -$45 at its last print"
+    assert ft.day_line(4, -220.16, (0, 0.0)) == f"📅 Today: 4 closed trades, {bold('-$220')}" == ft.day_line(4, -220.16)
+    assert ft.day_line(1, 10.0, (2, 5.0)).endswith("2 still open, +$5 at their last prints")
 
 
 def test_gates_daily_cap_and_loss_stop(db, monkeypatch):

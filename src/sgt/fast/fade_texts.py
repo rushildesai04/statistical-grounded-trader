@@ -359,11 +359,23 @@ def stop_lines(side: str, entry: float, stop: float, exit_px: float, cost: float
             + (f" · about {cost * 100:.1f} points of costs" if cost > 0 else "")]
 
 
+def day_line(n_day: int, day_usd: float, open_day: tuple[int, float] | None = None) -> str:
+    """The day so far, each count beside its own dollars (2026-12-07, CHGA / STAK): the closed trades, then any
+    short still open at its last print. One line used to say "3 trades, -$848" where $45 of it was a fourth, open
+    trade's mark; the next text's total then did not follow from it."""
+    line = f"📅 Today: {n_day} closed trade{'s' if n_day != 1 else ''}, {bold(_usd(day_usd))}"
+    n_open, open_usd = open_day or (0, 0.0)
+    if n_open:
+        line += f" · {n_open} still open, {_usd(open_usd)} at {'its last print' if n_open == 1 else 'their last prints'}"
+    return line
+
+
 def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: float, n_day: int,
-             cost: float = 0.0, src: dict | None = None) -> str:
+             cost: float = 0.0, src: dict | None = None, open_day: tuple[int, float] | None = None) -> str:
     """FADE OUT text (owner request 2026-11-05: plain words): result first, what happened, why, the day so far.
     ``cost`` = the trade's estimated cost (``est_costs``, 2026-11-16): the headline percent is after it, like ``usd``
-    and ``day_usd``; the two prices and the price move stay as traded."""
+    and ``day_usd``; the two prices and the price move stay as traded. ``day_usd`` and ``n_day`` are the CLOSED
+    trades; ``open_day`` = (count, dollars at the last mark) of shorts still open, said apart."""
     r = dict(r)
     g = (entry - exit_px) / entry - cost
     mark = "🛑" if why.startswith("stop") else ("🟢" if g > 0 else "🔴")
@@ -388,7 +400,7 @@ def out_text(r, entry: float, exit_px: float, why: str, usd: float, day_usd: flo
         lines.append("📎 Known at entry, not the cause: " + " · ".join(known))
     if why.startswith("stop"):                       # owner 2026-11-25: the stop's loss in its parts, never "capped"
         lines += stop_lines("short", entry, entry * (1 + STOP), exit_px, cost, late=why == LATE_STOP)
-    lines.append(f"📅 Today: {n_day} trades, {bold(_usd(day_usd))}")
+    lines.append(day_line(n_day, day_usd, open_day))
     chart = news.chart_url(r["symbol"])
     if chart:
         lines.append(f"📈 {chart}")
