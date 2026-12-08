@@ -106,7 +106,10 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                         "open_through": px < float(r["stop"]) - 1e-9}),
                     lambda: long_book.exit_text(db, r, t, late=True)
                     + f"\nSeen late: the stop traded at {at.astimezone(ET):%H:%M} ET on the official tape; the free "
-                      "live feed did not show it.", f"late long stop {r['symbol']}"))
+                      "live feed did not show it.", f"late long stop {r['symbol']}", note=fade._fell_back(db),
+                    compact=lambda: brief.basic(f"{r['symbol']} long: reconstructed result (stop seen late)", [
+                        ("official tape crossed the stop at", f"{at.astimezone(ET):%H:%M} ET"), ("reference", entry),
+                        ("price used, by rule, not a fill", px)], chartserver.link())))
             else:
                 def short() -> str:
                     cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry) or 0.0
@@ -115,7 +118,11 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                         "long", r["symbol"], usd=(r["weight"] or fade.WEIGHT) * long_book.nav(db) * g, pct=g,
                         was_pct=was, cost=cost, at=at, stop=float(r["stop"]), exit_px=px, link=chartserver.link())
 
-                send(brief.safe(short, lambda: correction_text(db, r, entry, px, at), f"long correction {r['symbol']}"))
+                send(brief.safe(short, lambda: correction_text(db, r, entry, px, at), f"long correction {r['symbol']}",
+                                note=fade._fell_back(db),
+                                compact=lambda: brief.basic(f"Correction: {r['symbol']} long", [
+                                    ("the official tape shows the stop traded at", f"{at.astimezone(ET):%H:%M} ET"),
+                                    ("reference", entry), ("price used, by rule, not a fill", px)], chartserver.link())))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id
             log.exception("official-tape check failed for long %s", r.get("id"))
     return n

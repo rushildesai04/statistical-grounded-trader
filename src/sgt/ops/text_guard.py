@@ -12,7 +12,8 @@ lists both. The limits stay: they are the brake on a runaway loop, set far above
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from sgt.fast.fade import ET
@@ -75,3 +76,36 @@ def missed_line(db: OpsStore, day: date) -> str | None:
     bits = [f"{n} {e.rsplit('_', 1)[0].replace('_', ' ')} ({'over the daily limit' if e.endswith('_dropped') else 'send failed'})"
             for e, n in rows]
     return "texts NOT delivered today: " + ", ".join(bits) + "; the trades themselves are on the site"
+
+
+# 2026-12-08 (owner: "verify that message-generation failures are visible and uncommon"): a short text that could not
+# be built is replaced by a stand-in (``sgt.fast.brief.safe``, ``sgt.ops.day_brief``). Until now only the job log said
+# so. Each one is recorded here and the nightly report names them, so a fault in the wording cannot go on unseen.
+FALLBACK = "text_fallback"
+
+
+def fallback_note(db: OpsStore) -> Callable[[str, BaseException], None]:
+    """The ``note`` for ``brief.safe``: records which text fell back and the fault's type. Never the fault's message
+    (it can carry data), never a secret."""
+    def note(what: str, exc: BaseException) -> None:
+        db.audit(FALLBACK, what=str(what)[:80], error=type(exc).__name__)
+    return note
+
+
+def fallback_line(db: OpsStore, now: datetime) -> str | None:
+    """Report line: the texts of the last 24 hours whose usual wording could not be built (None when there are none)."""
+    with db.read() as c:
+        rows = c.execute("SELECT detail FROM audit WHERE event=? AND at>=? ORDER BY id LIMIT 50",
+                         (FALLBACK, iso(now - timedelta(hours=24)))).fetchall()
+    if not rows:
+        return None
+    names = []
+    for r in rows:
+        try:
+            d = json.loads(r["detail"])
+            names.append(f"{d.get('what')} ({d.get('error')})" if isinstance(d, dict) else "unreadable record")
+        except (TypeError, ValueError):
+            names.append("unreadable record")
+    shown = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+    return (f"short texts FAILED to build (24h): {len(names)}: {shown}. A stand-in text went out each time; the fault "
+            "is in the job log and needs a fix")

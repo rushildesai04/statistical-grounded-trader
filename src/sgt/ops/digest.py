@@ -635,6 +635,11 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     except Exception:  # noqa: BLE001 - one digest line must never block the digest
         lost = "texts not delivered today: the count could not be read"
     needs += [lost] if lost else []
+    try:                                              # 2026-12-08: a short text that fell back to a stand-in is said
+        fell = text_guard.fallback_line(db, now_et)
+    except Exception:  # noqa: BLE001 - one line; said, never silent
+        fell = "short texts that fell back to a stand-in (24h): the count could not be read"
+    needs += [fell] if fell else []
     record: list[str] = []
     try:                                              # learning-loop audit F1: live vs tested, per book
         from sgt.learning import live_monitor

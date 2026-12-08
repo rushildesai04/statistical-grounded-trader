@@ -42,15 +42,39 @@ ALERT = {"volume_increasing": "rising volume", "volume_spike": "a volume spike",
          "news": "news"}
 
 
-def safe(build: Callable[[], str], earlier: Callable[[], str], what: str) -> str:
-    """The short text; if it cannot be built, the earlier long card of the same event (logged). A fault in the new
-    wording must never leave a trade without its text: the long card was the text until 2026-12-08 and still says
-    everything true about the trade."""
+def basic(head: str, facts, link: str = "", tag: bool = True) -> str:
+    """The compact stand-in for a text that could not be built: the recorded figures, named, and the details link.
+    Nothing is computed or styled here (``str`` of what it is handed), so the fault that broke the usual text cannot
+    break this one. ``facts``: (name, value) pairs; a pair without a value is left out."""
+    bits = "; ".join(f"{k} {v}" for k, v in facts if v is not None and v != "")
+    lines = [("[SGT] " if tag else "") + f"⚠️ {head}", (bits + ".") if bits else "No figures could be read.",
+             "The usual text could not be built (fault logged); these are the recorded figures."]
+    return "\n".join(lines + ([f"Details: {link}"] if link else []))
+
+
+def safe(build: Callable[[], str], earlier: Callable[[], str], what: str, *, compact: Callable[[], str] | None = None,
+         note: Callable[[str, BaseException], None] | None = None) -> str:
+    """The short text. If it cannot be built: the fault is logged and handed to ``note`` (the caller records it, so
+    the nightly report can say it happened), then ``compact`` (a few recorded figures and the link, ``basic``), then
+    the earlier long card, then one fixed line. Never raises: a fault in the wording must never leave a trade without
+    a text, and (owner 2026-12-08) must not bring the long card back as the routine substitute either."""
     try:
         return build()
-    except Exception:  # noqa: BLE001 - logged with the event; the earlier card goes out instead
-        log.exception("short text for %s could not be built: the earlier card is sent", what)
-        return earlier()
+    except Exception as exc:  # noqa: BLE001 - logged and recorded; a stand-in goes out instead
+        log.exception("short text for %s could not be built: a stand-in is sent", what)
+        if note is not None:
+            try:
+                note(what, exc)
+            except Exception:  # noqa: BLE001 - the record of the fault is best effort; the text still goes out
+                log.exception("the fault in the text for %s could not be recorded", what)
+    for alt in (compact, earlier):
+        if alt is None:
+            continue
+        try:
+            return alt()
+        except Exception:  # noqa: BLE001 - logged; the next stand-in is tried
+            log.exception("a stand-in text for %s could not be built", what)
+    return f"[SGT] ⚠️ {what}: its text could not be built (fault logged). The trade itself is recorded; see the site."
 
 
 def px(p: float | None) -> str:
@@ -207,6 +231,14 @@ def _why(side: str, why: str, stop: float | None, target: float | None) -> str:
     return f"Exit reason on record: {why}."
 
 
+def _old(observed: bool | None, age_s: float | None) -> bool:
+    """Is the exit price a print whose time is on record and OLD_PRINT_S or more old?"""
+    try:
+        return bool(observed) and age_s is not None and float(age_s) >= OLD_PRINT_S
+    except (TypeError, ValueError):
+        return False
+
+
 def _estimate(side: str, entry: float, exit_px: float, why: str, stop: float | None, age_s: float | None,
               observed: bool | None, source: str, carried: bool = False) -> list[str]:
     """How the exit price is known, and the warning when it is known badly. The distance past a stop is in points
@@ -221,11 +253,7 @@ def _estimate(side: str, entry: float, exit_px: float, why: str, stop: float | N
         lines = [(f"No new price was read at the exit, so the estimate uses the last price our feed had seen, "
                   f"{px(exit_px)}" if carried else f"The exit estimate uses {source} at {px(exit_px)}")
                  + f"{f' ({a})' if a else ''}; an actual broker fill could differ."]
-    try:
-        old = observed and age_s is not None and float(age_s) >= OLD_PRINT_S
-    except (TypeError, ValueError):
-        old = False
-    if old:
+    if _old(observed, age_s):
         lines.append(f"⚠️ Our feed's last print was {age(age_s)}: that price may not have been tradable at the exit.")
     elif observed is False:
         lines.append("⚠️ The time of that price is not on record, so its age is unknown.")
@@ -279,11 +307,20 @@ def exit_text(side: str, symbol: str, *, usd: float, pct: float, cost: float, en
                  f"The price used is the rule's ({how}, {px(exit_px)}), not an observed fill."
                  + _last_seen(late)]
     else:
-        mark = "🛑" if why == "stop" else ("🟢" if usd >= 0 else "🔴")
-        lines = [f"[SGT] {mark} {bold(name)} closed with an estimated {_result(usd, pct, cost)}.",
-                 _why(side, why, stop, target)
-                 + ("" if why == "stop" else f" The price went from {px(entry)} to {px(exit_px)}.")]
-        lines += _estimate(side, entry, exit_px, why, stop, age_s, observed, source, carried)
+        if why != "stop" and _old(observed, age_s):
+            # 2026-12-08 (owner: "the compact message must clearly flag an exit estimate based on a stale price";
+            # CIGL that day: a 60-minute exit priced from a print 60 minutes old). The flag leads the text, the
+            # figure is called unreliable, and no "the price went from ... to ..." is claimed.
+            lines = [f"[SGT] ⚠️ {bold(name)} closed on a STALE price. Estimated {_result(usd, pct, cost)}: not reliable.",
+                     _why(side, why, stop, target),
+                     f"Our feed's last print ({px(exit_px)}) was {age(age_s)} at the exit, so the price at the exit is "
+                     f"not known. Paper reference {px(entry)}. Tonight's settled result replaces this estimate."]
+        else:
+            mark = "🛑" if why == "stop" else ("🟢" if usd >= 0 else "🔴")
+            lines = [f"[SGT] {mark} {bold(name)} closed with an estimated {_result(usd, pct, cost)}.",
+                     _why(side, why, stop, target)
+                     + ("" if why == "stop" else f" The price went from {px(entry)} to {px(exit_px)}.")]
+            lines += _estimate(side, entry, exit_px, why, stop, age_s, observed, source, carried)
     if day:
         lines.append(day)
     lines.append("Final figures come in tonight's report.")

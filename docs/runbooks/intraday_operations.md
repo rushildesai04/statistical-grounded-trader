@@ -238,8 +238,20 @@ it stays, and every night when it is a failure that is not resolved (a failed jo
 listener down, a waiting approval, a position not closed). Limit: a line whose only change is a number is treated as
 unchanged until its repeat day; the report page has every line in full every night.
 
-Fail-safe: if the short nightly or midnight text cannot be built, the job texts the full report as before. If the
-report page cannot be rebuilt, the text says so in place of the link.
+Fail-safe: if a short text cannot be built, a compact stand-in is texted and the fault is recorded (table at the end
+of this section; until the evening of 2026-12-08 the full report was the substitute). If the report page cannot be
+rebuilt, the text says so in place of the link.
 
 The report page is `/<token>/report` (`sgt.ops.report_page`, served by `sgt.ops.chartserver` like the other three
 pages: same secret path, same headers, GET and HEAD only). It is rebuilt by the nightly and the midnight job.
+
+Added 2026-12-08 (evening), from the first review of the short texts:
+
+| Case | What the owner is sent | Where it is recorded |
+|---|---|---|
+| A short text cannot be built (a fault in the wording) | A compact stand-in: the recorded figures and the details link (`brief.basic`); for the nightly report the head of the full report with every "needs you" line, in one part (`day_brief.night_basic`). The long card or the full report is only the last resort (the stand-in failed too, or the report page could not be rebuilt). | Job log, and an audit row `text_fallback`; the next nightly report lists them under "needs you" ("short texts FAILED to build (24h)"). |
+| The carrier does not deliver a text Twilio accepted | The nightly report names every outbound text of the last 24 hours whose Twilio status is `undelivered` or `failed`, with its time and the carrier's error code; the midnight text leads with it when the nightly report itself was not delivered. A text 30 minutes old or older with no receipt from the carrier (Twilio status still `sent` or `queued`) is named as "no delivery receipt": whether it arrived is not known. A status list that cannot be read, or one cut at 400 messages, is said as such, never read as delivered. | `sgt.ops.delivery`; one bounded read of Twilio's message list per report. Found on 2026-12-08: part 7 of 8 of the 12-07 report, error 30007 (carrier filtering), which nothing had reported. |
+| An exit is priced from a print 5 minutes old or older | The exit text leads with "closed on a STALE price", calls the estimate not reliable and claims no price move. The estimate, the settled replay and the execution model stay three separate records. | `brief.exit_text`; the threshold (`OLD_PRINT_S`, 300 s) words the text and decides nothing. |
+
+To check delivery by hand (read-only, no numbers shown): `bash .claude/work/tools/ro.sh .claude/work/tools/delivery.py` lists each text since a date with Twilio's status.
+

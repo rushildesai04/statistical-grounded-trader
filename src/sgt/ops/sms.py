@@ -101,6 +101,18 @@ class Sms:
             out.append(Inbound(sid[:64], str(m.get("body") or "")[:BODY_MAX], ts))
         return sorted(out, key=lambda m: m.sent_at)
 
+    def statuses(self, since) -> list | None:
+        """Twilio's own list of this account's messages sent on or after ``since``'s UTC date, newest first (2026-12-08,
+        ``sgt.ops.delivery``): one bounded request, read-only. None when the list could not be read. The rows are
+        external data and are returned as they came; the caller validates them."""
+        try:
+            day = since.astimezone(timezone.utc).date().isoformat()
+            r = self._c.get("/Messages.json", params={"DateSent>": day, "PageSize": 400})
+            rows = r.json().get("messages") if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        return rows if isinstance(rows, list) else None
+
     def close(self) -> None:
         self._c.close()
 

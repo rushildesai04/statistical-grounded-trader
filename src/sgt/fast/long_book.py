@@ -622,7 +622,10 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
 
                 report_page.keep_card(db, "long", row["id"], row["symbol"], card)
                 send(brief.safe(lambda: entry_brief(db, row["symbol"], s, t, ref), card,  # noqa: B023 - called here
-                                f"long entry {row['symbol']}"))
+                                f"long entry {row['symbol']}", note=fade._fell_back(db),
+                                compact=lambda: brief.basic(f"Buy {row['symbol']} (paper)", [  # noqa: B023
+                                    ("reference price", t.entry), ("stop", s.stop), ("setup", NAMES.get(s.kind, s.kind)),
+                                    ("a stop is", "a trigger, not a limit")], chartserver.link())))
         except Exception:  # noqa: BLE001 - one alert failing never stops the book; logged with its id
             log.exception("long candidate %s failed", row["id"])
     if opened:                                 # a long opened in this pass gets its first exit check in it, as before
@@ -866,7 +869,10 @@ def _advance(db: OpsStore, bars: LiveBars, send, now: datetime, stop_print=None)
                 cols["stop_seen"] = json.dumps(seen)
             if _set(db, r["id"], "open", **cols):
                 send(brief.safe(lambda: exit_brief(db, r, t, seen), lambda: exit_text(db, r, t, seen),  # noqa: B023
-                                f"long exit {r['symbol']}"))
+                                f"long exit {r['symbol']}", note=fade._fell_back(db),
+                                compact=lambda: brief.basic(f"{r['symbol']} long closed (paper estimate)", [  # noqa: B023
+                                    ("reason", t.reason), ("reference", t.entry), ("exit estimate", t.exit),
+                                    ("before costs", f"{t.gross:+.1%}")], chartserver.link())))
         except Exception:  # noqa: BLE001 - one trade failing never stops the book; logged with its id
             log.exception("long trade %s failed", r["id"])
 

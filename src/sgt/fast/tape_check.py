@@ -114,6 +114,15 @@ def _rows(db: OpsStore, now: datetime) -> list[dict]:
             (*CORRECTABLE, iso(now - RECHECK - DELAY), MAX_ROWS))]
 
 
+def _note(db: OpsStore):
+    """Where a text that fell back to a stand-in is recorded (imported late, when used: text_guard imports the book)."""
+    def note(what: str, exc: BaseException) -> None:
+        from sgt.ops import text_guard
+
+        text_guard.fallback_note(db)(what, exc)
+    return note
+
+
 def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
     """One pass over the live shorts. Returns how many were closed or corrected."""
     from sgt.fast.fade_texts import out_text
@@ -187,13 +196,19 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                                             day["open"][1] * v), link=chartserver.link()),
                     lambda: out_text(r, entry, px, LATE, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
                                      open_day=(day["open"][0], day["open"][1] * v)),
-                    f"late stop {r['symbol']}"))
+                    f"late stop {r['symbol']}", note=_note(db),
+                    compact=lambda: brief.basic(f"{r['symbol']} short: reconstructed result (stop seen late)", [
+                        ("result about", f"{brief.signed(usd)} ({g:+.1%})"), ("official tape crossed the stop at", f"{at.astimezone(ET):%H:%M} ET"),
+                        ("price used, by rule, not a fill", px)], chartserver.link())))
             else:
                 send(brief.safe(
                     lambda: brief.correction(
                         "short", r["symbol"], usd=usd, pct=g, was_pct=(entry - float(r["est_exit"])) / entry - cost,
                         cost=cost, at=at, stop=level, exit_px=px, link=chartserver.link()),
-                    lambda: correction_text(r, entry, px, at, g, usd, cost), f"correction {r['symbol']}"))
+                    lambda: correction_text(r, entry, px, at, g, usd, cost), f"correction {r['symbol']}", note=_note(db),
+                    compact=lambda: brief.basic(f"Correction: {r['symbol']} short", [
+                        ("now about", f"{brief.signed(usd)} ({g:+.1%})"), ("the official tape shows the stop traded at", f"{at.astimezone(ET):%H:%M} ET"),
+                        ("price used, by rule, not a fill", px)], chartserver.link())))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id
             log.exception("official-tape check failed for fade %s", r.get("id"))
     return n
