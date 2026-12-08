@@ -3,7 +3,7 @@
 STATUS: amendment 1 below is FROZEN (2026-12-07, before any result). Where it differs from sections 4 to 6 it
 replaces them; the original text is kept as written. No result of the candidate had been computed on any sample
 when it was frozen. The study script refuses to score until this file carries the approval line.
-APPROVAL_PLACEHOLDER
+STATUS: APPROVED BY THE OWNER 2026-12-07 for ONE training-only run of amendment 1 ("Approve option A for one training-only evaluation after completing these narrow specification checks"; "run training once and report the result, including a failure. No threshold changes or follow-up variants after seeing outcomes"). Not approved: any held-out or other evaluation set, any variant, any use in trading.
 
 Owner brief 2026-12-07 (ICCM): "The objective is to identify a genuinely new opportunity after invalidation, not
 rescue a losing trade through hindsight." This file is the registration he asked to see before any outcome is read.
@@ -221,8 +221,9 @@ Definitions the gates use:
 - **Fixed halves.** Sessions before 2025-10-01, and sessions from 2025-10-01 (the day `prereg_fade_later_alerts`
   used). Fixed days, never the median of the results. An empty half is not a positive half.
 - **Tail quantile ("worst 1%").** The 1% quantile with linear interpolation between order statistics (numpy's
-  default). With 170 re-entries it lies between the worst and the second-worst trade: it is close to the
-  second-worst trade, and it is reported beside the worst and the mean of the worst 5% (9 trades) for that reason.
+  default). With 170 re-entries it lies between the second-worst and the third-worst trade (position 1.69,
+  counting the worst as 0), and it is reported beside the worst and the mean of the worst 5% (9 trades) for that
+  reason.
   With 944 stock-days it lies near the 10th worst.
 - **Gaps.** A stop is covered at max(level, the open of the bar that reached it): an opening gap through the level
   is in the result. A move through the level inside a bar is covered at the level; a halt that reopens inside a
@@ -270,4 +271,20 @@ Unrelated sealed studies are not touched by any of this.
 
 ### A8. Independent check before the run
 
-CHECK_PLACEHOLDER
+An independent reviewer (not the author of the code or of this file) read the module, the study script, the tests
+and this amendment on 2026-12-07 with the instruction to falsify, and without scoring any real data. Grade: sound; no
+defect that blocks the run. Confirmed by reading and by synthetic probes: no decision reads an unfinished bar and no
+re-entry is decided before the stop bar is complete; the parent's stop is the registered rule on the same bars; every
+gated element of A2 and A5 matches the code (expiry, entry limit, gaps, last entry including half days, stop level,
+abstentions, cover at max(level, open), costs, stressed spread); the population is training only, F6 and F8 applied,
+and asserted; the script refuses without the approval line and refuses a second run; there is no held-out command.
+
+Three low findings, each corrected before the run, none of which changes a definition above:
+
+| Finding | Before | After |
+|---|---|---|
+| An empty SECOND half passed the halves gate (the empty first half already failed) | `min` of a mean and a missing value returned the mean | each half must be above zero; an empty half fails either way (test added). It could not occur on this sample: A4 fixes 87 and 83 entries |
+| A5 said the 1% quantile of 170 lies between the worst and the second-worst | wording wrong; the operative definition (numpy linear) was always exact | corrected in A5 to "between the second-worst and the third-worst (position 1.69)"; the code is unchanged |
+| A parent whose bars were missing from the store was dropped from the per-parent means | denominator could silently be under 944 | such a parent stays a parent with its registered result and no re-entry (test added). On this sample no parent lacks bars (0 of 944), so no figure moves |
+
+The attrition counts of A4 were run again after these corrections and are unchanged (no outcome read).

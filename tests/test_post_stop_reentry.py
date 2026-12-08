@@ -167,7 +167,8 @@ def _frame(nets, exits=None, parent=-0.212, start="2025-03-03", extra_parents=0,
 
 def test_the_read_is_the_strategy_with_and_without_the_re_entry_and_counts_every_stop():
     st = _study()
-    t = pd.concat([_frame([0.03, 0.05] * 60, extra_parents=300),
+    # from 2025-07-01 the 120 entries fall on both sides of the fixed day (an empty half fails the gate)
+    t = pd.concat([_frame([0.03, 0.05] * 60, start="2025-07-01", extra_parents=300),
                    pd.DataFrame({"symbol": ["A", "B"], "session": ["2025-03-03", "2025-03-04"], "status": [rr.NO_TRIGGER, rr.GAP],
                                  "parent_net": -0.212, "parent_min": 5.0, "path": "kept squeezing"})], ignore_index=True)
     res = st.evaluate(t)
@@ -214,6 +215,9 @@ def test_the_halves_are_fixed_days_and_never_made_from_the_results():
     h = late["reentry"]["halves"]
     assert h["before 2025-10-01"]["n"] == 0 and h["from 2025-10-01"]["n"] == 120
     assert not late["gates"]["both_fixed_halves_positive"] and not late["pass"]      # an empty half is not a positive half
+    early = st.evaluate(_frame([0.03, 0.05] * 60, start="2024-01-02", extra_parents=10))    # the second half empty (check of 2026-12-07)
+    assert early["reentry"]["halves"]["from 2025-10-01"]["n"] == 0
+    assert not early["gates"]["both_fixed_halves_positive"] and not early["pass"]
     # 170 business days from 2025-03-03: 152 fall before 2025-10-01, 18 from it
     split = st.evaluate(_frame([0.05] * 152 + [-0.01] * 18, start="2025-03-03", extra_parents=10))["reentry"]["halves"]
     assert (split["before 2025-10-01"]["n"], split["from 2025-10-01"]["n"]) == (152, 18)
@@ -268,3 +272,16 @@ def test_the_minimum_distance_is_a_parameter_only_for_the_sensitivity_table():
     assert rr.find_setup(close_, T0, 10.0).status == rr.TOO_CLOSE                # 3.4% from its invalidation
     assert rr.find_setup(close_, T0, 10.0, min_dist=0.03).status == rr.TRADE
     assert _study().SENSITIVITY == (0.03, 0.08) and rr.MIN_DIST == 0.05
+
+
+def test_a_parent_without_bars_stays_in_every_per_parent_figure():
+    """Check of 2026-12-07: the registration divides by every parent; a parent whose bars are missing is not dropped."""
+    st = _study()
+    t = _frame([0.03, 0.05] * 60, extra_parents=300)
+    lost = pd.DataFrame({"symbol": ["N1", "N2"], "session": "2025-03-05", "status": "no bars", "parent_net": -0.10})
+    res = st.evaluate(pd.concat([t, lost], ignore_index=True))
+    a, s = res["attrition"], res["strategy"]
+    assert a["parents"] == 422 and a["parents_without_bars"] == 2 and a["parent_stops"] == 120
+    assert s["parents"] == 422 and s["added_per_parent"] == pytest.approx(120 * 0.04 / 422)
+    assert s["existing_mean_per_parent"] == pytest.approx((120 * -0.212 + 300 * 0.03 + 2 * -0.10) / 422)
+    assert s["added_per_stopped_parent_abstentions_as_zero"] == pytest.approx(0.04)      # the two are not stops

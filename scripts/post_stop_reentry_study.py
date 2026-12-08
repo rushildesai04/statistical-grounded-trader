@@ -139,7 +139,9 @@ def evaluate(t: pd.DataFrame, min_n: int = MIN_N) -> dict:
     """The registered read of one sample. ``t``: one row per parent (``build(..., with_results=True)``)."""
     from sgt.research import post_stop_reentry as rr
 
-    t = t[t.status != "no bars"].copy()
+    # A parent whose bars are not in the store stays a parent (its registered result counts, it has no re-entry):
+    # the per-parent means divide by every parent, as the registration says.
+    t = t.copy()
     out = {"attrition": attrition(t)}
     x = t.dropna(subset=["net"]).sort_values("entry_ts") if "net" in t else t.iloc[0:0]
     out["n"] = int(len(x))
@@ -155,7 +157,7 @@ def evaluate(t: pd.DataFrame, min_n: int = MIN_N) -> dict:
     # the existing strategy against the existing strategy plus one re-entry, per parent stock-day (one position each)
     base = t.parent_net.to_numpy(float)
     plus = base + t.net.fillna(0.0).to_numpy(float) if "net" in t else base
-    stops = t[t.status != rr.NO_STOP]
+    stops = t[~t.status.isin([rr.NO_STOP, "no bars"])]
     re_tail, base_tail, plus_tail = tail(v), tail(base), tail(plus)
     again = x[x.exit == "stop"]
     out.update(
@@ -186,7 +188,7 @@ def evaluate(t: pd.DataFrame, min_n: int = MIN_N) -> dict:
     enough = len(x) >= min_n
     gates = {"n_at_least_100": bool(enough), "mean_above_zero": bool(v.mean() > 0),
              "lower95_above_zero_session_and_symbol": bool(min(lb_session, lb_symbol) > 0),
-             "both_fixed_halves_positive": bool(min(halves) > 0), "no_month_above_half": bool(top <= 0.5),
+             "both_fixed_halves_positive": bool(all(h > 0 for h in halves)), "no_month_above_half": bool(top <= 0.5),
              "reentry_q01_not_below_floor": bool(re_tail["q01"] >= REENTRY_Q_FLOOR),
              "stock_day_q01_within_5_points": bool(plus_tail["q01"] >= base_tail["q01"] - STOCK_DAY_Q_SLACK)}
     ok = all(gates.values())
