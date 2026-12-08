@@ -15,7 +15,8 @@ TOKEN = "t" * 40
 def server(tmp_path):
     page = tmp_path / "fade_tape.html"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), chartserver.make_handler(TOKEN, page, lab=tmp_path / "lab.html",
-                                                                         books=tmp_path / "books.html"))
+                                                                         books=tmp_path / "books.html",
+                                                                         report=tmp_path / "report.html"))
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     with httpx.Client(base_url=f"http://127.0.0.1:{srv.server_address[1]}", timeout=5) as c:
@@ -207,3 +208,28 @@ def test_an_oversized_lab_file_is_refused(server, monkeypatch):
     page.with_name("lab.html").write_text("x" * 2000)
     monkeypatch.setattr(chartserver, "MAX_PAGE", 1000)
     assert c.get(f"/{TOKEN}/lab").status_code == 503
+
+
+def test_the_report_page_is_a_fourth_static_page_under_the_same_secret(server, monkeypatch):
+    """Owner 2026-12-08: /<token>/report serves the full nightly texts; same headers; nothing else opens up."""
+    c, page = server
+    report = page.with_name("report.html")
+    page.write_text("<title>Fade Tape</title>main")
+    page.with_name("books.html").write_text("<title>SGT Books</title>books-ok")
+    r = c.get(f"/{TOKEN}/report")
+    assert r.status_code == 200 and "No report page yet" in r.text              # missing file: a placeholder
+    report.write_text("<title>SGT Report</title>report-ok")
+    r = c.get(f"/{TOKEN}/report")
+    assert r.status_code == 200 and r.text.endswith("report-ok") and r.headers["content-type"].startswith("text/html")
+    assert r.headers["referrer-policy"] == "no-referrer" and r.headers["cache-control"] == "no-store"
+    assert r.headers["content-security-policy"] == chartserver.CSP and r.headers["x-frame-options"] == "DENY"
+    assert c.get(f"/{TOKEN}/report/").text == r.text and c.head(f"/{TOKEN}/report").status_code == 200
+    assert c.get(f"/{TOKEN}/").text.endswith("main") and c.get(f"/{TOKEN}/books").text.endswith("books-ok")   # untouched
+    for bad in (f"/{TOKEN}/report/x", f"/{TOKEN}/reports", f"/{TOKEN}/report?x=1", f"/{TOKEN}/report//",
+                f"/{TOKEN[:-1]}/report", "/report", f"/{TOKEN}/Report", f"/{TOKEN}/report/../report.html",
+                f"/{TOKEN}/report.html", f"/{TOKEN}/report.json", f"/{TOKEN}/repor"):
+        assert c.get(bad).status_code == 404, bad
+    assert c.post(f"/{TOKEN}/report", json={}).status_code in (404, 405)        # never a write
+    assert c.put(f"/{TOKEN}/report", content=b"x").status_code in (404, 405, 501)
+    monkeypatch.setattr(chartserver, "MAX_PAGE", 10)
+    assert c.get(f"/{TOKEN}/report").status_code == 503                         # an oversized file is refused

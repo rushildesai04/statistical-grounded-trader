@@ -81,8 +81,11 @@ def fmt_et(ts: datetime) -> str:
 
 
 def request(db: OpsStore, send, *, strategy: str, kind: str, period: str, summary: str, payload: dict,
-            expires_at: datetime, now: datetime | None = None) -> int | None:
+            expires_at: datetime, now: datetime | None = None, text: str | None = None) -> int | None:
     """Create a pending approval and text it. Returns its id, or None when trading is paused.
+
+    ``text`` (2026-12-08, owner: texts readable in ten seconds): what is TEXTED when it differs from ``summary``.
+    The row keeps ``summary`` (the full card, shown on the site's report page); the reply line is added to either.
 
     ``send(text)`` raising leaves the request FAILED (nobody holds its code, so it can never be approved)."""
     now = now or utcnow()
@@ -105,10 +108,10 @@ def request(db: OpsStore, send, *, strategy: str, kind: str, period: str, summar
     tail = (f"\nReply {verb} {code} to confirm (expires {fmt_et(expires_at)})." if kind == "control" else
             f"\n⏱ Auto-enters {expires_at.astimezone(ET):%H:%M:%S}\n👉 NO {code} = skip · OK {code} = enter now"
             if kind == "fade" else
-            f"\n👉 NO {code} = exit now" if kind == "fadeexit" else
+            f"\nNothing to do. To exit early, reply NO {code}." if kind == "fadeexit" else
             f"\nReply OK {code} to approve, NO {code} to skip. Expires {fmt_et(expires_at)}.")
     try:
-        send(f"[SGT] {summary}{tail}")
+        send(f"[SGT] {summary if text is None else text}{tail}")
     except Exception as exc:  # noqa: BLE001 - recorded; the request can never be approved
         with db.tx() as c:
             c.execute("UPDATE approvals SET status='failed', result=? WHERE id=?", (f"sms: {type(exc).__name__}", aid))

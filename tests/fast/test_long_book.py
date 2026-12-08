@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import pytest
 
+from tests.fast.kept import card
 from sgt.fast import est_costs, fade, long_book as lb, long_shadow as ls
 from sgt.fast import patterns as pt
 from sgt.ops import approvals as ap
@@ -74,13 +75,22 @@ def test_first_long_to_fill_with_tie_order_and_honest_text(db):
     (t,) = trades(db)
     assert (t["kind"], t["est_entry"], t["stop"], t["status"]) == ("L4b", 10.55, 10.2, "open")   # L4b beats L4a (tie)
     assert t["target"] == pytest.approx(10.55 + 2 * 0.35)
-    # owner 2026-11-20 ("why are the texts different"): the long card is laid out like the fade's entry card
+    # 2026-12-08 (owner: a text read in ten seconds): what is texted, line for line
     assert sent[0].split("\n") == [
-        f"[SGT] ✅ {bold('LONG IN')} · {bold('BUY ABCD')} @ {bold('$10.55')}",
+        f"[SGT] 🔺 {bold('Buy ABCD')}, about $404 (paper, test size)",
+        "Reference price $10.55: the buy-stop trigger, filled inside a free-feed candle; not a fill.",
+        'Why: the stock formed our "red-candle break" setup after its alert. This is a standard rule; there is no '
+        "reason specific to this stock.",
+        "Plan: stop $10.20 (3.3% below), target $11.25, otherwise out by 10:33 ET. A stop is a trigger, not a limit: "
+        "the loss can be larger."]
+    # owner 2026-11-20 ("why are the texts different"): the long card is laid out like the fade's entry card. It is
+    # kept, unstyled, for the site's report page
+    assert card(db).split("\n") == [
+        "[SGT] ✅ LONG IN · BUY ABCD @ $10.55",
         "💬 Paper buy reference $10.55: $404 of ABCD; we make money if it rises",
-        "🎲 red-candle break: " + italic("avg -2.4%/trade over 754 past trades") + " (live paper test)",
-        "    " + italic("Past figures: a replay of past alerts on candles, no real fills. Averages, not a forecast for "
-                        "this trade."),
+        "🎲 red-candle break: avg -2.4%/trade over 754 past trades (live paper test)",
+        "    Past figures: a replay of past alerts on candles, no real fills. Averages, not a forecast for "
+        "this trade.",
         "💵 $404 (paper, test size; full size $4,038) (sized to the stop)",
         "🛑 stop $10.20 (-3.3%; a trigger, not a cap) ≈ -$17 · 🎯 target $11.25 (+6.6%) · ⏰ out 10:33 ET",
         # owner 2026-11-25: the price in the headline is a reference, and says how old it was when booked
@@ -107,10 +117,10 @@ def test_live_book_equals_the_research_simulator(db):
     assert t["est_exit"] == pytest.approx(ref.exit) and t["est_exit_at"] == ref.exit_ts.isoformat()
     # 2026-11-16: the texted estimate is after the estimated round-trip spread (+6.6% move, 0.8% costs)
     assert len(sent) == 2 and sent[1].split("\n") == [                                  # at test size
-        f"[SGT] 🟢 {bold('LONG OUT')} · {bold('ABCD')} · made {bold('+$24 (+5.9%)')}",
-        "Paper buy reference $10.55 → estimated sale $11.25 · 🎯 target hit", "💡 Why: price rose 6.6% while we were long",
-        f"📅 Today: 1 long, {bold('+$24')}", "📈 https://www.tradingview.com/chart/?symbol=ABCD",
-        italic("Paper, estimate after about 0.8% costs (spread); official numbers in the midnight summary.")]
+        f"[SGT] 🟢 {bold('ABCD long')} closed with an estimated {bold('$24 gain')} (5.9% after costs).",
+        "It reached the target ($11.25). The price went from $10.55 to $11.25.",
+        "The exit estimate uses our live feed's candles at $11.25; an actual broker fill could differ.",
+        "Today's longs so far: 1 closed, +$24.", "Final figures come in tonight's report."]
 
 
 def test_time_exit_waits_for_the_whole_hold(db):
@@ -404,10 +414,11 @@ def test_long_dollars_use_the_long_book(db):
     for k in range(0, 140):
         lb.tick(db, feed(DAY), sent.append, now=at(0, 30 * k))
     w = TEST_W * min(1.0, lb.RISK_D50 / ((10.55 - 10.2) / 10.55))         # A2 risk size inside the $500 test size
-    assert f"${w * 100_000:,.0f} (paper, test size; full size $4,038) (sized to the stop)" in sent[0]
+    assert f"${w * 100_000:,.0f} (paper, test size; full size $4,038) (sized to the stop)" in card(db, 0)
+    assert f"about ${w * 100_000:,.0f} (paper, test size)" in sent[0]
     c = est_costs.cost("long", "ABCD", trades(db)[0]["entry_ts"], 10.55)
     assert c == pytest.approx(0.0077, abs=5e-5)                           # first-hour round-trip spread at $10.55
-    assert "made " + bold(f"+${w * 100_000 * (11.25 / 10.55 - 1 - c):,.0f} (") in sent[1]          # w x 100,000 x net
+    assert "an estimated " + bold(f"${w * 100_000 * (11.25 / 10.55 - 1 - c):,.0f} gain") in sent[1]   # w x 100,000 x net
 
 
 def test_a_fill_found_after_a_restart_is_missed_not_traded(db):
@@ -432,7 +443,7 @@ def test_a_fill_found_after_a_restart_is_missed_not_traded(db):
     calm = bars([(10.0, 10.5, 10.0, 10.4, 900), (10.5, 10.55, 10.2, 10.3, 400), (10.3, 10.7, 10.3, 10.65, 500)]
                 + [(10.65, 10.8, 10.5, 10.7, 100)] * 50)
     alert_row(db, sym="IJKL")
-    assert lb.tick(db, feed(calm), sent.append, now=on_time) == 1 and sent[0].startswith(f"[SGT] ✅ {bold('LONG IN')} · {bold('BUY IJKL')} @ {bold('$10.55')}")
+    assert lb.tick(db, feed(calm), sent.append, now=on_time) == 1 and sent[0].startswith(f"[SGT] 🔺 {bold('Buy IJKL')}, about ") and "Reference price $10.55" in sent[0]
 
 
 def test_live_exit_sells_at_the_target_on_the_fill_bar():
@@ -478,7 +489,7 @@ def test_a2_long_sells_at_the_next_open_after_a_red_fill_candle(db, monkeypatch)
     lb.tick(db, feed(RED_DAY), sent.append, now=at(4))
     (t,) = trades(db)
     assert (t["status"], t["reason"], t["est_exit"]) == ("est_closed", "red", 10.40)
-    assert "fill candle closed red, out at the next open" in sent[-1] and "Paper buy reference $10.55 → estimated sale $10.40" in sent[-1]
+    assert "The entry candle closed red, so the rule sold at the next open. The price went from $10.55 to $10.40." in sent[-1]
 
 
 def test_a_long_opened_before_a2_keeps_its_old_exit_live_and_official(db):
@@ -565,7 +576,7 @@ def test_long_off_opens_nothing_and_texts_the_setup_as_seen(db, flag, n):
     (t,) = trades(db)
     assert t["status"] == ("open" if n else "seen") and len(sent) == 1
     assert ("LONG SEEN, not traded: ABCD @ $10.55" in sent[0]) == (n == 0)
-    assert (bold("BUY ABCD") in sent[0]) == (n == 1)
+    assert (bold("Buy ABCD") in sent[0]) == (n == 1)
 
 
 def test_a_seen_long_is_never_a_trade_and_is_scored_for_the_record(db):
@@ -802,8 +813,11 @@ def test_the_live_pass_reads_the_last_trade_only_after_the_long_is_booked_and_ke
     assert (ref["booked"], ref["last_px"], ref["last_vs_booked"]) == (10.55, 10.61, round(10.61 / 10.55 - 1, 5))
     assert (ref["venue_ask"], ref["venue_ask_vs_booked"]) == (10.64, round(10.64 / 10.55 - 1, 5))
     assert ref["order_shares"] > 1 and ref["venue_covers_order"] is False     # one share offered against the order
-    assert "IEX offer $10.64 x 1 at " in sent[0] and "it shows fewer shares than the order" in sent[0]
-    assert "free feed last trade $10.61" in sent[0] and "A reference price, not a fill" in sent[0]
+    # 2026-12-08: the whole reference line is on the kept card; the text carries the part that is a warning
+    assert "IEX offer $10.64 x 1 at " in card(db, 0) and "it shows fewer shares than the order" in card(db, 0)
+    assert "free feed last trade $10.61" in card(db, 0) and "A reference price, not a fill" in card(db, 0)
+    assert "⚠️ That exchange showed fewer shares on offer than this order." in sent[0] and "not a fill" in sent[0]
+    assert "IEX offer" not in sent[0]                                 # 0.9% from the reference: under the wording line
     assert t["est_entry"] == 10.55 and t["status"] in ("open", "est_closed")     # the booking itself is what it was
 
 
@@ -819,8 +833,10 @@ def test_a_reference_that_cannot_be_built_never_costs_the_entry_text(db):
     for k in range(0, 9):
         lb.tick(db, feed(DAY), sent.append, now=at(0, 30 * k), last_trade=reader)
     (t,) = trades(db)
-    assert t["est_entry"] == 10.55 and len(sent) >= 1 and bold("LONG IN") in sent[0]
-    assert "Booked at" not in sent[0] and t["entry_ref"] is None      # no half-built line, no half-built record
+    assert t["est_entry"] == 10.55 and len(sent) >= 1 and bold("Buy ABCD") in sent[0]
+    assert "Booked at" not in card(db, 0) and t["entry_ref"] is None  # no half-built line, no half-built record
+    # 2026-12-08: a reference that was not recorded is a data warning, and the text says so
+    assert "⚠️ The entry reference was not recorded: we do not know how old the reference price was." in sent[0]
 
 
 def test_a_quote_reader_that_fails_costs_neither_the_booking_nor_the_text_nor_the_rest_of_the_reference(db):
@@ -840,5 +856,5 @@ def test_a_quote_reader_that_fails_costs_neither_the_booking_nor_the_text_nor_th
     (t,) = trades(db)
     ref = json.loads(t["entry_ref"])
     assert ref["venue_note"] == "quote read failed (RuntimeError)" and ref["last_px"] == 10.61 and "venue_ask" not in ref
-    assert bold("LONG IN") in sent[0] and "IEX offer" not in sent[0] and "A reference price, not a fill" in sent[0]
+    assert bold("Buy ABCD") in sent[0] and "IEX offer" not in card(db, 0) and "A reference price, not a fill" in card(db, 0)
     assert t["est_entry"] == 10.55                                    # the registered reference is what it was

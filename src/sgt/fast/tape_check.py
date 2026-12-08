@@ -25,9 +25,10 @@ from typing import Callable
 
 import pandas as pd
 
-from sgt.fast import est_costs
+from sgt.fast import brief, est_costs
 from sgt.fast.fade import WEIGHT, day_est_parts, exit_source_safe, exposure, nav
 from sgt.fast.fade_rule import ET, STOP, VETO_EXIT
+from sgt.ops import chartserver
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -172,12 +173,27 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             g = (entry - px) / entry - cost
             v = nav(db)
             usd = g * (r["weight"] or WEIGHT) * v
+            # 2026-12-08: the short texts of ``sgt.fast.brief`` (``out_text`` / ``correction_text`` are the earlier,
+            # longer wordings). A stop booked afterwards is a reconstructed result, never an observed close.
+            level = entry * (1 + STOP)
             if was_open:
                 day = day_est_parts(db, r["session"])
-                send(out_text(r, entry, px, LATE, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
-                              open_day=(day["open"][0], day["open"][1] * v)))
+                send(brief.safe(
+                    lambda: brief.exit_text(
+                        "short", r["symbol"], usd=usd, pct=g, cost=cost, entry=entry, exit_px=px, why=LATE, stop=level,
+                        late={"at": at, "found_at": now, "last": r.get("est_last"),
+                              "last_at": r.get("est_last_print_at"), "open_through": px > level + 1e-9},
+                        day=brief.day_words("shorts", day["closed"][0], day["closed"][1] * v, day["open"][0],
+                                            day["open"][1] * v), link=chartserver.link()),
+                    lambda: out_text(r, entry, px, LATE, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
+                                     open_day=(day["open"][0], day["open"][1] * v)),
+                    f"late stop {r['symbol']}"))
             else:
-                send(correction_text(r, entry, px, at, g, usd, cost))
+                send(brief.safe(
+                    lambda: brief.correction(
+                        "short", r["symbol"], usd=usd, pct=g, was_pct=(entry - float(r["est_exit"])) / entry - cost,
+                        cost=cost, at=at, stop=level, exit_px=px, link=chartserver.link()),
+                    lambda: correction_text(r, entry, px, at, g, usd, cost), f"correction {r['symbol']}"))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id
             log.exception("official-tape check failed for fade %s", r.get("id"))
     return n

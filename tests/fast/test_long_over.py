@@ -83,7 +83,7 @@ def test_a_fill_whose_exit_is_still_open_is_opened_exactly_as_before_and_carries
     sent = run(db, DAY)
     (t,) = trades(db)
     assert (t["status"], t["est_entry"], t["reason"]) == ("est_closed", 10.55, "target")       # 15:04 ran to the target
-    assert bold("LONG IN") in sent[0] and bold("LONG OUT") in sent[1] and len(sent) == 2
+    assert bold("Buy ABCD") in sent[0] and f"{bold('ABCD long')} closed with an estimated" in sent[1] and len(sent) == 2
     opened = [d for d in decisions(db) if d["state_to"] == "open"]
     assert len(opened) == 1 and json.loads(opened[0]["facts"])["entry_rule"] == lb.ENTRY_RULE
 
@@ -202,7 +202,7 @@ def test_a_break_candle_that_spans_its_own_stop_and_target_does_not_make_a_buy_a
     db = OpsStore(tmp_path / "base.db")
     tb.alert_row(db)
     sent = []
-    assert lb.tick(db, tb.feed(day), sent.append, now=now) == 1 and bold("LONG IN") in sent[0]
+    assert lb.tick(db, tb.feed(day), sent.append, now=now) == 1 and bold("Buy ABCD") in sent[0]
     (r,) = tb.trades(db)
     assert (r["status"], r["kind"], r["est_entry"]) == ("open", "L8", 10.6)
 
@@ -243,7 +243,7 @@ def test_a_fill_whose_candle_closed_minutes_ago_is_still_opened_while_its_exit_i
     sent = []
     assert lb.tick(db, feed(CALM), sent.append, now=at(6, 30)) == 1
     (t,) = trades(db)
-    assert (t["status"], t["est_entry"], t["not_opened"]) == ("open", 10.55, None) and bold("LONG IN") in sent[0]
+    assert (t["status"], t["est_entry"], t["not_opened"]) == ("open", 10.55, None) and bold("Buy ABCD") in sent[0]
     assert lb.over_line(db, "2026-11-09") is None and lb.over_check_line(db) is None
 
 

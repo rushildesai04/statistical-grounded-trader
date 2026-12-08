@@ -91,7 +91,7 @@ def test_armed_text_goes_out_before_the_fill_once_with_both_orders(db):
     lb.tick(db, feed(DAY), fills.append, now=at(2, 40), arm=arms.append)      # still pending: no second text
     assert len(arms) == 1
     assert lb.tick(db, feed(DAY), fills.append, now=at(3), arm=arms.append) == 1          # the fill bar closed
-    assert len(arms) == 1 and fills[0].startswith(f"[SGT] ✅ {bold('LONG IN')} · {bold('BUY ABCD')} @ {bold('$10.55')}")
+    assert len(arms) == 1 and fills[0].startswith(f"[SGT] 🔺 {bold('Buy ABCD')}, about $404 (paper, test size)\nReference price $10.55")
     assert len(armed(db)) == 1
 
 

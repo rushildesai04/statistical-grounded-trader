@@ -115,9 +115,12 @@ def test_the_live_book_closes_once_keeps_the_record_and_says_what_it_is(db):
                                           "print_at": printed.isoformat(), "looked_at": pd.Timestamp(at(3, 30)).isoformat(),
                                           "last_closed_candle": ENTRY_TS.isoformat(), "stop": 10.2}
     assert (t["stop"], t["target"], t["est_entry"]) == (10.2, pytest.approx(11.25), 10.55)      # nothing else moved
-    assert len(sent) == 2 and bold("LONG OUT") in sent[1] and "🛑 stop triggered" in sent[1]
-    assert italic("Seen on a free-feed print of $10.15 at 10:04:20 ET, before its candle closed. A paper measurement on a "
-                  "thin feed, not stop protection.") in sent[1].split("\n")
+    # 2026-12-08: the short exit text. How the stop was seen stays on the row (above) and in the nightly record
+    # line (below); the text says what a stop is and that the price is an estimate
+    assert len(sent) == 2 and sent[1].startswith(f"[SGT] 🛑 {bold('ABCD long')} closed with an estimated ")
+    assert "The price fell through our stop ($10.20)." in sent[1]
+    assert ("The exit estimate is $10.15, 0.5 points worse than the stop. A stop is a trigger, not a limit; an actual broker "
+            "fill could differ.") in sent[1].split("\n")
     for k in range(4, 12):                                                      # later passes: closed, never twice
         lb.tick(db, feed(DAY), sent.append, now=at(3, 30 * k), stop_print=falling)
     assert len(sent) == 2 and trades(db)[0]["est_exit"] == 10.15

@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 PAGE = Path("reports/charts/fade_tape.html")
 LAB = Path("reports/charts/lab.html")
+REPORT = Path("reports/charts/report.html")        # 2026-12-08: the full nightly texts (sgt.ops.report_page)
 BOOKS = Path("reports/charts/books.html")          # 2026-12-05: positions and history of every book (sgt.ops.books_page)
 PORT = 8080
 MIN_TOKEN = 32
@@ -55,6 +56,11 @@ EMPTY_LAB = (b"<!doctype html><meta charset=utf-8><title>SGT Lab</title>"
 EMPTY_BOOKS = (b"<!doctype html><meta charset=utf-8><title>SGT Books</title>"
                b"<p style='font-family:system-ui'>No books page yet. It is rebuilt every 10 minutes during market hours "
                b"and after the nightly settle.</p>")
+
+
+EMPTY_REPORT = (b"<!doctype html><meta charset=utf-8><title>SGT Report</title>"
+                b"<p style='font-family:system-ui'>No report page yet. It is written by the nightly report (20:50 ET) "
+                b"and the midnight summary.</p>")
 
 
 MAX_BODY = 16 * 1024
@@ -87,13 +93,14 @@ def valid_token(token: str | None) -> bool:
 
 
 def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | None = None, lab: Path = LAB,
-                 books: Path = BOOKS):
+                 books: Path = BOOKS, report: Path = REPORT):
     if not valid_token(token):
         raise ValueError(f"charts_token must be >= {MIN_TOKEN} URL-safe characters")
     want = f"/{token}/".encode()
     bare = want[:-1]                                   # 2026-11-05: owner's pasted link dropped the trailing slash
     lab_path = f"/{token}/lab".encode()                # 2026-11-17: the replay lab, a second static page
     books_path = f"/{token}/books".encode()            # 2026-12-05: positions and history, a third static page
+    report_path = f"/{token}/report".encode()          # 2026-12-08: the full report, a fourth static page
     api = f"/{token}/api/notes".encode()
     allowed_origin = (origin or os.environ.get("SGT_CHARTS_BASE", "https://sgt-runner.fly.dev")).rstrip("/")
     bucket, reads = _Bucket(WRITES_PER_MIN), _Bucket(READS_PER_MIN)
@@ -127,6 +134,8 @@ def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | N
                 src, empty = lab, EMPTY_LAB
             elif hmac.compare_digest(path, books_path) | hmac.compare_digest(path, books_path + b"/"):
                 src, empty = books, EMPTY_BOOKS
+            elif hmac.compare_digest(path, report_path) | hmac.compare_digest(path, report_path + b"/"):
+                src, empty = report, EMPTY_REPORT
             else:
                 self._send(404, b"not found")
                 return
