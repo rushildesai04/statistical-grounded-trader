@@ -4,7 +4,6 @@ The candidate is judged on stops that keep squeezing as much as on stops that re
 that had not finished; the re-entry's stop is never wider than the registered 20%; one attempt; abstentions say why."""
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -141,10 +140,29 @@ def test_the_research_module_is_isolated_from_the_books():
     assert used == [] and rr.MAX_ATTEMPTS == 1 and rr.STOP == 0.20
 
 
-def test_the_study_refuses_to_score_before_the_registration_is_approved():
-    out = subprocess.run([sys.executable, str(ROOT / "scripts/post_stop_reentry_study.py"), "dev"], cwd=ROOT,
-                         capture_output=True, text=True, timeout=120)
-    assert out.returncode == 2 and "NOT RUN" in out.stdout and "approved" in out.stdout
+def test_the_study_refuses_to_score_before_the_registration_is_approved(tmp_path, monkeypatch, capsys):
+    """On copies only: this test never starts the real command (2026-12-07: once the registration carried the
+    approval line, a test that ran the real ``dev`` would have been a second scoring run)."""
+    st = _study()
+
+    def never():
+        raise AssertionError("the population was read: scoring would have started")
+
+    reg = tmp_path / "prereg.md"
+    reg.write_text("STATUS: amendment 1 below is FROZEN\nnot yet: STATUS: APPROVED BY THE OWNER\n")
+    monkeypatch.setattr(st, "PREREG", reg)
+    monkeypatch.setattr(st, "OUT", tmp_path / "out")
+    monkeypatch.setattr(st, "parents", never)
+    assert st.cmd_dev() == 2
+    said = capsys.readouterr().out
+    assert "NOT RUN" in said and "approved" in said
+    # approved, and already run once: refused again, nothing read
+    reg.write_text("STATUS: APPROVED BY THE OWNER 2026-12-07 for one run\n")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "dev.json").write_text("{}")
+    assert st.cmd_dev() == 2
+    said = capsys.readouterr().out
+    assert "NOT RUN" in said and "already run once" in said and (tmp_path / "out" / "dev.json").read_text() == "{}"
 
 
 def _study():

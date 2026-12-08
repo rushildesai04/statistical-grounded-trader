@@ -288,3 +288,8 @@ Three low findings, each corrected before the run, none of which changes a defin
 | A parent whose bars were missing from the store was dropped from the per-parent means | denominator could silently be under 944 | such a parent stays a parent with its registered result and no re-entry (test added). On this sample no parent lacks bars (0 of 944), so no figure moves |
 
 The attrition counts of A4 were run again after these corrections and are unchanged (no outcome read).
+
+A fourth correction came from the test gate, not from the reviewer: the test of the refusal started the real `dev`
+command, which is safe only while the approval line is absent. With the line written it failed in a checkout that
+holds no data, before reading anything, so nothing was scored. It now exercises both refusals (not approved; already
+run once) on temporary copies and can never start a scoring run.
