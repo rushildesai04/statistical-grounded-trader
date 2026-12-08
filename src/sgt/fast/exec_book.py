@@ -202,12 +202,17 @@ def _verdict(book: str, sample: list[tuple[str, float]], final: bool) -> dict:
     return {"state": state, "n": len(nets), "mean": mean, "lower": low, "sessions": len({d for d, _ in sample})}
 
 
+def _sample(book: str, path: Path = LEDGER) -> list[tuple[str, object, float]]:
+    """The registered sample of ``book`` as (session, id, modeled result), in the order the trades were made."""
+    s = sorted(((str(r.get("session")), r["id"], _num((r.get("model") or {}).get("net"))) for r in rows(path)
+                if r["book"] == book and r.get("label") == "MODELED" and str(r.get("session") or "") >= REVIEW_FROM),
+               key=lambda x: (x[0], str(x[1])))
+    return [x for x in s if x[2] is not None]
+
+
 def review(book: str, path: Path = LEDGER, today: str | None = None) -> dict:
     """Where ``book`` stands against its registered criteria. ``today`` (ISO date) only matters after EXTEND_UNTIL."""
-    sample = sorted(((str(r.get("session")), r["id"], _num((r.get("model") or {}).get("net"))) for r in rows(path)
-                     if r["book"] == book and r.get("label") == "MODELED" and str(r.get("session") or "") >= REVIEW_FROM),
-                    key=lambda x: (x[0], str(x[1])))
-    sample = [(d, x) for d, _, x in sample if x is not None]
+    sample = [(d, x) for d, _, x in _sample(book, path)]
     n, late = len(sample), bool(today and today > EXTEND_UNTIL)
     if n >= REVIEW_N[book]:
         first = _verdict(book, sample[:REVIEW_N[book]], final=False)
@@ -223,8 +228,30 @@ def review(book: str, path: Path = LEDGER, today: str | None = None) -> dict:
             "mean": sum(x for _, x in sample) / n if n else None, "lower": None, "sessions": len({d for d, _ in sample})}
 
 
-def line(path: Path = LEDGER, today: str | None = None) -> str | None:
-    """One line for the nightly summary: the forward sample only (trades from REVIEW_FROM); None while it is empty."""
+def mismatch(book: str, path: Path = LEDGER, outside=(), today: str | None = None) -> dict | None:
+    """The trades the review reads that the tested population never held, and the same sample without them.
+
+    Owner 2026-12-08 (fade 480, JZ 2026-11-24): the registration's sample is "trades of sessions from 2026-11-23 on,
+    labelled MODELED by the nightly ledger, in the order they were made" (exec_baseline_2026-11-21.md, section 6).
+    Nothing in it makes a trade ineligible for the alert it was taken on, so a short taken after its stock's
+    registered news event of the day (``exec_check.EVENT_NOTE``; the live rule skips such an alert since 2026-12-07)
+    STAYS counted. The mismatch is said where the review is reported, and the sample without those trades is a
+    diagnostic beside it: its count always, its average only once the review itself is read (a registered count or
+    the final date), never earlier and never in place of the review. ``outside`` = the marked trade ids of the book.
+    None when no read trade is marked."""
+    v, out = review(book, path, today), set(outside or ())
+    read = _sample(book, path)[:v["n"]]                  # the trades the review reads today, from the first
+    ids = [i for _, i, _ in read if i in out]
+    if not ids:
+        return None
+    rest = [x for _, i, x in read if i not in out]
+    due = not v["state"].startswith(("collecting", "EARLY LOOK"))
+    return {"ids": ids, "n": len(rest), "mean": sum(rest) / len(rest) if due and rest else None}
+
+
+def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = None) -> str | None:
+    """One line for the nightly summary: the forward sample only (trades from REVIEW_FROM); None while it is empty.
+    ``outside`` = per book, the ids of trades marked outside the tested population (see ``mismatch``)."""
     s, parts, sens = summary(path, REVIEW_FROM), [], sensitivity(path, REVIEW_FROM)
     for book, name in BOOKS.items():
         b = s[book]
@@ -240,6 +267,15 @@ def line(path: Path = LEDGER, today: str | None = None) -> str | None:
                 if k["thin"] else "") + \
                (f"; {k['flips']} change{'s' if k['flips'] == 1 else ''} sign with a 5 s delay in place of 1 s (both "
                 "kept as sensitivity, neither chosen)" if k["flips"] else "")
+        m = mismatch(book, path, (outside or {}).get(book), today)
+        if m:       # 2026-12-08: counted by the registration, outside the tested population; said here every night
+            one = len(m["ids"]) == 1
+            note += (f"; {len(m['ids'])} of the counted (#{', #'.join(str(i) for i in m['ids'])}) "
+                     f"{'was' if one else 'were'} taken on an alert posted after the stock's registered news event of "
+                     "the day: outside the tested population, and skipped by the live rule since 12-07. Counted, as the "
+                     f"registration defines the sample; without {'it' if one else 'them'} {m['n']} trade{'' if m['n'] == 1 else 's'}"
+                     + (f" averaging {m['mean']:+.1%}" if m["mean"] is not None else "")
+                     + " (a diagnostic, never the review)")
         parts.append(f"{name} {b['modeled']} of {REVIEW_N[book]} with no exclusion flag: {avg}{note}; "
                      f"{b['unresolved']} flagged (no listed shares or price test) and not counted; review: {v['state']}")
     # 2026-11-24: the ledger is written at 21:25 ET, after the 20:50 summary that shows this line, so the line is one

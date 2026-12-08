@@ -51,8 +51,10 @@ def parents() -> pd.DataFrame:
     (``pooled_first``), no news (F6: not a news-type alert, no company news), not a repeat of the last 7 days (F8).
     Entry and cost of each from the registered trade file. The parent's RESULT is the fade's registered net with its
     20% stop (``net`` of the fade_news events, after costs and the locate charge). Correction of 2026-12-07, after
-    the single run: the run read ``gross_60`` here, which is the 60-minute result WITHOUT the stop (registration,
-    "Result"). ``gross_60`` still decides which rows are complete, so the population is the same 944."""
+    the single run: the run read ``gross_60`` here. Described that night as "the 60-minute result WITHOUT the stop";
+    corrected 2026-12-08 (registration, "Closure"): the column is ``px / p0 - 1`` of the long alert test, the return
+    of BUYING the alert, so the run's baseline was the opposite side of the fade and had no stop. ``gross_60`` still
+    decides which rows are complete, so the population is the same 944."""
     from fade_repeat_days_study import load, mark_repeats
 
     d = mark_repeats(load())

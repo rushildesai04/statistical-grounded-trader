@@ -152,6 +152,55 @@ def test_flagged_trades_never_enter_the_review(tmp_path):
     assert v["state"] == "RETIRE" and v["n"] == 50 and v["mean"] == pytest.approx(-0.03)
 
 
+# ---- 2026-12-08 (owner, fade 480): a counted trade outside the tested population stays counted, and is named ----
+def test_a_marked_trade_stays_in_the_registered_sample_and_the_line_says_so(tmp_path):
+    """JZ 2026-11-24 (#480) was shorted on an alert posted after the stock's registered news event of the day. The
+    registration's sample is session, MODELED label and order made: nothing excludes it. The review is what it was;
+    the line names the trade and gives the COUNT without it, with no second average before the review is read."""
+    p = tmp_path / "ledger.jsonl"
+    write(p, [row("short", 443, -0.034), row("short", 480, 0.218, session="2026-11-24"),
+              row("short", 489, -0.205, session="2026-11-24")])
+    was, plain = eb.review("short", p), eb.line(p)
+    t = eb.line(p, None, {"short": {480}})
+    assert eb.review("short", p) == was and was["n"] == 3                       # membership and result untouched
+    assert t.startswith(plain.split("; 0 flagged")[0])                          # the registered figures read the same
+    assert ("; 1 of the counted (#480) was taken on an alert posted after the stock's registered news event of the "
+            "day: outside the tested population, and skipped by the live rule since 12-07. Counted, as the registration "
+            "defines the sample; without it 2 trades (a diagnostic, never the review); 0 flagged") in t
+    assert "averaging" not in t                                                 # no number beside the review early
+    assert eb.mismatch("short", p, {480}) == {"ids": [480], "n": 2, "mean": None}
+    assert eb.line(p, None, {"short": set()}) == plain == eb.line(p, None, {"long": {480}})
+
+
+def test_only_trades_the_review_reads_are_named_whatever_their_result(tmp_path):
+    """The mark is applied by the membership rule, never by outcome: a marked short that is flagged (CHGA #800) or
+    older than the sample (AMIX #127, GMM #365) is not counted and so not named; a marked LOSER is named like a
+    marked winner."""
+    p = tmp_path / "ledger.jsonl"
+    write(p, [row("short", 127, -0.221, session="2026-11-10"), row("short", 365, 0.32, label="UNRESOLVED", session="2026-11-18"),
+              row("short", 443, -0.034), row("short", 800, -0.209, label="UNRESOLVED", session="2026-12-07"),
+              row("short", 801, -0.30, session="2026-12-07")])
+    assert eb.mismatch("short", p, {127, 365, 800}) is None
+    assert "registered news event" not in eb.line(p, None, {"short": {127, 365, 800}})
+    assert eb.mismatch("short", p, {127, 365, 800, 801}) == {"ids": [801], "n": 1, "mean": None}
+
+
+def test_the_diagnostic_average_appears_only_when_the_review_itself_is_read(tmp_path):
+    p = tmp_path / "ledger.jsonl"
+    nets = [0.20] + [-0.03] * 49 + [0.50] * 5                                   # 55 counted; the review reads the first 50
+    write(p, many("short", nets))
+    was = eb.review("short", p)
+    m = eb.mismatch("short", p, {0, 52})                                        # 52 is beyond the reviewed 50
+    assert was["state"] == "RETIRE" and was["n"] == 50
+    assert m["ids"] == [0] and m["n"] == 49 and m["mean"] == pytest.approx(-0.03)
+    t = eb.line(p, None, {"short": {0, 52}})
+    assert "without it 49 trades averaging -3.0% (a diagnostic, never the review)" in t and t.endswith("review: RETIRE")
+    assert eb.review("short", p) == was                                         # the verdict is the registered one
+    write(p, many("short", [-0.06] * 25))                                       # the early look reads one number only
+    assert eb.review("short", p)["state"].startswith("EARLY LOOK MET")
+    assert eb.mismatch("short", p, {3}) == {"ids": [3], "n": 24, "mean": None}
+
+
 # ---- reconciliation of an import (audit 2026-11-22) ----
 def test_reconcile_names_what_is_missing_extra_unpriced_and_superseded(tmp_path):
     p = tmp_path / "ledger.jsonl"
