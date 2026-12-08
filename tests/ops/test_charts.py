@@ -121,7 +121,7 @@ def test_long_trade_has_buy_sell_markers_own_stop_target_and_long_return():
     """Owner 2026-11-10 option A: longs on the chart page, with the setup's own stop and target."""
     v = charts.trade_view(LONG, bars(), usd=250.0, side="long")
     assert [m["kind"] for m in v["markers"]] == ["alert", "buy", "sell"]
-    assert v["markers"][1]["text"] == "buy 4.00" and v["markers"][2]["text"] == "sell 4.20"
+    assert v["markers"][1]["text"] == "buy ref 4.00" and v["markers"][2]["text"] == "est. sale 4.20"      # 2026-12-07
     assert (v["side"], v["stop"], v["target"], v["setup"]) == ("long", 3.9, 4.2, "red-candle break")
     assert v["ret"] == pytest.approx(0.05 - est_costs.cost("long", "KULR", LONG["est_entry_at"], 4.0))   # after costs
     assert v["ret"] == pytest.approx(0.0375, abs=5e-5)                   # long: exit / entry - 1, less 1.25%
@@ -391,3 +391,83 @@ def test_the_late_exit_note_never_raises_and_prints_prices_like_the_card():
     assert charts.late_exit_note({"exit_rev": json.dumps({**rev, "src_px": "abc"})}) is None
     assert [charts._px4(v) for v in (3.636, 3.43, 0.7195, 123.456, 12345.6, 5.0)] == [
         "3.636", "3.43", "0.7195", "123.46", "12345.60", "5.00"]
+
+
+# --- 2026-12-07 (ICCM): a marker says what its price is and sits at that price; a level booked by rule is no cover ----
+
+BFRG = {"id": 691, "symbol": "BFRG", "session": "2026-12-02", "alert_type": "volume_increasing", "status": "est_closed",
+        "posted_at": "2026-12-02T18:46:47+00:00", "est_entry_at": "2026-12-02T18:47:24+00:00", "est_entry": 3.03,
+        "est_exit": 3.636, "est_exit_at": "2026-12-02T19:11:00+00:00", "reason": "stop (official tape, seen late)",
+        "exit_rev": BFRG_REV}
+
+
+def marks(v):
+    return {m["kind"]: m for m in v["markers"]}
+
+
+def test_a_live_card_marks_a_paper_reference_and_an_estimate_at_their_prices():
+    m = marks(charts.trade_view(TRADE, bars(), usd=-196.0))
+    assert (m["short"]["text"], m["short"]["price"]) == ("short ref 4.465", 4.465)
+    assert (m["cover"]["text"], m["cover"]["price"]) == ("est. cover 4.64", 4.64)
+    assert "price" not in m["alert"] and not m["cover"].get("rule")
+
+
+def test_a_settled_card_marks_the_replay():
+    t = {**TRADE, "status": "settled", "net": -0.045, "entry": 4.455, "cover": 4.615, "entry_ts": "2026-11-05 15:13:00+00:00"}
+    m = marks(charts.trade_view(t, bars()))
+    assert (m["short"]["text"], m["cover"]["text"]) == ("replay short 4.455", "replay cover 4.615")
+    assert (m["short"]["price"], m["cover"]["price"]) == (4.455, 4.615)
+
+
+def test_a_late_seen_stop_is_a_level_on_the_candle_that_reached_it_and_a_separate_mark_where_it_was_seen():
+    """The row as the runner held it (BFRG 2026-12-02; ICCM 2026-12-07 was the same): the tape reached the stop in the
+    14:11 minute, the book learned of it at 14:27:05 with its own feed's last print at 3.43. No cover was made."""
+    v = charts.trade_view(BFRG, bars(start="2026-12-02T18:30:00Z", n=90, px=3.2))
+    assert [m["kind"] for m in v["markers"]] == ["alert", "short", "cover", "seen"]
+    m = marks(v)
+    assert m["cover"] == {"time": charts.et_epoch("2026-12-02T19:11:00Z"), "kind": "cover", "rule": True,
+                          "price": pytest.approx(3.636), "text": "stop level 3.636 reached · booked by rule, not a fill"}
+    assert m["seen"] == {"time": charts.et_epoch("2026-12-02T19:27:00Z"), "kind": "seen", "price": 3.43,
+                         "text": "seen 14:27:05 ET · our feed last 3.43"}
+    assert m["seen"]["time"] != m["cover"]["time"]                             # crossing and detection: two places
+    assert not any(w in x["text"] for x in v["markers"] for w in ("cover", "bought", "filled at", "fill at"))
+    assert v["candles"][-1]["time"] >= m["seen"]["time"]                       # the window reaches the detection
+
+
+def test_the_seen_mark_waits_until_the_candles_reach_its_minute():
+    """Intraday the page has candles to about 16 minutes ago: the mark must not sit on an earlier candle meanwhile."""
+    v = charts.trade_view(BFRG, bars(start="2026-12-02T18:30:00Z", n=50, px=3.2))      # candles end 19:19
+    assert [m["kind"] for m in v["markers"]] == ["alert", "short", "cover"]
+
+
+def test_a_settled_card_keeps_the_live_record_of_a_late_seen_stop_beside_the_replay():
+    t = {**BFRG, "status": "settled", "net": -0.212, "entry": 3.02, "cover": 3.624, "entry_ts": "2026-12-02 18:48:00+00:00"}
+    v = charts.trade_view(t, bars(start="2026-12-02T18:30:00Z", n=90, px=3.2))
+    m = marks(v)
+    assert m["short"]["text"] == "replay short 3.02" and m["cover"]["text"].startswith("replay cover") and not m["cover"].get("rule")
+    assert m["live_stop"]["rule"] and m["live_stop"]["price"] == pytest.approx(3.636) and m["live_stop"]["time"] == charts.et_epoch("2026-12-02T19:11:00Z")
+    assert m["live_stop"]["text"] == "live record: stop level 3.636 reached · booked by rule, not a fill"
+    assert m["seen"]["text"] == "seen 14:27:05 ET · our feed last 3.43"
+
+
+def test_a_long_stop_booked_afterwards_is_a_level_too():
+    """The long row has no revision record: its reason says the stop was booked from the official tape afterwards."""
+    t = {**LONG, "reason": "stop (official tape, seen late)", "est_exit": 3.9}
+    m = marks(charts.trade_view(t, bars(), side="long"))
+    assert m["sell"]["rule"] and m["sell"]["price"] == 3.9 and "seen" not in m
+    assert m["sell"]["text"] == "stop level 3.90 reached · booked by rule, not a fill" and m["buy"]["text"] == "buy ref 4.00"
+
+
+def test_the_late_labels_are_the_ones_the_stop_checks_write():
+    import inspect
+
+    from sgt.fast import long_tape_check, tape_check
+    assert charts.LATE_REASON == tape_check.LATE == long_tape_check.LATE
+    assert f'"by": "{charts.LATE_BY}"' in inspect.getsource(tape_check)
+
+
+def test_the_page_draws_a_priced_marker_at_its_price_and_a_rule_level_as_no_arrow():
+    page = charts.TEMPLATE.read_text()
+    assert 'position: "inBar"' in page and "s.setData([{ time: m.time, value: m.price }])" in page
+    assert 'm.kind === "alert" || m.kind === "seen" ? "circle" : m.rule ? "square"' in page
+    assert "t.markers.filter(m => m.price == null)" in page                    # the rest stay on their candles
