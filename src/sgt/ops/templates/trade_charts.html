@@ -357,7 +357,7 @@ footer b { color: var(--ink); font-weight: 600; }
     <span><i style="background:var(--ema21)"></i>EMA 21</span>
     <span><i style="background:var(--muted)"></i>RSI 14 (30 / 70)</span>
     <span><i style="background:var(--accent)"></i>MACD 12/26/9</span>
-    <span>dashed = entry · dotted = 20% stop · times ET · 1-min bars</span>
+    <span>dashed = entry · dotted = 20% stop · times ET · 1-min bars · paper prices, no fills · grey square = stop level booked by rule (no trade) · grey circle = when it was seen</span>
   </div>
 
   <main class="list" id="list"></main>
@@ -486,6 +486,10 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const svg = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const state = t => t.ret == null ? "open" : (t.ret > 0 ? "win" : "loss");
 const exitAt = t => { const m = t.markers.find(x => x.kind === "cover" || x.kind === "sell"); return m ? m.time : t.alert_at; };
+// 2026-12-07: a marker that carries a price is drawn AT that price. A level booked by rule (a stop the official tape
+// reached, seen afterwards) and the moment it was seen are squares / circles in the muted colour: they are no trade.
+const markShape = m => m.kind === "alert" || m.kind === "seen" ? "circle" : m.rule ? "square"
+  : ((m.kind === "short" || m.kind === "sell") ? "arrowDown" : "arrowUp");
 const isLong = t => t.side === "long";
 const KIND = {volume_increasing: "volume rising", volume_spike: "volume spike", gaining_volume: "volume rising",
   gaining_momentum: "momentum", new_high: "new high", intraday_high: "high of day", testing_high: "testing high",
@@ -532,6 +536,12 @@ function draw(boxes, t) {
   vwap.setData(t.vwap);
   ema9.setData(t.ema9 || []);
   ema21.setData(t.ema21 || []);
+  const pinned = (t.markers || []).filter(m => m.price != null).map(m => {
+    const s = chart.addLineSeries({ lineVisible: false, color: "rgba(0,0,0,0)", lineWidth: 1, pointMarkersVisible: false,
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    s.setData([{ time: m.time, value: m.price }]);
+    return [s, m];
+  });
   const lines = [];
   if (t.entry) lines.push(candles.createPriceLine({ price: t.entry, lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: "entry" }));
   if (t.stop) lines.push(candles.createPriceLine({ price: t.stop, lineStyle: 1, lineWidth: 1, axisLabelVisible: true, title: "stop" }));
@@ -564,11 +574,12 @@ function draw(boxes, t) {
     lines[1] && lines[1].applyOptions({ color: down });
     lines[2] && lines[2].applyOptions({ color: up });
     const win = t.ret != null && t.ret > 0;
-    candles.setMarkers(t.markers.slice().sort((a, b) => a.time - b.time).map(m => ({
-      time: m.time, text: m.text,
-      position: (m.kind === "cover" || m.kind === "buy") ? "belowBar" : "aboveBar",
-      shape: m.kind === "alert" ? "circle" : ((m.kind === "short" || m.kind === "sell") ? "arrowDown" : "arrowUp"),
-      color: m.kind === "alert" ? css("--alert") : (m.kind === "short" ? down : (m.kind === "buy" ? up : (win ? up : down))) })));
+    const markColor = m => m.kind === "alert" ? css("--alert") : (m.rule || m.kind === "seen") ? css("--muted")
+      : (m.kind === "short" ? down : (m.kind === "buy" ? up : (win ? up : down)));
+    candles.setMarkers(t.markers.filter(m => m.price == null).sort((a, b) => a.time - b.time).map(m => ({
+      time: m.time, text: m.text, position: (m.kind === "cover" || m.kind === "buy") ? "belowBar" : "aboveBar",
+      shape: markShape(m), color: markColor(m) })));
+    pinned.forEach(([s, m]) => s.setMarkers([{ time: m.time, text: m.text, position: "inBar", shape: markShape(m), color: markColor(m) }]));
     rc.applyOptions(noAxis());
     rsi.applyOptions({ color: css("--muted") });
     r30.applyOptions({ color: css("--rule") });

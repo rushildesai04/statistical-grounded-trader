@@ -1,8 +1,9 @@
 """Trade charts (owner request 2026-11-05): every fade trade on its own 1-minute candles, TradingView style.
 
 Builds one self-contained HTML page (TradingView Lightweight Charts, Apache-2.0, pinned from unpkg) with, per
-trade: candles + volume, session VWAP, alert / short / cover markers, entry and stop lines, result, news and the
-confidence that was shown. Pure: callers pass trades and bars; nothing here touches the network or the database.
+trade: candles + volume, session VWAP, alert / entry / exit markers, entry and stop lines, result, news and the
+confidence that was shown. A marker names what its price IS (a paper reference, an estimate, a replay, a level booked
+by rule) and, when it has one, sits at that price; none of them is a fill (2026-12-07). Pure: callers pass trades and bars; nothing here touches the network or the database.
 Untrusted text (symbols, headlines) only ever reaches the page as JSON data rendered with textContent.
 """
 from __future__ import annotations
@@ -93,6 +94,31 @@ def _px4(v: float) -> str:
     return s[:-2] if s.endswith("00") else s[:-1] if s.endswith("0") else s
 
 
+LATE_BY = "official-tape stop check"                 # the writer of the revision record (sgt.fast.tape_check)
+LATE_REASON = "stop (official tape, seen late)"      # tape_check.LATE and long_tape_check.LATE (a test pins them equal)
+
+
+def late_exit(t: dict) -> dict | None:
+    """The revision record of an exit the official-tape check booked afterwards, read for display: ``level`` (the
+    booked price: the stop level, a rule's assumption), ``candle`` (start of the official minute that reached it; not
+    a print time), ``seen`` (when our check decided it), ``last`` / ``last_at`` (our live feed's last print then).
+    None when the row has no such record or it cannot be read."""
+    try:
+        rev = json.loads(t.get("exit_rev") or "")
+        if not isinstance(rev, dict) or rev.get("by") != LATE_BY:
+            return None
+        was = rev.get("replaced") if isinstance(rev.get("replaced"), dict) else {}
+        level = float(rev["src_px"])
+        if not math.isfinite(level):
+            return None
+        return {"level": level, "candle": pd.Timestamp(rev["src_at"]).tz_convert(ET),
+                "seen": pd.Timestamp(rev["decided_at"]).tz_convert(ET), "last": _num(was.get("est_last")),
+                "last_at": (pd.Timestamp(was["est_last_print_at"]).tz_convert(ET)
+                            if was.get("est_last_print_at") else None)}
+    except Exception:  # noqa: BLE001 - stored JSON read for display: unreadable = no record, never a broken card
+        return None
+
+
 def late_exit_note(t: dict) -> str | None:
     """For a live exit that the official-tape check booked afterwards (BFRG 2026-12-02: the card showed "cover 3.64"
     at 14:11 and nothing said the book only learned of it at 14:27): what was booked is a rule's assumption, not an
@@ -100,16 +126,14 @@ def late_exit_note(t: dict) -> str | None:
     from the revision record the check wrote (``exit_rev``); None when the row has none or it cannot be read. A
     display line: it changes no price and no result."""
     try:
-        rev = json.loads(t.get("exit_rev") or "")
-        if not isinstance(rev, dict) or rev.get("by") != "official-tape stop check":
+        rev = late_exit(t)
+        if rev is None:
+            if t.get("exit_rev") and LATE_BY in str(t.get("exit_rev")):
+                logging.getLogger(__name__).warning("late-exit note not built for trade %s", t.get("id"))
             return None
-        seen = pd.Timestamp(rev["decided_at"]).tz_convert(ET)
-        candle = pd.Timestamp(rev["src_at"]).tz_convert(ET)
+        seen, candle, last, last_at = rev["seen"], rev["candle"], rev["last"], rev["last_at"]
         late = (seen - candle).total_seconds() / 60
-        was = rev.get("replaced") if isinstance(rev.get("replaced"), dict) else {}
-        last = _num(was.get("est_last"))
-        last_at = pd.Timestamp(was["est_last_print_at"]).tz_convert(ET) if was.get("est_last_print_at") else None
-        note = (f"reconstructed exit by rule at ${_px4(float(rev['src_px']))}: not an observed fill. The official tape "
+        note = (f"reconstructed exit by rule at ${_px4(rev['level'])}: not an observed fill. The official tape "
                 f"reached the stop in the minute starting {candle:%H:%M} ET; our check saw it at {seen:%H:%M:%S} ET, "
                 f"{late:.0f} min later")
         if last is not None:
@@ -119,6 +143,52 @@ def late_exit_note(t: dict) -> str | None:
     except Exception:  # noqa: BLE001 - a display line built from stored JSON: it must never take a card down
         logging.getLogger(__name__).warning("late-exit note not built for trade %s", t.get("id"))
         return None
+
+
+def _marks(t: dict, times: list[int], *, alert, entered, exited, entry, exit_px, settled: bool, long: bool) -> list[dict]:
+    """The chart's markers. Each says what its price is, and carries that ``price`` so the page draws it there
+    instead of above or below its candle (owner 2026-12-07, ICCM: an arrow "cover 1.45" under the 10:01 candle read
+    as a cover made then, at a price the book never traded; the book learned of the stop at 10:17).
+
+    - a daily model book's card: its own decisions at the closes, worded as before;
+    - a settled card: the nightly replay's prices ("replay ...");
+    - a live card: the entry is a paper reference, a live exit an estimate;
+    - an exit the official-tape check booked afterwards: "stop level" at the booked level on the candle that
+      reached it (``rule``: not an arrow, it is no trade), and ``seen`` on the candle in which our check decided,
+      at our live feed's last print when there is one. On a settled card the two are kept as the live record's."""
+    open_k, close_k = ("buy", "sell") if long else ("short", "cover")
+    out_word = "sale" if long else "cover"
+    model = str(t.get("alert_type") or "") == "model"
+    late = None if model else late_exit(t)
+    by_rule = not model and not settled and (late is not None or str(t.get("reason") or "") == LATE_REASON)
+    px = lambda v: _px4(float(v))  # noqa: E731
+    if model:
+        o_text, x_text = (f"{open_k} {entry:.2f}" if entry else open_k), (f"{close_k} {exit_px:.2f}" if exit_px else close_k)
+    elif settled:
+        o_text = f"replay {open_k} {px(entry)}" if entry else f"replay {open_k}"
+        x_text = f"replay {out_word} {px(exit_px)}" if exit_px else f"replay {out_word}"
+    else:
+        o_text = f"{open_k} ref {px(entry)}" if entry else f"{open_k} ref"
+        x_text = f"est. {out_word} {px(exit_px)}" if exit_px else f"est. {out_word}"
+    marks = [{"time": _bar_at(times, alert), "kind": "alert", "text": "alert"},
+             {"time": _bar_at(times, entered), "kind": open_k, "text": o_text, "price": entry or None}]
+    if exited is not None and by_rule:
+        level = late["level"] if late is not None else exit_px
+        marks.append({"time": _bar_at(times, exited), "kind": close_k, "rule": True, "price": level or None,
+                      "text": (f"stop level {px(level)} reached" if level else "stop level reached")
+                              + " · booked by rule, not a fill"})
+    elif exited is not None:
+        marks.append({"time": _bar_at(times, exited), "kind": close_k, "text": x_text, "price": exit_px or None})
+    if late is not None:
+        if settled:                                    # the live record's reconstruction, beside the replay's markers
+            marks.append({"time": _bar_at(times, late["candle"]), "kind": "live_stop", "rule": True, "price": late["level"],
+                          "text": f"live record: stop level {px(late['level'])} reached · booked by rule, not a fill"})
+        # only once the candles reach that minute (intraday they end about 16 minutes ago): never on an earlier bar
+        reached = bool(times) and times[-1] >= et_epoch(late["seen"]) // 60 * 60
+        marks.append({"time": _bar_at(times, late["seen"]) if reached else None, "kind": "seen", "price": late["last"],
+                      "text": f"seen {late['seen']:%H:%M:%S} ET"
+                              + (f" · our feed last {px(late['last'])}" if late["last"] is not None else "")})
+    return [m for m in marks if m["time"] is not None]
 
 
 def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str = "short",
@@ -149,6 +219,9 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
         if off is not None:
             exited, reason = off
     lo, hi = alert - pad_before, (exited or entered) + pad_after
+    seen_late = None if str(t.get("alert_type") or "") == "model" else late_exit(t)
+    if seen_late is not None:                      # the candles reach the minute in which the late stop was seen
+        hi = max(hi, seen_late["seen"].tz_convert("UTC") + pd.Timedelta(minutes=20))        # room for its label
     mask = (b.ts >= lo) & (b.ts <= hi)
     w = b[mask]
     times = [et_epoch(x) for x in w.ts]
@@ -185,12 +258,8 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
                 "stop": _num(t.get("stop")) if long else (le * (1 + STOP) if le else None),
                 "entry_at": et_epoch(t["est_entry_at"]) if t.get("est_entry_at") else None,
                 "exit_at": et_epoch(when) if when else None}
-    open_k, close_k = ("buy", "sell") if long else ("short", "cover")
-    markers = [{"time": _bar_at(times, alert), "kind": "alert", "text": "alert"},
-               {"time": _bar_at(times, entered), "kind": open_k, "text": f"{open_k} {entry:.2f}" if entry else open_k}]
-    if exited is not None:
-        markers.append({"time": _bar_at(times, exited), "kind": close_k,
-                        "text": f"{close_k} {exit_px:.2f}" if exit_px else close_k})
+    markers = _marks(t, times, alert=alert, entered=entered, exited=exited, entry=entry, exit_px=exit_px,
+                     settled=bool(settled), long=long)
     return {
         "id": t.get("id"), "symbol": str(t["symbol"]), "session": str(t["session"]),
         "alert_type": str(t.get("alert_type") or ""), "status": str(t.get("status") or ""),
@@ -210,7 +279,7 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
         "exit_at": et_epoch(exited) if exited is not None else None, "bars_end": times[-1] if times else None,
         "conf": t.get("conf"), "news": bool(t.get("news_own")), "headline": t.get("news_head"),
         "candles": candles, "volume": volume, "vwap": vwap, **ema, "rsi": rsi, "macd": macd, "signals": sig,
-        "markers": [m for m in markers if m["time"] is not None],
+        "markers": markers,
     }
 
 
