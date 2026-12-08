@@ -40,3 +40,28 @@ def test_all_delivered_is_no_line_and_a_list_that_cannot_be_read_is_never_read_a
     assert delivery.line(down, SINCE) == delivery.UNREADABLE and day_brief.ALWAYS.search(delivery.UNREADABLE)
     many = [row("Tue, 08 Dec 2026 01:50:07 +0000", "failed", f"text {i}", 30003) for i in range(7)]
     assert "7 of 7 sent" in delivery.line(lambda since: many, SINCE) and "and 3 more" in delivery.line(lambda since: many, SINCE)
+
+
+def test_a_text_with_no_receipt_is_named_as_unknown_once_it_is_old_enough_and_never_as_undelivered():
+    """Twilio status "sent" = handed to the carrier, no receipt yet. Old enough, it is said (delivery not known); a
+    text still in flight is not. Neither wording claims the text failed."""
+    rows = [row("Tue, 08 Dec 2026 01:50:05 +0000", "delivered", "(1/1) [SGT] report"),
+            row("Tue, 08 Dec 2026 01:50:09 +0000", "sent", "[SGT] nightly https://x.example/secret/report"),
+            row("Tue, 08 Dec 2026 04:59:00 +0000", "queued", "just sent")]
+    now = datetime(2026, 12, 8, 5, 5, tzinfo=timezone.utc)
+    line = delivery.line(lambda since: rows, SINCE, now)
+    assert line == ("texts with NO delivery receipt from the carrier since Mon 20:30 ET: 1 of 3 sent: Mon 20:50 "
+                    "\"[SGT] nightly…\" (status sent). Whether they arrived is not known")
+    assert "NOT delivered" not in line and "secret" not in line
+    assert delivery.line(lambda since: rows, SINCE, datetime(2026, 12, 8, 2, 0, tzinfo=timezone.utc)) is None   # in flight
+    both = delivery.line(lambda since: ROWS + rows[1:2], SINCE, now)
+    assert both.startswith("texts NOT delivered by the carrier") and "; texts with NO delivery receipt" in both
+    assert delivery.unconfirmed(None, SINCE, now) == [] and delivery.unconfirmed("x", SINCE, now) == []
+
+
+def test_a_status_list_that_was_cut_is_said_and_is_never_read_as_all_delivered():
+    full = [row("Tue, 08 Dec 2026 01:50:05 +0000", "delivered", f"text {i}") for i in range(delivery.ROWS_MAX)]
+    now = datetime(2026, 12, 8, 5, 5, tzinfo=timezone.utc)
+    assert delivery.line(lambda since: full, SINCE, now) == (
+        "the text status list was cut at 400 messages: older texts since Mon 20:30 ET were not checked")
+    assert delivery.line(lambda since: full[:-1], SINCE, now) is None
