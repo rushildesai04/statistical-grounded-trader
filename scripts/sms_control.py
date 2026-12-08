@@ -508,11 +508,44 @@ def trial_line(day: date) -> str | None:
         return None
 
 
+def delivery_line(since: datetime) -> str | None:
+    """The carrier's verdict on our texts since ``since`` (``sgt.ops.delivery``): a line when one was not delivered or
+    the status list could not be read, else None. Never raises; one bounded read."""
+    from sgt.ops import delivery
+
+    try:
+        sms = Sms()
+    except Exception:  # noqa: BLE001 - not configured (a dry run): nothing to read, nothing claimed
+        log.warning("delivery status not read: the SMS client is not configured")
+        return None
+    try:
+        read = getattr(sms, "statuses", None)
+        return delivery.line(read, since) if callable(read) else None
+    except Exception:  # noqa: BLE001 - never read as "all delivered"
+        log.exception("delivery status read failed")
+        return delivery.UNREADABLE
+    finally:
+        sms.close()
+
+
+def _fell_back(db: OpsStore, what: str, exc: BaseException) -> None:
+    """Record that a daily text fell back to a stand-in (shown in the next nightly report). Best effort."""
+    try:
+        from sgt.ops import text_guard
+
+        text_guard.fallback_note(db)(what, exc)
+    except Exception:  # noqa: BLE001 - the record must never stop the text
+        log.exception("the fault in the %s could not be recorded", what)
+
+
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
     marks: dict = {}
     facts: dict = {}
+    # 2026-12-08: what the carrier did with the texts of the last 24 hours (last night's report and midnight summary,
+    # today's trade texts). An undelivered one is a "needs you" line; so is a status list that could not be read.
+    problems = list(problems) + [ln for ln in [delivery_line(now - timedelta(hours=24, minutes=10))] if ln]
     text = digest.build(db, now, fills=fills, problems=problems, broker=broker_line(), marks=marks, facts=facts,
                         research=[digest.megacap_research(), digest.challenger_research(),
                                   digest.challenger_research(Path("reports/fade_exits")),
@@ -532,9 +565,14 @@ def cmd_digest(db: OpsStore) -> int:
     try:
         short, seen = day_brief.night(db, now, facts, link=chartserver.link(), seen=day_brief.load_seen(db),
                                       report_ok=page_ok)
-    except Exception:  # noqa: BLE001 - logged; the full report goes out instead
-        log.exception("short nightly text failed: the full report is texted")
-        short = text
+    except Exception as exc:  # noqa: BLE001 - logged and recorded; a compact stand-in goes out, the full report last
+        log.exception("short nightly text failed: a compact stand-in is texted")
+        _fell_back(db, "nightly report", exc)
+        try:                                        # the head of the full report in one part; the page holds the rest
+            short = day_brief.night_basic(text, link=chartserver.link(), report_ok=page_ok) if page_ok else text
+        except Exception:  # noqa: BLE001 - last resort: the full report, in parts, as before 2026-12-08
+            log.exception("compact nightly stand-in failed: the full report is texted")
+            short = text
     sms = Sms()
     try:
         for part in digest.parts(short):            # 2026-11-09: one SMS cut the digest at SMS_MAX characters
@@ -568,11 +606,14 @@ def cmd_summary(db: OpsStore) -> int:
 
     link = chartserver.link()
     page_ok = report_page.update(db, "midnight", report_page.without_link(text, link), datetime.now(ET))
+    # was tonight's nightly report delivered? (the carrier's status is final hours before midnight)
+    late = delivery_line(datetime.combine(day, datetime.min.time(), tzinfo=ET).replace(hour=20, minute=30))
     try:
-        short = day_brief.midnight(db, day, link=link, report_ok=page_ok)
-    except Exception:  # noqa: BLE001 - logged; the full summary goes out instead
+        short = day_brief.midnight(db, day, link=link, report_ok=page_ok, notes=[late] if late else None)
+    except Exception as exc:  # noqa: BLE001 - logged and recorded; the full summary (about 1,200 characters) goes out
         log.exception("short midnight text failed: the full summary is texted")
-        short = text
+        _fell_back(db, "midnight summary", exc)
+        short = text + (f"\n🚨 {late}" if late else "") + "\n⚠️ The short summary could not be built (fault logged)."
     sms = Sms()
     try:
         for part in digest.parts(short):            # 2026-11-27: split like the digest; no line of it is dropped

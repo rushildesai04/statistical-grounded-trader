@@ -519,8 +519,10 @@ def test_unarmed_alert_enters_at_the_tested_time_and_texts_the_trade_with_an_exi
 
 
 def test_a_fault_in_the_short_wording_never_leaves_a_trade_without_its_text(db, monkeypatch, caplog):
-    # 2026-12-08: if the short text cannot be built, the earlier full card goes out (logged); the trade is unchanged
+    # 2026-12-08: if the short text cannot be built a COMPACT stand-in goes out (recorded figures + link), the fault
+    # is logged and recorded for the nightly report, and the trade is unchanged. The long card is the last resort.
     from sgt.fast import brief
+    from sgt.ops import text_guard
 
     def broken(*a, **k):
         raise RuntimeError("wording fault")
@@ -531,11 +533,21 @@ def test_a_fault_in_the_short_wording_never_leaves_a_trade_without_its_text(db, 
     fade.on_alert(db, alert("VTO"), now=T10)
     fade.monitor(db, out, lambda s: 10.0, now=T10 + timedelta(seconds=12))
     assert rows(db)[0]["status"] == "open"
-    assert len(out) == 1 and out[0].startswith(f"[SGT] ✅ {bold('FADE IN')}") and "reply NO " in out[0]
+    assert len(out) == 1 and out[0].startswith("[SGT] ⚠️ Short VTO (paper)\nreference price 10.0; about $5,000; stop 20% against us")
+    assert "The usual text could not be built (fault logged)" in out[0] and "reply NO " in out[0] and len(out[0]) < 400
     fade.monitor(db, out, lambda s: 9.0, now=T10 + timedelta(minutes=61))
-    assert rows(db)[0]["status"] == "est_closed" and len(out) == 2 and "VTO" in out[1] and "$9" in out[1]
-    assert "the full card is sent" in caplog.text and "the earlier card is sent" in caplog.text
+    assert rows(db)[0]["status"] == "est_closed" and len(out) == 2
+    assert out[1].startswith("[SGT] ⚠️ VTO short closed (paper estimate)") and "exit estimate 9.0" in out[1] and len(out[1]) < 400
+    real_now = datetime.now(timezone.utc)                                 # audit rows carry the real clock
+    line = text_guard.fallback_line(db, real_now)
+    assert line.startswith("short texts FAILED to build (24h): 2: short entry VTO (RuntimeError), short exit VTO (RuntimeError)")
+    assert "wording fault" not in line                                    # the fault's type, never its message
+    assert text_guard.fallback_line(db, real_now + timedelta(days=3)) is None
+    # the tiers of the stand-in: compact, then the earlier card, then one fixed line; it never raises
     assert brief.safe(lambda: "short", lambda: "long", "x") == "short"
+    assert brief.safe(broken, lambda: "long", "x", compact=lambda: "compact") == "compact"
+    assert brief.safe(broken, lambda: "long", "x", compact=broken, note=broken) == "long"
+    assert brief.safe(broken, broken, "short exit X", compact=broken).startswith("[SGT] ⚠️ short exit X: its text could not be built")
 
 
 def test_no_exits_at_the_next_quote_and_late_codes_say_closed(db):

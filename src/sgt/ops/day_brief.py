@@ -43,7 +43,7 @@ SEEN_MAX = 60                           # lines remembered at most
 REPEAT_DAYS = 7                         # an unchanged line is texted in full again this often
 NEED_CAPS = (170, 120, 80)              # characters of one line in the text: shortened in steps until one part fits
 LABEL = 70                              # characters of an unchanged line's name
-ALWAYS = re.compile(r"FAILED|not delivered|PAUSED|NOT closed|: blocked|NO opening print|could not be read|DOWN\b|"
+ALWAYS = re.compile(r"FAILED|(?i:not delivered)|PAUSED|NOT closed|: blocked|NO opening print|could not be read|DOWN\b|"
                     r"^pending |^approval #|unavailable|unreadable")
 BOOK_WORDS = {"fade": "Shorts on alerts", "longs": "Longs on alerts", TRADING: "Megacap long calls",
               TOM: "Turn-of-month SPY", "scanner": "Scanner", "books": "Other books"}
@@ -270,14 +270,43 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
     return text, keep
 
 
-def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True) -> str:
-    """The midnight text: the day's final figures by book (``sgt.ops.summary``'s own figures and total)."""
+def night_basic(full: str, *, link: str = "", report_ok: bool = True, cap: int = 190) -> str:
+    """The compact stand-in when ``night`` cannot be built (2026-12-08, owner: a failure of the short text must not
+    bring the seven-part report back). It is the HEAD of the full report itself, as ``digest.build`` wrote it: the
+    headline, the split by book, and every "needs you" line (each shortened, never dropped), up to the first blank
+    line after them. Text handling only: no figure is computed here, so what broke ``night`` cannot break this."""
+    head: list[str] = []
+    for i, ln in enumerate(full.split("\n")):
+        if ln.startswith("\U0001F4B5") or (i > 0 and ln.startswith("\U0001F4C8")):      # the TODAY / RECORD blocks: detail
+            break
+        head.append(ln)
+    while head and not head[-1].strip():
+        head.pop()
+    tail = ["⚠️ Tonight's short report could not be built (fault logged). This is the head of the full report.",
+            f"Full report: {link}report" if link and report_ok else
+            "Full report: the page was not rebuilt tonight (see the job log)." if link else
+            "Full report: site link not configured."]
+    text = ""
+    for c in (cap, 130, 90, 60):
+        text = clean("\n".join([_cut(ln, c) if ln.strip() else "" for ln in head] + tail))
+        if units(text) <= UNITS_MAX:
+            break
+    return text
+
+
+def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True, notes: list[str] | None = None) -> str:
+    """The midnight text: the day's figures by book (``sgt.ops.summary``'s own figures and total). ``notes``: lines
+    that must be read tonight (a text the carrier did not deliver); they lead the text."""
     f, lg = _alert_books(db, day)
     books = summary.books_day(db, day)
     counted = [(s, v) for s, v in books if group(s) not in NOT_COUNTED]
     total = f["usd"] + lg["usd"] + sum(v for _, v in counted)        # summary.build's total, the same books
-    lines = [f"[SGT] 🌙 {bold(f'{day:%a %b} {day.day}')}, final: {bold(usd(total))}",
-             "Paper result; separate simulated books, dollars added up (not one account's return)."]
+    waiting = sum(not t["official"] for d in (f, lg) for t in d["trades"])
+    # "final" only when every alert trade of the day is settled: an estimate in the total is said in the headline
+    word = "final" if not waiting else f"not final ({waiting} trade{'s' if waiting != 1 else ''} not settled, estimated)"
+    lines = [f"[SGT] 🌙 {bold(f'{day:%a %b} {day.day}')}, {word}: {bold(usd(total))}"]
+    lines += [f"🚨 {_cut(str(n), 260)}" for n in (notes or []) if n]
+    lines += ["Paper result; separate simulated books, dollars added up (not one account's return)."]
     for label, d in (("Shorts on alerts", f), ("Longs on alerts", lg)):
         if d["n"]:
             lines.append(f"• {label}: {usd(d['usd'])}, {d['n']} trade{'s' if d['n'] != 1 else ''} "

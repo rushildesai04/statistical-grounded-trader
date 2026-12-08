@@ -63,7 +63,8 @@ def test_every_text_is_one_short_message_with_its_link_and_none_of_the_words_it_
         if word == "filled" and "filled inside" in low:
             continue
         assert word not in low, (name, word)
-    assert text.count("⚠️") == text.count("\n⚠️")                          # a warning always has a line of its own
+    # a warning always has a line of its own, or leads the whole text (a stale exit price)
+    assert text.count("⚠️") == text.count("\n⚠️") + text.startswith("[SGT] ⚠️")
 
 
 def test_an_entry_says_the_rule_is_generic_and_that_a_stop_is_not_a_limit():
@@ -119,10 +120,14 @@ def test_an_exit_says_what_happened_how_the_price_is_known_and_never_a_fill():
         "It reached its 60-minute time limit. The price went from $3.13 to $2.775.",
         "The exit estimate uses a market print at $2.775 (3 min old); an actual broker fill could differ."]
     assert "⚠️" not in t["winner"]                                          # 3 minutes: said, not a warning
-    # an hour-old price at the exit (CIGL 2026-12-08) is a warning, and the text says no new price was read
-    assert ("No new price was read at the exit, so the estimate uses the last price our feed had seen, $5.10 "
-            "(60 min old); an actual broker fill could differ.") in t["old print"]
-    assert "⚠️ Our feed's last print was 60 min old: that price may not have been tradable at the exit." in t["old print"]
+    # an hour-old price at the exit (CIGL 2026-12-08) leads the text as a stale price; no price move is claimed
+    assert t["old print"].startswith(f"[SGT] ⚠️ {bold('CIGL short')} closed on a STALE price. Estimated ")
+    assert "was 60 min old at the exit, so the price at the exit is not known" in t["old print"]
+    # no price read at the exit and no time on record for the one carried: said, with its own warning line
+    c = brief.exit_text("short", "X", usd=-5.0, pct=-0.01, cost=0.01, entry=1.0, exit_px=1.0, why="60 min", observed=False,
+                        carried=True)
+    assert "No new price was read at the exit, so the estimate uses the last price our feed had seen, $1.00;" in c
+    assert "⚠️ The time of that price is not on record, so its age is unknown." in c
     assert "before costs" in brief.exit_text("long", "X", usd=1.0, pct=0.01, cost=0.0, entry=1.0, exit_px=1.01, why="time")
     assert "Exit reason on record: something new." in brief.exit_text(
         "short", "X", usd=1.0, pct=0.01, cost=0.01, entry=1.0, exit_px=0.98, why="something new")
@@ -157,3 +162,26 @@ def test_the_words_this_module_shares_with_the_books_are_the_books_own():
     assert brief._last_seen({"last": 1.08, "last_at": "not a time"}) == " Our live feed last showed $1.08."
     assert brief._last_seen({"last": 1.08, "last_at": (now - timedelta(minutes=1)).replace(tzinfo=None).isoformat()}) \
         == " Our live feed last showed $1.08."
+
+
+def test_an_exit_priced_from_an_old_print_leads_with_the_stale_flag_and_claims_no_price_move():
+    # owner 2026-12-08 (CIGL: a 60-minute exit priced from a print 3,571 s old): the flag leads the text
+    t = brief.exit_text("short", "CIGL", usd=-54.0, pct=-0.046, cost=0.018, entry=4.96, exit_px=5.10, why="60 min",
+                        stop=5.952, age_s=3571.5, observed=True, day="Today's shorts so far: 2 closed, +$60.", link=LINK)
+    lines = t.split("\n")
+    assert lines[0] == (f"[SGT] ⚠️ {bold('CIGL short')} closed on a STALE price. Estimated {bold('$54 loss')} "
+                        "(4.6% after costs): not reliable.")
+    assert lines[1] == "It reached its 60-minute time limit."
+    assert lines[2] == ("Our feed's last print ($5.10) was 60 min old at the exit, so the price at the exit is not known. "
+                        "Paper reference $4.96. Tonight's settled result replaces this estimate.")
+    assert "went from" not in t and "filled" not in t.lower() and units(t) <= UNITS_MAX and len(parts(t)) == 1
+    # a print three minutes old is an estimate with its age, not the stale wording
+    t = brief.exit_text("short", "TWG", usd=114.0, pct=0.096, cost=0.018, entry=3.13, exit_px=2.775, why="60 min",
+                        stop=3.756, age_s=180.0, observed=True, link=LINK)
+    assert "STALE" not in t and "(3 min old)" in t and t.startswith(f"[SGT] 🟢 {bold('TWG short')} closed with an estimated")
+    # the compact stand-in: recorded figures as handed over, nothing computed, one short part
+    b = brief.basic("Short TWG (paper)", [("reference price", 3.13), ("out by", None), ("about", "$1,191")], LINK)
+    assert b.split("\n") == ["[SGT] ⚠️ Short TWG (paper)", "reference price 3.13; about $1,191.",
+                              "The usual text could not be built (fault logged); these are the recorded figures.",
+                              f"Details: {LINK}"]
+    assert brief.basic("x", [], tag=False).split("\n")[:2] == ["⚠️ x", "No figures could be read."]

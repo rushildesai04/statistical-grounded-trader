@@ -745,12 +745,29 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
 
         report_page.keep_card(db, "short", r["id"], r["symbol"], card)
         auto = r["reason"] == "auto"
-        send("[SGT] " + brief.safe(
-            lambda: brief.short_entry(
+        send(brief.safe(
+            lambda: "[SGT] " + brief.short_entry(
                 r["symbol"], r["alert_type"], px, entry_notional(db), out, chg_day=ctx.get("chg_day"),
                 warnings=brief.short_warnings(dict(r), ctx, _age_s(now, when.get("est_print_at"))),
                 link=chartserver.link(), auto=auto),
-            lambda: card() + (" (auto: no reply in time)" if auto else ""), f"short entry {r['symbol']}"))
+            lambda: "[SGT] " + card() + (" (auto: no reply in time)" if auto else ""), f"short entry {r['symbol']}",
+            compact=lambda: _entry_basic(db, r, px, out), note=_fell_back(db)))
+
+
+def _fell_back(db: OpsStore):
+    """Where a text that fell back to a stand-in is recorded (``sgt.ops.text_guard``; imported late: it imports us)."""
+    def note(what: str, exc: BaseException) -> None:
+        from sgt.ops import text_guard
+
+        text_guard.fallback_note(db)(what, exc)
+    return note
+
+
+def _entry_basic(db: OpsStore, r, px: float, out: datetime, tag: bool = True) -> str:
+    """The compact stand-in for a short's entry text (``brief.basic``): recorded figures only."""
+    return brief.basic(f"Short {r['symbol']} (paper)", [
+        ("reference price", px), ("about", f"${entry_notional(db):,.0f}"), ("stop", f"{STOP:.0%} against us (a trigger, not a limit)"),
+        ("out by", f"{out.astimezone(ET):%H:%M} ET")], chartserver.link(), tag=tag)
 
 
 def _not_first(db: OpsStore, r, start: datetime, now: datetime) -> bool:
@@ -864,9 +881,13 @@ def _veto_text(db: OpsStore, send, r, px: float, now: datetime, out: datetime, c
     try:
         short = brief.short_entry(r["symbol"], r["alert_type"], px, entry_notional(db), out, chg_day=ctx.get("chg_day"),
                                   warnings=brief.short_warnings(dict(r), ctx, print_age_s), link=chartserver.link())
-    except Exception:  # noqa: BLE001 - logged; the full card is texted instead (text=None), the entry never untexted
-        log.exception("short entry text for %s could not be built: the full card is sent", r["symbol"])
-        short = None
+    except Exception as exc:  # noqa: BLE001 - logged and recorded; a compact stand-in is texted, the entry never untexted
+        log.exception("short entry text for %s could not be built: a stand-in is sent", r["symbol"])
+        short = brief.safe(lambda: _entry_basic(db, r, px, out, tag=False), lambda: body, f"short entry {r['symbol']}")
+        try:
+            _fell_back(db)(f"short entry {r['symbol']}", exc)
+        except Exception:  # noqa: BLE001 - the record is best effort
+            log.exception("the fault in the entry text could not be recorded")
     report_page.keep_card(db, "short", r["id"], r["symbol"], lambda: body)
     approvals.request(db, send, strategy=f"fade:{r['id']}", kind="fadeexit", period=r["session"], summary=body,
                       payload={"fade_id": r["id"], "symbol": r["symbol"]}, expires_at=out, now=now, text=short)
@@ -994,7 +1015,11 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
                                     day["open"][1] * v), link=chartserver.link()),
             lambda: out_text(r, entry, exit_px, why, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
                              src=source, open_day=(day["open"][0], day["open"][1] * v)),
-            f"short exit {r['symbol']}"))
+            f"short exit {r['symbol']}", note=_fell_back(db),
+            compact=lambda: brief.basic(f"{r['symbol']} short closed (paper estimate)", [
+                ("result about", f"{brief.signed(usd)} ({g:+.1%} after estimated costs)"), ("reason", why),
+                ("reference", entry), ("exit estimate", exit_px),
+                ("exit price age (s)", source.get("exit_src_age_s"))], chartserver.link())))
 
 
 def _company_news(db: OpsStore, r, flags: dict | None) -> bool:

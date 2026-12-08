@@ -197,7 +197,8 @@ def test_the_midnight_text_is_the_days_final_figures_by_book(db):
     fade_row(db, "LATE", None, status="est_closed")
     text = day_brief.midnight(db, DAY, link=LINK)
     lines = text.split("\n")
-    assert lines[0].startswith(f"[SGT] 🌙 {bold('Mon Dec 7')}, final: ")
+    # one trade of the fixture is still a live estimate at midnight: the headline says so instead of "final"
+    assert lines[0].startswith(f"[SGT] 🌙 {bold('Mon Dec 7')}, not final (1 trade not settled, estimated): ")
     assert lines[1] == "Paper result; separate simulated books, dollars added up (not one account's return)."
     assert "• Shorts on alerts: " in text and "5 trades (3 won)" in text and "LATE +$109 (estimate)" in text
     assert "• Megacap long calls: -$100" in text and "Not in the total, measurement only: +$" in text
@@ -266,3 +267,34 @@ def test_a_standing_line_is_reworded_only_from_its_own_parts_and_anything_else_i
     assert day_brief.need_key(ETF) == day_brief.need_key(ETF.replace("12-02 (4+", "12-03 (9+"))
     assert day_brief.need_key(ETF) != day_brief.need_key(DRIFT)
     assert day_brief.need_label("x" * 200) == "x" * 69 + "…"
+
+
+def test_the_compact_stand_in_is_the_head_of_the_full_report_in_one_part_with_every_needs_line(db):
+    """Owner 2026-12-08: a failure of the short text must not bring the seven-part report back."""
+    full = "\n".join([
+        f"[SGT] 📊 {bold('Mon 12-07')}: +$13 today (paper; separate trading books, summed)", "fade +$113, long calls -$100",
+        "not in the total: model tests +$391, yardsticks -$2,532", "", f"🚨 {bold('NEEDS YOU')}", f"• {ETF}", f"• {DRIFT}",
+        "• jobs FAILED: digest (exit 1)", "", f"\U0001F4B5 {bold('TODAY')}"] + [f"detail line {i} " + "z" * 150 for i in range(60)])
+    t = day_brief.night_basic(full, link=LINK)
+    assert units(t) <= 1490 and "detail line" not in t and "TODAY" not in t
+    lines = t.split("\n")
+    assert lines[0].startswith("[SGT] 📊") and "+$13 today" in lines[0] and lines[1] == "fade +$113, long calls -$100"
+    assert "• jobs FAILED: digest (exit 1)" in lines                       # a failure line is never dropped
+    assert any(ln.startswith("• ETF price check failing since") and ln.endswith("(more in the full report)") for ln in lines)
+    assert lines[-2] == ("⚠️ Tonight's short report could not be built (fault logged). This is the head of the full "
+                         "report.") and lines[-1] == f"Full report: {LINK}report"
+    assert "page was not rebuilt" in day_brief.night_basic(full, link=LINK, report_ok=False)
+    huge = "\n".join(["[SGT] head"] + [f"• need {i} " + "y" * 300 for i in range(30)])
+    assert units(day_brief.night_basic(huge, link=LINK)) <= 1490 or day_brief.night_basic(huge, link=LINK).count("• need") == 30
+
+
+def test_midnight_says_not_final_while_a_trade_is_an_estimate_and_leads_with_an_undelivered_text(db):
+    fade_row(db, "AAA", 0.02)
+    fade_row(db, "LATE", None, status="est_closed")
+    t = day_brief.midnight(db, DAY, link=LINK, notes=["texts NOT delivered by the carrier since Mon 20:30 ET: 1 of 1 sent"])
+    lines = t.split("\n")
+    assert ", not final (1 trade not settled, estimated): " in lines[0] and ", final:" not in lines[0]
+    assert lines[1] == "🚨 texts NOT delivered by the carrier since Mon 20:30 ET: 1 of 1 sent"
+    with db.tx() as c:
+        c.execute("DELETE FROM fade_trades WHERE symbol='LATE'")
+    assert ", final: " in day_brief.midnight(db, DAY, link=LINK).split("\n")[0]

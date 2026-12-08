@@ -323,13 +323,25 @@ def test_cmd_digest_sends_every_part(db, monkeypatch):
     monkeypatch.setattr(sc, "Sms", FakeSms)
     monkeypatch.setattr(sc.book, "settle", lambda *a, **k: ([], []))
     monkeypatch.setattr(sc, "broker_line", lambda: "broker")
-    big = "\n".join(f"line {i} " + "z" * 100 for i in range(30))
+    big = "\n".join(["[SGT] head +$13 today", "• jobs FAILED: digest (exit 1)", "", "\U0001F4B5 TODAY"]
+                    + [f"line {i} " + "z" * 100 for i in range(30)])
     monkeypatch.setattr(sc.digest, "build", lambda *a, **k: big)
     assert sc.cmd_digest(db) == 0
-    # 2026-12-08: this build hands over no figures, so the short form cannot be made: the job falls back to texting
-    # the full report, in parts, exactly as before. A night without a report is never the outcome.
-    assert len(sent) == 3 and sent[0].startswith("(1/3)") and "line 29" in sent[-1]
+    # 2026-12-08: this build hands over no figures, so the short form cannot be made. What goes out is the compact
+    # stand-in (the head of the full report with every "needs you" line, one part), never the long report again;
+    # the fault is recorded for the next report. A night without a report is never the outcome.
+    (text,) = sent
+    assert text.split("\n")[:2] == ["[SGT] head +$13 today", "• jobs FAILED: digest (exit 1)"] and "line 29" not in text
+    assert "Tonight's short report could not be built (fault logged)" in text
     assert "line 29" in Path("reports/charts/report.html").read_text()   # and the full report is on the site's page
+    from sgt.ops import text_guard
+
+    assert "short texts FAILED to build (24h): 1: nightly report (KeyError)" in text_guard.fallback_line(
+        db, datetime.now(timezone.utc))
+    # last resort: the page could not be rebuilt either, so the full report is texted in parts, as before
+    sent.clear()
+    monkeypatch.setattr("sgt.ops.report_page.update", lambda *a, **k: False)
+    assert sc.cmd_digest(db) == 0 and len(sent) == 3 and sent[0].startswith("(1/3)") and "line 29" in sent[-1]
 
 
 def test_cmd_summary_sends_every_part(db, monkeypatch):

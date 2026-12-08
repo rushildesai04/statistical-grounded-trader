@@ -369,6 +369,36 @@ def test_digest_job_runs_end_to_end_without_network(db, monkeypatch, when):
     assert "Nightly report, in full" in page and "RECORD" in page and "could not reach Alpaca" in page
 
 
+def test_the_nightly_text_names_a_text_the_carrier_did_not_deliver_and_a_status_list_it_could_not_read(db, monkeypatch):
+    # 2026-12-08: part 7 of 8 of the 12-07 report was refused by the carrier (error 30007) and nothing said so
+    when = datetime(2026, 12, 8, 20, 50)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when.replace(tzinfo=sc.ET).astimezone(tz) if tz else when
+
+    class Told(FakeSms):
+        rows: object = [{"direction": "outbound-api", "status": "undelivered", "error_code": 30007,
+                         "date_sent": "Tue, 08 Dec 2026 01:50:07 +0000", "body": "(7/8) fade exec: 51 trades"}]
+
+        def statuses(self, since):
+            return self.rows
+
+    sent = Told()
+    monkeypatch.setattr(sc, "datetime", Clock)
+    monkeypatch.setattr(sc, "Sms", lambda: sent)
+    monkeypatch.setattr(sc, "daily_closes", lambda symbols, start, end: {})
+    monkeypatch.setattr(sc, "paper_get", lambda *a, **k: (_ for _ in ()).throw(sc.httpx.ConnectError("offline")))
+    assert sc.cmd_digest(db) == 0
+    (text,) = sent.sent
+    assert "texts NOT delivered by the carrier since Mon 20:40 ET: 1 of 1 sent" in text
+    assert "(carrier error 30007)" in text and "Nothing needs you" not in text
+    Told.rows = None                                                       # the list could not be read: said, not "fine"
+    sent.sent.clear()
+    assert sc.cmd_digest(db) == 0 and "text delivery status could not be read" in sent.sent[0]
+
+
 def test_exit_offer_replies_keep_or_exit_and_executes_nothing(db):
     # amendment F5: OK on an exit offer keeps the trade, NO exits it (the fade listener acts on the NO)
     sms = FakeSms()

@@ -143,7 +143,7 @@ def build_message(job: str, log: Path | None, now: datetime | None = None) -> st
                    "switch-off is UNCONFIRMED: the OFF file is in place but the running recorder did not acknowledge within 10 s.")
                 + " Nothing was traded and no trading process was stopped. Details are in the midnight summary; the file is "
                   "reports/feed_shadow/OFF on the runner.")
-    what, impact = JOBS.get(job, ("a scheduled job", "Reply STATUS to check the books."))
+    what, impact = JOBS.get(job, (f"scheduled job \"{job[:40]}\"", "Reply STATUS to check the books."))
     return (f"[SGT] Heads-up: the {what} did not finish ({now:%a %H:%M} ET): {cause(log)}. {impact} "
             "No action needed; text PAUSE if you want to stop all trading.")
 
