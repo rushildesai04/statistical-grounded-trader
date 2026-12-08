@@ -175,14 +175,15 @@ def _marks(t: dict, times: list[int], *, alert, entered, exited, entry, exit_px,
     if exited is not None and by_rule:
         level = late["level"] if late is not None else exit_px
         marks.append({"time": _bar_at(times, exited), "kind": close_k, "rule": True, "price": level or None,
-                      "text": (f"stop level {px(level)} reached" if level else "stop level reached")
-                              + " · booked by rule, not a fill"})
+                      # short on purpose (2026-12-07): a marker's label is centred on its candle and the chart cuts
+                      # what passes the pane's edge; on the deployed ICCM card the longer wording lost its first words
+                      "text": (f"rule stop {px(level)}" if level else "rule stop") + " · no fill"})
     elif exited is not None:
         marks.append({"time": _bar_at(times, exited), "kind": close_k, "text": x_text, "price": exit_px or None})
     if late is not None:
         if settled:                                    # the live record's reconstruction, beside the replay's markers
             marks.append({"time": _bar_at(times, late["candle"]), "kind": "live_stop", "rule": True, "price": late["level"],
-                          "text": f"live record: stop level {px(late['level'])} reached · booked by rule, not a fill"})
+                          "text": f"live rule stop {px(late['level'])} · no fill"})
         # only once the candles reach that minute (intraday they end about 16 minutes ago): never on an earlier bar
         reached = bool(times) and times[-1] >= et_epoch(late["seen"]) // 60 * 60
         marks.append({"time": _bar_at(times, late["seen"]) if reached else None, "kind": "seen", "price": late["last"],
