@@ -1,7 +1,9 @@
 # Pre-registration: a separate short after the fade's stop, on a new setup (2026-12-07)
 
-STATUS: DRAFT FOR THE OWNER'S REVIEW. No result of the candidate has been computed on any sample.
-The study script refuses to score until this file carries the line `STATUS: APPROVED BY THE OWNER <date>`.
+STATUS: amendment 1 below is FROZEN (2026-12-07, before any result). Where it differs from sections 4 to 6 it
+replaces them; the original text is kept as written. No result of the candidate had been computed on any sample
+when it was frozen. The study script refuses to score until this file carries the approval line.
+STATUS: APPROVED BY THE OWNER 2026-12-07 for ONE training-only run of amendment 1 ("Approve option A for one training-only evaluation after completing these narrow specification checks"; "run training once and report the result, including a failure. No threshold changes or follow-up variants after seeing outcomes"). Not approved: any held-out or other evaluation set, any variant, any use in trading.
 
 Owner brief 2026-12-07 (ICCM): "The objective is to identify a genuinely new opportunity after invalidation, not
 rescue a losing trade through hindsight." This file is the registration he asked to see before any outcome is read.
@@ -50,7 +52,7 @@ separated winners from losers at the first entry. The candidate below shorts wea
 test covered. The prior that it works is low. That is a reason to test it once, cleanly, and not a reason to expect
 a pass.
 
-## 4. The candidate: one setup, one attempt ("failed squeeze")
+## 4. The candidate: one setup, one attempt (first named "failed squeeze"; amendment 1 renames it and fixes its timing)
 
 Code: `src/sgt/research/post_stop_reentry.py` (pure functions; no live book imports it; a test pins that).
 Everything is decided from completed official one-minute bars in time order.
@@ -80,7 +82,7 @@ It ABSTAINS, and the record says why, when:
 | opened at or above its invalidation | The setup was gone before the entry |
 | invalidation closer than 5% | The stop would sit inside one-minute noise (ASSUMPTION: 5%, a quarter of the registered stop; reported with 3% and 8% as sensitivity, never used to choose) |
 
-## 5. Sample, split and gates
+## 5. Sample, split and gates (the gates and the held-out step are replaced by amendment 1)
 
 Parents come from the registered files with the registered functions (`reports/fade_news/*_events.csv`,
 `fade_repeat_days_study.mark_repeats`, `reports/telegram/trades_pooled_first.csv`). ICCM and every live trade since
@@ -139,3 +141,155 @@ only starts counting when real-time data exists. No rule of the live book change
 
 `src/sgt/research/post_stop_reentry.py`, `scripts/post_stop_reentry_study.py` (`counts`, `dev`, `holdout`),
 `tests/test_post_stop_reentry.py`. Trial ledger run ids `post-stop-reentry-2026-12-07-dev` and `-holdout`.
+
+## Amendment 1 (2026-12-07, frozen before any result; owner's specification checks)
+
+Owner, 2026-12-07 evening: option A approved "for one training-only evaluation after completing these narrow
+specification checks. Do not invent a rarer trigger or optimize variants." The trigger, the entry, the stop, the
+exit, the abstentions and every number in section 4 are unchanged. What follows makes them exact, fixes how the one
+run is read, and removes the automatic held-out step.
+
+### A1. Name and honest description
+
+The candidate is "first lower close after the stop". It is a mechanical entry rule under test. It is not a reversal
+detector and nothing here validates it as one: on the training sample it fires on 188 of the 189 stops whose bars
+are unbroken, the squeezes that continue included.
+
+### A2. Exact definitions (every input is known before the simulated order)
+
+Bars are official one-minute bars labelled by their start. Bar k covers [ts_k, ts_k + 60 s) and is complete at
+ts_k + 60 s. The stop bar s is the first bar from the parent's entry bar on, inside the parent's 60 minutes, whose
+high is at or above 1.2 x the parent's entry.
+
+| Term | Exact definition |
+|---|---|
+| Post-stop high before bar j (j > s) | H_j = the largest high among bars s to j-1 |
+| High bar | The latest bar among s to j-1 whose high equals H_j (a tie goes to the later bar) |
+| When bar j is examined | Only when it is complete (ts_j + 60 s), never during it |
+| A bar that reaches the high | high_j >= H_j: it becomes the high bar and is not a trigger (an equal high counts as reaching it) |
+| Trigger | Otherwise, close_j < the high bar's low. The first such j with ts_j - ts_s <= 60 minutes; no other is used |
+| Decision time | ts_j + 60 s. It is after the stop bar is complete (j > s), so no re-entry is decided before the stop could be known |
+| Entry | The open of the first bar starting at or after the decision time, never the trigger bar; it must start within 5 minutes of the decision time, at or before the last entry minute (15:44 ET, or one minute before an early close), at $1 to $50 |
+| Stop level | min(H at the trigger, 1.2 x entry); abstain when the entry is at or above H or when level / entry - 1 < 5% |
+| Exit | First bar from the entry bar on whose high is at or above the level: covered at max(level, that bar's open). Else the close of the last bar inside 60 minutes of the entry (or the session's last bar) |
+
+Sequence of one re-entry: parent stopped (bar s) -> bars s+1.. examined one by one as they complete -> trigger bar j
+complete -> order -> next bar's open. The high, the high bar's low and the trigger bar's close all come from bars
+complete before that open.
+
+### A3. Research assumption, and what it does not permit
+
+Historical scoring ASSUMES the parent's stop is known when it happens (full tape, real time). That is not the
+system's state today: on the free one-exchange feed a stop can be seen 16 minutes late (ICCM), and the re-entry
+would already be over. Running this on the current thin feed is unsupported, whatever the result. ICCM and every
+other reviewed forward example (all live trades from 2026-11-10) are outside the sample: the code reads only
+sessions before 2026-07-01 and stops if anything later reaches it.
+
+### A4. Attrition, reconciled (training, no result read)
+
+| Step | Count | Left out at this step |
+|---|---|---|
+| Parents (first event of the stock-day, no news F6, not a repeat F8, sessions before 2026-07-01) | 944 | |
+| Parent stopped inside its 60 minutes | 210 | 734 not stopped |
+| Bars unbroken from the stop to the trigger | 189 | 21: more than 5 minutes without a bar (a halt or missing data) |
+| Trigger within 60 minutes | 188 | 1: no trigger |
+| Entered | 170 | 18: invalidation closer than 5% (13), entry price outside $1-50 (2), no bar within 5 minutes (2), entry bar outside the hours (1) |
+
+The 170 entries: 87 before 2025-10-01 and 83 from it; 148 different symbols; 125 different sessions.
+
+### A5. How the one run is read (the question is economic)
+
+The primary comparison is the existing strategy against the existing strategy plus one re-entry, on the same 944
+parent stock-days, one position each, the re-entry at the parent's size. All results are fractions of one
+position's notional after assumed costs (the parent's estimated round-trip spread plus a 0.5% locate, charged in
+full again on the re-entry).
+
+| Output | Definition |
+|---|---|
+| Existing / with re-entry, per parent | Mean of the parent's registered net over the 944; the same plus the re-entry's net where one was entered |
+| Added per parent, per stopped parent, per re-entry | Sum of re-entry nets divided by 944, by 210 (abstentions count as zero), by 170 |
+| Stopped parents | Their mean with and without the re-entry: the first loss is in both |
+| Combined stock-day tail | For the 944 stock-day results with and without the re-entry: the 1% quantile, the mean of the worst 5% (48 stock-days), the single worst, and the count below -30% |
+| Re-entry tail | The same three measures on the 170 re-entries; how many were stopped again and their mean |
+| By path (named before any result) | Kept squeezing / reversed / both / neither: stops, re-entries, mean, stopped again |
+| Capital | Position-minutes of the 944 parents; position-minutes the re-entries add; the most re-entries in one session |
+| Costs | The mean again with the spread cost x 1.5 (spreads after a 20% squeeze are likely wider than at the parent's entry; reported, not a gate). The stock-loan rate is not modeled |
+| Sensitivity | The mean and n with the 5% minimum distance at 3% and at 8% (reported, never used to choose) |
+
+Definitions the gates use:
+
+- **Fixed halves.** Sessions before 2025-10-01, and sessions from 2025-10-01 (the day `prereg_fade_later_alerts`
+  used). Fixed days, never the median of the results. An empty half is not a positive half.
+- **Tail quantile ("worst 1%").** The 1% quantile with linear interpolation between order statistics (numpy's
+  default). With 170 re-entries it lies between the second-worst and the third-worst trade (position 1.69,
+  counting the worst as 0), and it is reported beside the worst and the mean of the worst 5% (9 trades) for that
+  reason.
+  With 944 stock-days it lies near the 10th worst.
+- **Gaps.** A stop is covered at max(level, the open of the bar that reached it): an opening gap through the level
+  is in the result. A move through the level inside a bar is covered at the level; a halt that reopens inside a
+  later bar is covered at that bar's open. Fills, quotes and sizes are not modeled.
+- **Uncertainty.** Two bootstraps of the re-entry mean, 10,000 resamples each, seed 20261207: whole sessions
+  resampled (several stocks squeeze on the same day), and whole symbols resampled (the same stock returns). The
+  lower bound is the smaller of the two one-sided 95% bounds. Both are reported.
+
+PASS needs all seven; anything else is FAIL, or INSUFFICIENT DATA when the first is not met:
+
+| # | Gate |
+|---|---|
+| 1 | At least 100 re-entries |
+| 2 | Mean net of the re-entries above 0 (equal to: the strategy with the re-entry above the strategy without) |
+| 3 | The lower bound (smaller of the session and the symbol bound) above 0 |
+| 4 | Both fixed halves positive |
+| 5 | No calendar month above 50% of the total |
+| 6 | Re-entry 1% quantile not below -27% (20% stop + 5 points of opening gap + about 2% of costs) |
+| 7 | Stock-day 1% quantile with the re-entry not more than 5 points below the same quantile without it (the allowance the exit studies used: "no worse than champion - 5 pts") |
+
+Gate 7 is there so that a positive average cannot carry a clearly worse cumulative tail. The count of stock-days
+below -30% and the mean of the worst 5% are reported beside it either way.
+
+### A6. Limits of a sample this small (stated before the result)
+
+170 re-entries on 125 sessions and 148 symbols, 87 and 83 in the halves. If one re-entry's result varies by about 12
+points (an assumption; the real figure is in the result), a true average below roughly 1.5 points cannot be told
+from zero. A half of 85 is weaker still. The 1% quantile of 170 rests on two trades. A pass would be a reason to
+look at an untouched sample, and nothing more; a fail would not prove that no post-stop setup exists, only that this
+one did not pay.
+
+### A7. One run, no variants, no automatic held-out
+
+Training is run once. No threshold, definition or variant is changed after the result is seen, pass or fail. The
+`holdout` command is removed: after a pass, an evaluation set is chosen with the owner and the result goes back to
+him first. Candidates, none opened:
+
+| Candidate set | What has already been read from it |
+|---|---|
+| 2026-07-01 to 2026-10-29 (the fade's held-out period) | Each parent's own 60-minute result, by many studies. The bars after a stop, never for this question. Not untouched as a period |
+| Stops of live paper trades from 2026-11-10 | Reviewed one by one in the playbook (ICCM, JLHL, CHGA, BFRG and others): outside validation |
+| Stops from the next session on, recorded only | Nothing. Untouched, and slow: about one stop in five trades |
+
+Unrelated sealed studies are not touched by any of this.
+
+### A8. Independent check before the run
+
+An independent reviewer (not the author of the code or of this file) read the module, the study script, the tests
+and this amendment on 2026-12-07 with the instruction to falsify, and without scoring any real data. Grade: sound; no
+defect that blocks the run. Confirmed by reading and by synthetic probes: no decision reads an unfinished bar and no
+re-entry is decided before the stop bar is complete; the parent's stop is the registered rule on the same bars; every
+gated element of A2 and A5 matches the code (expiry, entry limit, gaps, last entry including half days, stop level,
+abstentions, cover at max(level, open), costs, stressed spread); the population is training only, F6 and F8 applied,
+and asserted; the script refuses without the approval line and refuses a second run; there is no held-out command.
+
+Three low findings, each corrected before the run, none of which changes a definition above:
+
+| Finding | Before | After |
+|---|---|---|
+| An empty SECOND half passed the halves gate (the empty first half already failed) | `min` of a mean and a missing value returned the mean | each half must be above zero; an empty half fails either way (test added). It could not occur on this sample: A4 fixes 87 and 83 entries |
+| A5 said the 1% quantile of 170 lies between the worst and the second-worst | wording wrong; the operative definition (numpy linear) was always exact | corrected in A5 to "between the second-worst and the third-worst (position 1.69)"; the code is unchanged |
+| A parent whose bars were missing from the store was dropped from the per-parent means | denominator could silently be under 944 | such a parent stays a parent with its registered result and no re-entry (test added). On this sample no parent lacks bars (0 of 944), so no figure moves |
+
+The attrition counts of A4 were run again after these corrections and are unchanged (no outcome read).
+
+A fourth correction came from the test gate, not from the reviewer: the test of the refusal started the real `dev`
+command, which is safe only while the approval line is absent. With the line written it failed in a checkout that
+holds no data, before reading anything, so nothing was scored. It now exercises both refusals (not approved; already
+run once) on temporary copies and can never start a scoring run.

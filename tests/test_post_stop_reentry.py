@@ -4,7 +4,6 @@ The candidate is judged on stops that keep squeezing as much as on stops that re
 that had not finished; the re-entry's stop is never wider than the registered 20%; one attempt; abstentions say why."""
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -141,10 +140,29 @@ def test_the_research_module_is_isolated_from_the_books():
     assert used == [] and rr.MAX_ATTEMPTS == 1 and rr.STOP == 0.20
 
 
-def test_the_study_refuses_to_score_before_the_registration_is_approved():
-    out = subprocess.run([sys.executable, str(ROOT / "scripts/post_stop_reentry_study.py"), "dev"], cwd=ROOT,
-                         capture_output=True, text=True, timeout=120)
-    assert out.returncode == 2 and "NOT RUN" in out.stdout and "approved" in out.stdout
+def test_the_study_refuses_to_score_before_the_registration_is_approved(tmp_path, monkeypatch, capsys):
+    """On copies only: this test never starts the real command (2026-12-07: once the registration carried the
+    approval line, a test that ran the real ``dev`` would have been a second scoring run)."""
+    st = _study()
+
+    def never():
+        raise AssertionError("the population was read: scoring would have started")
+
+    reg = tmp_path / "prereg.md"
+    reg.write_text("STATUS: amendment 1 below is FROZEN\nnot yet: STATUS: APPROVED BY THE OWNER\n")
+    monkeypatch.setattr(st, "PREREG", reg)
+    monkeypatch.setattr(st, "OUT", tmp_path / "out")
+    monkeypatch.setattr(st, "parents", never)
+    assert st.cmd_dev() == 2
+    said = capsys.readouterr().out
+    assert "NOT RUN" in said and "approved" in said
+    # approved, and already run once: refused again, nothing read
+    reg.write_text("STATUS: APPROVED BY THE OWNER 2026-12-07 for one run\n")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "dev.json").write_text("{}")
+    assert st.cmd_dev() == 2
+    said = capsys.readouterr().out
+    assert "NOT RUN" in said and "already run once" in said and (tmp_path / "out" / "dev.json").read_text() == "{}"
 
 
 def _study():
@@ -153,28 +171,118 @@ def _study():
     return st
 
 
-def _events(nets, exits=None, parent=-0.212):
-    days = pd.date_range("2025-03-03", periods=len(nets), freq="B")
-    return pd.DataFrame({"symbol": [f"S{k}" for k in range(len(nets))], "session": days.strftime("%Y-%m-%d"),
-                         "status": rr.TRADE, "entry_ts": days, "net": nets, "gross": [x + 0.012 for x in nets],
-                         "exit": exits or ["time"] * len(nets), "parent_net": parent, "path": "reversed"})
+def _frame(nets, exits=None, parent=-0.212, start="2025-03-03", extra_parents=0, symbols=None):
+    """One row per parent: ``len(nets)`` stopped parents that re-entered, plus ``extra_parents`` that never stopped."""
+    days = pd.date_range(start, periods=len(nets), freq="B")
+    t = pd.DataFrame({"symbol": symbols or [f"S{k}" for k in range(len(nets))], "session": days.strftime("%Y-%m-%d"),
+                      "status": rr.TRADE, "entry_ts": days, "net": nets, "gross": [x + 0.012 for x in nets],
+                      "net_stress": [x - 0.004 for x in nets], "exit": exits or ["time"] * len(nets),
+                      "parent_net": parent, "parent_min": 10.0, "re_min": 30.0, "path": "reversed"})
+    calm = pd.DataFrame({"symbol": [f"C{k}" for k in range(extra_parents)], "session": "2025-03-03", "status": rr.NO_STOP,
+                         "parent_net": 0.03, "parent_min": 60.0})
+    return pd.concat([t, calm], ignore_index=True)
 
 
-def test_the_gate_counts_every_stop_and_the_cost_of_a_second_loss():
+def test_the_read_is_the_strategy_with_and_without_the_re_entry_and_counts_every_stop():
     st = _study()
-    good = _events([0.03, 0.05] * 60)
-    extra = pd.DataFrame({"symbol": ["A", "B"], "session": ["2025-03-03", "2025-03-04"], "status": [rr.NO_TRIGGER, rr.GAP],
-                          "parent_net": -0.212, "path": "kept squeezing"})
-    res = st.evaluate(pd.concat([good, extra], ignore_index=True), st.MIN_N)
-    assert res["pass"] and res["verdict"] == "PASS" and res["n"] == 120 and res["parent_stops"] == 122
-    assert res["by_status"][rr.NO_TRIGGER] == 1 and res["by_path"]["kept squeezing"] == {"stops": 2, "re_entries": 0, "mean_net": None}
-    assert res["stock_day_parent_plus_reentry"] == pytest.approx(-0.212 + 0.04)      # the first loss is never netted away
-    assert st.evaluate(_events([0.03, 0.05] * 20), st.MIN_N)["verdict"] == "INSUFFICIENT DATA"
-    tail = _events([0.06] * 117 + [-0.40] * 3, ["time"] * 117 + ["stop"] * 3)         # a good average, a gap-sized tail
-    r = st.evaluate(tail, st.MIN_N)
-    assert r["mean"] > 0 and r["p01"] < st.P01_FLOOR and not r["pass"] and r["second_stops"] == 3
-    assert r["mean_when_stopped_again"] == pytest.approx(-0.40)
-    assert st.evaluate(_events([-0.02, 0.01] * 60), st.MIN_N)["verdict"] == "FAIL"
+    # from 2025-07-01 the 120 entries fall on both sides of the fixed day (an empty half fails the gate)
+    t = pd.concat([_frame([0.03, 0.05] * 60, start="2025-07-01", extra_parents=300),
+                   pd.DataFrame({"symbol": ["A", "B"], "session": ["2025-03-03", "2025-03-04"], "status": [rr.NO_TRIGGER, rr.GAP],
+                                 "parent_net": -0.212, "parent_min": 5.0, "path": "kept squeezing"})], ignore_index=True)
+    res = st.evaluate(t)
+    a = res["attrition"]
+    assert (a["parents"], a["parent_stops"], a["bars_missing"], a["unbroken_bars"], a["no_trigger"], a["triggers"],
+            a["entries"]) == (422, 122, 1, 121, 1, 120, 120)
+    assert a["unbroken_bars"] == a["parent_stops"] - a["bars_missing"] and a["triggers"] == a["entries"] + sum(a["after_trigger"].values())
+    s = res["strategy"]
+    assert s["added_per_parent"] == pytest.approx(120 * 0.04 / 422) and s["added_total_in_positions"] == pytest.approx(4.8)
+    assert s["added_per_stopped_parent_abstentions_as_zero"] == pytest.approx(120 * 0.04 / 122)       # abstentions are zeros
+    assert s["stopped_parents_mean"]["existing"] == pytest.approx(-0.212)                               # the first loss stays
+    assert s["with_reentry_mean_per_parent"] == pytest.approx(s["existing_mean_per_parent"] + s["added_per_parent"])
+    assert res["by_path"]["kept squeezing"] == {"stops": 2, "re_entries": 0, "mean_net": None, "stopped_again": 0}
+    assert res["capital"]["added_position_minutes"] == 120 * 30.0 and res["capital"]["added_share"] == pytest.approx(3600 / (1200 + 18000 + 10))
+    assert res["pass"] and res["verdict"] == "PASS" and all(res["gates"].values())
+    assert st.evaluate(_frame([0.03, 0.05] * 20, extra_parents=50))["verdict"] == "INSUFFICIENT DATA"
+    assert st.evaluate(_frame([-0.02, 0.01] * 60, extra_parents=50))["verdict"] == "FAIL"
+
+
+def test_a_positive_average_does_not_hide_a_worse_stock_day_tail():
+    """117 good re-entries and 12 second stops through a gap: the average is positive, the stock-day tail is not."""
+    st = _study()
+    nets, exits = [0.08] * 117 + [-0.30] * 12, ["time"] * 117 + ["stop"] * 12
+    res = st.evaluate(_frame(nets, exits, extra_parents=600))
+    assert res["reentry"]["mean"] > 0 and res["reentry"]["stopped_again"] == {"n": 12, "mean": pytest.approx(-0.30)}
+    base, plus = res["strategy"]["stock_day_tail_existing"], res["strategy"]["stock_day_tail_with_reentry"]
+    assert base["q01"] == pytest.approx(-0.212) and plus["q01"] == pytest.approx(-0.512)
+    assert not res["gates"]["stock_day_q01_within_5_points"] and not res["gates"]["reentry_q01_not_below_floor"]
+    assert not res["pass"] and res["strategy"]["stock_days_worse_than_minus_30pct"] == {"existing": 0, "with_reentry": 12}
+
+
+def test_the_tail_measures_are_what_the_registration_says():
+    st = _study()
+    v = [-0.50, -0.30] + [0.01] * 98
+    t = st.tail(v)
+    assert t["worst"] == -0.50 and t["es05_n"] == 5 and t["es05"] == pytest.approx((-0.50 - 0.30 + 0.03) / 5)
+    assert t["q01"] == pytest.approx(-0.30 + 0.01 * (-0.20))          # linear between the worst and the second worst: rank 0.99
+    assert st.tail([-0.1])["es05_n"] == 1
+
+
+def test_the_halves_are_fixed_days_and_never_made_from_the_results():
+    st = _study()
+    late = st.evaluate(_frame([0.03, 0.05] * 60, start="2025-10-01", extra_parents=10))
+    h = late["reentry"]["halves"]
+    assert h["before 2025-10-01"]["n"] == 0 and h["from 2025-10-01"]["n"] == 120
+    assert not late["gates"]["both_fixed_halves_positive"] and not late["pass"]      # an empty half is not a positive half
+    early = st.evaluate(_frame([0.03, 0.05] * 60, start="2024-01-02", extra_parents=10))    # the second half empty (check of 2026-12-07)
+    assert early["reentry"]["halves"]["from 2025-10-01"]["n"] == 0
+    assert not early["gates"]["both_fixed_halves_positive"] and not early["pass"]
+    # 170 business days from 2025-03-03: 152 fall before 2025-10-01, 18 from it
+    split = st.evaluate(_frame([0.05] * 152 + [-0.01] * 18, start="2025-03-03", extra_parents=10))["reentry"]["halves"]
+    assert (split["before 2025-10-01"]["n"], split["from 2025-10-01"]["n"]) == (152, 18)
+    assert split["before 2025-10-01"]["mean"] == pytest.approx(0.05) and split["from 2025-10-01"]["mean"] == pytest.approx(-0.01)
+
+
+def test_the_bound_counts_repeated_symbols_and_shared_sessions():
+    """The same results are less certain when they sit on few symbols: the gate takes the lower of the two bounds."""
+    st = _study()
+    nets = [0.30] * 20 + [-0.02] * 100
+    spread = st.evaluate(_frame(nets, extra_parents=10))["reentry"]
+    one = st.evaluate(_frame(nets, extra_parents=10, symbols=["HOT"] * 20 + [f"S{k}" for k in range(100)]))["reentry"]
+    assert one["lower95_by_symbol"] < spread["lower95_by_symbol"] and one["max_per_symbol"] == 20
+    assert one["lower95"] == min(one["lower95_by_session"], one["lower95_by_symbol"]) == one["lower95_by_symbol"]
+
+
+def test_no_re_entry_is_decided_before_the_stop_bar_is_complete():
+    """Random paths: whenever there is a setup, its trigger bar starts after the stop bar, the decision is the end of
+    the trigger bar, and the entry bar starts at or after the decision."""
+    import random
+
+    rnd, seen = random.Random(7), 0
+    for _ in range(300):
+        px, rows = 10.0, []
+        for _k in range(90):
+            o = px
+            c = max(0.5, o * (1 + rnd.uniform(-0.06, 0.07)))
+            rows.append((o, max(o, c) * (1 + rnd.uniform(0, 0.03)), min(o, c) * (1 - rnd.uniform(0, 0.03)), c))
+            px = c
+        s = rr.find_setup(bars(rows), T0, 10.0)
+        if s.trigger_ts is None:
+            continue
+        seen += 1
+        assert s.trigger_ts >= s.stop_ts + pd.Timedelta(minutes=1) and s.decided_ts == s.trigger_ts + pd.Timedelta(minutes=1)
+        assert s.high_ts >= s.stop_ts and s.high_ts < s.trigger_ts
+        if s.entry_ts is not None:
+            assert s.entry_ts >= s.decided_ts
+        if s.status == rr.TRADE:
+            assert s.entry < s.level <= s.entry * (1 + rr.STOP) + 1e-9 and s.dist >= rr.MIN_DIST - 1e-9
+    assert seen > 50
+
+
+def test_there_is_no_held_out_command_and_nothing_after_training_is_read():
+    st = _study()
+    src = (ROOT / "scripts/post_stop_reentry_study.py").read_text()
+    assert 'choices=("counts", "dev")' in src and "def cmd_holdout" not in src and st.TRAIN_END == "2026-07-01"
+    assert st.HALF == "2025-10-01" and (st.Q, st.REENTRY_Q_FLOOR, st.STOCK_DAY_Q_SLACK, st.MIN_N) == (0.01, -0.27, 0.05, 100)
 
 
 def test_the_minimum_distance_is_a_parameter_only_for_the_sensitivity_table():
@@ -182,3 +290,16 @@ def test_the_minimum_distance_is_a_parameter_only_for_the_sensitivity_table():
     assert rr.find_setup(close_, T0, 10.0).status == rr.TOO_CLOSE                # 3.4% from its invalidation
     assert rr.find_setup(close_, T0, 10.0, min_dist=0.03).status == rr.TRADE
     assert _study().SENSITIVITY == (0.03, 0.08) and rr.MIN_DIST == 0.05
+
+
+def test_a_parent_without_bars_stays_in_every_per_parent_figure():
+    """Check of 2026-12-07: the registration divides by every parent; a parent whose bars are missing is not dropped."""
+    st = _study()
+    t = _frame([0.03, 0.05] * 60, extra_parents=300)
+    lost = pd.DataFrame({"symbol": ["N1", "N2"], "session": "2025-03-05", "status": "no bars", "parent_net": -0.10})
+    res = st.evaluate(pd.concat([t, lost], ignore_index=True))
+    a, s = res["attrition"], res["strategy"]
+    assert a["parents"] == 422 and a["parents_without_bars"] == 2 and a["parent_stops"] == 120
+    assert s["parents"] == 422 and s["added_per_parent"] == pytest.approx(120 * 0.04 / 422)
+    assert s["existing_mean_per_parent"] == pytest.approx((120 * -0.212 + 300 * 0.03 + 2 * -0.10) / 422)
+    assert s["added_per_stopped_parent_abstentions_as_zero"] == pytest.approx(0.04)      # the two are not stops
