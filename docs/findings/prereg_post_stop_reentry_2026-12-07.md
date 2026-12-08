@@ -5,6 +5,7 @@ replaces them; the original text is kept as written. No result of the candidate 
 when it was frozen. The study script refuses to score until this file carries the approval line.
 STATUS: APPROVED BY THE OWNER 2026-12-07 for ONE training-only run of amendment 1 ("Approve option A for one training-only evaluation after completing these narrow specification checks"; "run training once and report the result, including a failure. No threshold changes or follow-up variants after seeing outcomes"). Not approved: any held-out or other evaluation set, any variant, any use in trading.
 RESULT 2026-12-07 22:49 ET: training, run once: **FAIL** (section "Result" at the end). Nothing else was opened: no held-out, no variant, no trading. The candidate is closed.
+CLOSED 2026-12-08 by the owner: "Close the tested post-stop re-entry candidate as failed. Record the result, failure mechanisms, and corrected parent-accounting defect. Do not open held-out data or search nearby trigger variants." Section "Closure" at the end holds the integrity check he asked for; it also corrects the description of the defect given in "Result".
 
 Owner brief 2026-12-07 (ICCM): "The objective is to identify a genuinely new opportunity after invalidation, not
 rescue a losing trade through hindsight." This file is the registration he asked to see before any outcome is read.
@@ -349,6 +350,11 @@ made-up parent results. `reports/post_stop_reentry/dev_correction.json` holds th
 run's saved events and the registered results; the candidate was not scored again. The script now reads the
 registered result (test added); `dev.json` is left as written.
 
+> Correction of 2026-12-08, beside the paragraph above and not over it: "the 60-minute result WITHOUT the 20% stop" and
+> "describes a strategy with no stop" are wrong about the column. `gross_60` is the return of BUYING the alert. The
+> baseline of `dev.json` was the opposite side of the fade, with no stop. Section "Closure" has the evidence. The
+> corrected table below does not change.
+
 | Per parent stock-day (944) | Existing strategy | Existing plus one re-entry |
 |---|---|---|
 | Mean net | +2.772% | +2.772% (added: -0.001%) |
@@ -374,3 +380,68 @@ full-tape stop detection, which the current feed does not have.
 **Next decision (the owner's).** Recommended: close it. A failed training run gives no reason to open any evaluation
 set, and none was opened. The held-out period, the sealed studies and the live record are untouched. A different
 post-stop idea would need its own distinct hypothesis and registration, not a variant of this trigger.
+
+## Closure (2026-12-08, owner): failed, closed, and one bounded integrity check
+
+Owner, 2026-12-08: "Close the tested post-stop re-entry candidate as failed. Record the result, failure mechanisms,
+and corrected parent-accounting defect. Do not open held-out data or search nearby trigger variants." The candidate
+is closed. No held-out data was opened, no nearby trigger was tried, and `dev` cannot run again.
+
+**Why it failed (training, one run; the figures are in "Result").**
+
+| Mechanism | Evidence |
+|---|---|
+| The trigger does not select | It fired on 188 of 189 stops with unbroken bars. It is a timing rule; it carries no information about which stops reverse |
+| It cannot tell a reversal from a squeeze beforehand | Where the stock went on to reverse the re-entry made +5.66% (90 trades); where it kept squeezing it lost -9.90% (37). The two are only known afterwards |
+| One in two re-entries is a second stop | 86 of 170, averaging -14.21% each |
+| No average to pay for the tail | Mean net -0.004% a re-entry; lower bound -1.98% (sessions) and -2.20% (symbols); second fixed half -1.63% |
+| The stock-day tail roughly doubles | 1% quantile -21.75% to -42.47%; stock-days worse than -30% from 1 to 78 of 944 (corrected table) |
+
+**The defect, described correctly.** The run read each parent's result from `gross_60` of
+`reports/telegram/trades_pooled_first.csv`. That file belongs to the long alert test, and the column is
+`px / p0 - 1` (`scripts/telegram_alert_test.py`, `attach_trades`): the 60-minute return of BUYING the alert. Less
+the short's costs, that is what `dev.json` shows as the "existing strategy": the opposite side of the fade, with no
+stop. On 2026-12-07 this was written up as "the 60-minute result WITHOUT the 20% stop", which named the missing stop
+and missed the direction. The evidence, from the run's own saved events: `dev.json` gives the existing strategy
+-7.61% a parent and the stopped parents +9.93%, where the fade's registered record gives +2.77% and -21.59%; on
+the 734 parents that never stopped, the saved figure has the opposite sign to the registered short result on 723
+and the same sign on 8 (correlation -0.97). The mistake in the description is mine. It changes no number of the
+corrected table, which never used that column.
+
+**The check (`scripts/post_stop_reentry_check.py`, run 2026-12-08; output
+`reports/post_stop_reentry/dev_correction_check.json`).**
+
+| Question | Finding |
+|---|---|
+| Does the corrected table use stopped parent results? | Yes. Its parent figure is `net` of `reports/fade_news/dev_events.csv`, the fade's registered result. Of the 210 parents the run found stopped, 201 sit at exactly -20% before costs and 9 are worse (the bar opened through the level; worst -29.93%); none is better. Of the 734 not stopped, none is at or below -20% (worst -14.77%) |
+| Consistent sizing? | Yes. Every figure is a fraction of one position's notional; the re-entry is at the parent's size (section 4, A5); a stock-day is the parent plus its re-entry, an abstention adding zero |
+| Costs? | Parent: the registered net already has the estimated round-trip spread and the 0.5% locate taken (the 201 exact stops confirm both, with the same spread the run used). Re-entry: gross less the same spread less 0.5% again, on 170 of 170. Both are ASSUMED costs; the stock-loan rate is not modeled |
+| Does a second, independent computation reproduce it? | Yes. All figures of `dev_correction.json` (means, both tails, the counts below -30% and -40%, stopped parents, the 170 re-entered stock-days, the 86 stopped twice) are reproduced to 1e-12 |
+
+**Provenance.** Nothing the run wrote was changed. A revision is a new file beside the old one.
+
+| File (`reports/post_stop_reentry/`) | Written | SHA-256 (first 16) | What it is |
+|---|---|---|---|
+| `dev.json` | 2026-12-07 22:49 ET, by the single run | `938eeca746cd9a26` | The run as written. Its "existing strategy" block is the buy side, wrong |
+| `dev_events.csv` | 2026-12-07 22:49 ET, by the single run | `5bd605ab888b1140` | One row a parent. Its `parent_net` column is the defective figure and is left as written; the re-entry columns are the run's scoring |
+| `dev_correction.json` | 2026-12-07 22:50 ET | `54a73af0ff46b5f0` | The corrected per-parent table. Its `defect` sentence carries the 2026-12-07 description (no stop; the direction is not said) and is left as written |
+| `dev_correction_check.json` | 2026-12-08 | `5a468e9c0d2f92b3` | This check, with the full hashes of the three files above and of the registered results |
+| Trial ledger row `post-stop-reentry-2026-12-07-dev` (database) | 2026-12-08 03:49 UTC, by the single run | - | The run's figures as written, the wrong baseline block included; left as written |
+
+**A correction of a reporting calculation, not another evaluation.** The correction joins two files that already
+existed (the run's saved events and the registered results) one to one and adds. It reads no price bar, evaluates
+no trigger, entry or exit, has no parameter that could be chosen, and leaves every re-entry row as the run scored
+it. The check script imports nothing of the study (a test holds it to that). The candidate was scored once.
+
+**Did the same defect reach anything else?** No other reported research and no authoritative record.
+
+| Looked at | Finding |
+|---|---|
+| Every script that reads `trades_pooled_first.csv` (20) | 19 take only identity, entry time, entry price, cost or split columns, then score the short from bars with its stop (`alert_fade_test.score`, or their own scorer) or read the registered `net`. The twentieth is this study |
+| Any use of the long test's result columns (`gross_5/15/60`, `net_5/15/60`) outside the long test | One other place: `scripts/fade_later_study.py` renames `gross_60` to `gross` only if its table has no `gross`. Its table always has one (its own short score), and its saved events carry both columns. The branch was never taken; no reported figure came from it. Left as written (a closed study's script) and recorded here |
+| `src/` (everything that trades, settles, reports or serves the site) | No reader of the file |
+| The live record, the settled replay, the execution ledger, the registered reviews | None reads the file; none changed |
+
+**Still true.** The scoring assumed timely full-tape stop detection, which the current feed does not have. ICCM and
+the other reviewed live stops were never in the sample. A different post-stop idea would need its own hypothesis
+and registration.

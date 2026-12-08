@@ -534,3 +534,25 @@ def test_a_broker_link_that_lapsed_is_an_alert_and_a_broker_never_linked_is_not(
     assert bold('NEEDS YOU') in loud and "Webull" not in loud and "Nothing needs you" not in loud
     (d / "runner_link.json").write_text("{broken")
     assert "runner link" not in digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])   # unreadable = no state
+
+
+def test_the_nightly_review_line_names_a_counted_short_taken_outside_the_tested_population(tmp_path, monkeypatch):
+    """Owner 2026-12-08 (fade 480, JZ): the short stays in the registered sample; the report says every night that it
+    was taken on an alert the tested population never held, from the nightly mark in the trade's own row."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "reports" / "ops").mkdir(parents=True)
+    db = OpsStore(tmp_path / "reports" / "ops" / "ops.db")
+    fade_row(db, "JZ", "2026-11-24", "settled", net=0.2)
+    fade_row(db, "GLXG", "2026-11-24", "settled", net=-0.2)
+    with db.tx() as c:
+        jz, glxg = (r[0] for r in c.execute("SELECT id FROM fade_trades ORDER BY id"))
+        c.execute("UPDATE fade_trades SET event_note=? WHERE id=?", ("shorted on an alert posted after ...", jz))
+    led = tmp_path / "reports" / "exec_model"
+    led.mkdir()
+    (led / "ledger.jsonl").write_text("".join(json.dumps(
+        {"book": "short", "id": i, "session": "2026-11-24", "label": "MODELED", "orig": {"net": x},
+         "model": {"status": "ok", "net": x}}) + "\n" for i, x in ((jz, 0.218), (glxg, -0.205))))
+    text = digest.build(db, datetime(2026, 11, 25, 20, 50, tzinfo=ET), fills=[], problems=[], broker=None, research=[])
+    assert "shorts 2 of 50 with no exclusion flag" in text
+    assert f"1 of the counted (#{jz}) was taken on an alert posted after the stock's registered news event" in text
+    assert "without it 1 trade (a diagnostic, never the review)" in text and "review: collecting" in text

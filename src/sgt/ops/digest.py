@@ -759,7 +759,10 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
 
         # phase 2: the trade-by-trade re-pricing at real quotes, once its ledger exists; until then the bar-based check
         ledger = Path(db.path).resolve().parent.parent / "exec_model" / "ledger.jsonl"
-        el = exec_book.line(ledger, now_et.date().isoformat())
+        # 2026-12-08 (owner, fade 480): shorts marked outside the tested population stay counted; the line says so
+        with db.read() as c:
+            outside = {"short": {r[0] for r in c.execute("SELECT id FROM fade_trades WHERE event_note IS NOT NULL")}}
+        el = exec_book.line(ledger, now_et.date().isoformat(), outside)
         if el:      # 2026-11-24: an incomplete ledger says so, instead of showing older averages as current
             with db.read() as c:
                 want = {b: {r[0] for r in c.execute(

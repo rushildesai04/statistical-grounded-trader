@@ -1209,10 +1209,42 @@ never called a reversal detector. An independent check before the run found no b
 -0.004% a re-entry (n 170), bound -2.2%, second half -1.63%, 86 of 170 stopped again. Per stock-day the strategy's
 mean is unchanged (+2.77%) and its 1% tail goes from -21.8% to -42.5%; stock-days worse than -30% go from 1 to 78.
 Where the stock reversed the re-entry made +5.66% (90); where it kept squeezing it lost -9.90% (37): the rule cannot
-tell them apart beforehand. A defect in the run's baseline column (the parent's result was read without its stop)
+tell them apart beforehand. A defect in the run's baseline column (the parent's result was read without its stop
+[corrected 2026-12-08: the column was the BUY side's return, with no stop; see the 2026-12-08 entry])
 was found after the run and corrected beside the result file; the verdict does not depend on it. Nothing was opened
 after the fail: no held-out, no variant. ICCM and the other reviewed live stops were never in the sample. No trading
 path, baseline or registered review changed.
+
+### 2026-12-08 (Tue): the re-short after a stop is closed as failed; its baseline defect described correctly; fade #480 stays counted
+Not a loss review: two owner decisions and one check, kept here because both touch how a result is read.
+
+**The re-short after the fade's stop: closed (owner 2026-12-08), failed on training, nothing else opened.** Why it
+failed, in order of weight: the trigger fired on 188 of 189 stops, so it selects nothing; it made +5.66% where the
+stock later reversed (90) and lost -9.90% where it kept squeezing (37), and the two are only known afterwards; 86
+of 170 re-entries were stopped again (-14.21% each); the average was -0.004% with a lower bound near -2%; and the
+1% stock-day tail went from -21.8% to -42.5%. Lesson for any later idea in this place: a rule that fires on nearly
+every stop is a timing rule, and a second position after a stop doubles the stock-day tail unless something known
+BEFORE the entry separates the two paths. No held-out, no variant.
+
+**The defect in that run's baseline, described correctly this time.** The run took the parent's result from
+`gross_60` of the long alert test's trade file: the return of BUYING the alert. On 2026-12-07 it was written up as
+"the short without its stop". It was the opposite side of the fade, with no stop (on the 734 parents that never
+stopped the saved figure has the opposite sign to the registered short on 723). The corrected table never used
+that column and is unchanged; a second computation (`scripts/post_stop_reentry_check.py`) reproduces every figure
+of it from the run's saved events and the fade's registered results, reading no bar. The run's files are as
+written (hashes in the registration's "Closure"). No other study and no live, settled or ledger record read the
+long test's result columns as a short's result (20 scripts read that file; 19 take only identity, entry and cost).
+Lesson: a column name is not a definition. Before a result column of another study's file is used, read the line
+that computes it, and check its SIGN and its exit rule against one known trade.
+
+**Fade #480 (JZ, 2026-11-24) stays in the registered short review (owner 2026-12-08).** It was shorted on an alert
+posted after the stock's registered news event of the day, so it lies outside the tested population, and the live
+rule since 2026-12-07 would not take it. The review's sample is defined by session (from 2026-11-23), the MODELED
+label and the order made (`exec_baseline_2026-11-21.md`, section 6); nothing in it looks at the alert, so the rule
+does not make #480 ineligible and no trade was removed. The same rule on all four marked shorts: #127 and #365 are
+older than the sample, #800 carries the price-test flag and was never counted, #480 is counted. The nightly line
+now names it every night and gives the count without it (12 of 13 on 2026-12-07) as a diagnostic; that subset's
+average appears only when the review itself is read. The cohort was not reset and no historical row changed.
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.

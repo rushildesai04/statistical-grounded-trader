@@ -295,6 +295,44 @@ never a later window. Flagged, NO TRADE and unpriceable trades are reported besi
 > operational visibility. What stays forbidden is changing a rule, the sample or a criterion on what is seen, and
 > acting on any number other than the ones below at their fixed counts.
 
+> Note added 2026-12-08, no rule changed (owner: "Keep it in the primary registered review unless the original
+> registration explicitly makes it ineligible"; "Do not reset the cohort or rewrite historical trades"). **One counted
+> short was taken on an alert the tested population never held: fade #480, JZ, 2026-11-24.** The live rule since
+> 2026-12-07 (`first-event-v1`) would not take it. It stays in the sample.
+>
+> The membership definition is the paragraph above, word for word: "Trades of sessions from 2026-11-23 on [...],
+> labelled MODELED by the nightly ledger (priced at 1 s latency, no exclusion flag), in the order they were made. The
+> review reads the FIRST N of them, never a later window. Flagged, NO TRADE and unpriceable trades are reported
+> beside it and never counted." The exclusion flags are the two of the execution model's specification (`ssr`,
+> `no_borrow`; `exec_model_2026-11-21.md`, section 5). Nothing here or there makes a trade ineligible for the alert it
+> was taken on, so the written rule does not require an exclusion and none is made.
+>
+> The same rule applied to every short the nightly record has marked "outside the tested population" (shorted on
+> an alert posted after the stock's registered news event of the day). These four are all of them: the record reads
+> every headline NEWS alert that the no-news rule filtered, the ones followed by a taken short first. Three more
+> NEWS alerts preceded a taken short (CKX 11-09, BRAI 11-23, EZGO 12-02); each was posted before the open, more than
+> five minutes before any bar inside the entry hours, so none is a registered event and the shorts after them
+> (#86, #443, #685) are first events.
+>
+> | Short | Stock, session | Ledger label; flags | Session from 2026-11-23? | In the review's sample? | Decided by |
+> |---|---|---|---|---|---|
+> | #127 | AMIX, 2026-11-10 | MODELED; thin, borrow conflict | no | no | the session: before the sample starts |
+> | #365 | GMM, 2026-11-18 | UNRESOLVED; late, borrow conflict, price test | no | no | the session (and its flag) |
+> | #480 | JZ, 2026-11-24 | MODELED; thin, borrow conflict | yes | **yes, counted** | session, label and order: all met |
+> | #800 | CHGA, 2026-12-07 | UNRESOLVED; borrow conflict, price test | yes | no | its price-test flag: "reported beside it and never counted" |
+>
+> No row was selected by its result: #480 is counted with a gain (+21.8% modeled), #800 is left out with a loss
+> (-20.9%) by a flag written before its outcome, and a marked loser inside the sample would be counted the same way.
+>
+> **The mismatch, stated.** The backtest's population is the first registered event of a stock-day with the no-news
+> rule applied; the live book until 2026-12-07 could take a later alert of a stock whose first event was a NEWS
+> alert. So the review's sample is "what the paper book did", not "what the test held", for this one trade so far.
+> From 2026-12-07 the live rule closes the gap for new trades. The nightly line names the trade every night
+> (`exec_book.mismatch`): counted, outside the tested population. The same sample without it is shown beside the
+> review as a diagnostic: its count always (12 of the 13 counted on 2026-12-07), its average only when the review
+> itself is read at a registered count or the final date. The diagnostic is never the review, decides nothing, and
+> no criterion, count or date above changes.
+
 **Average and lower bound.** The average is the plain mean of the modeled results. Its lower bound is the 10th
 percentile of the means of 10,000 resamples of whole SESSIONS (seed 20261123): trades of one day move together, so
 days are resampled, not trades. With fewer than two sessions there is no bound and a book cannot be kept.
