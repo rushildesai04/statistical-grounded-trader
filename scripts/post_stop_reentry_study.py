@@ -49,7 +49,10 @@ def approved() -> bool:
 def parents() -> pd.DataFrame:
     """The fade's own population under its registered definitions, TRAINING ONLY: first event of a stock-day
     (``pooled_first``), no news (F6: not a news-type alert, no company news), not a repeat of the last 7 days (F8).
-    Entry and cost of each from the registered trade file."""
+    Entry and cost of each from the registered trade file. The parent's RESULT is the fade's registered net with its
+    20% stop (``net`` of the fade_news events, after costs and the locate charge). Correction of 2026-12-07, after
+    the single run: the run read ``gross_60`` here, which is the 60-minute result WITHOUT the stop (registration,
+    "Result"). ``gross_60`` still decides which rows are complete, so the population is the same 944."""
     from fade_repeat_days_study import load, mark_repeats
 
     d = mark_repeats(load())
@@ -81,7 +84,7 @@ def build(p: pd.DataFrame, with_results: bool, min_dist: float | None = None) ->
         bars = store.read_frame(r.symbol, d, d)
         row = {"symbol": r.symbol, "session": r.session, "cost_rt": float(r.cost_rt)}
         if with_results:
-            row["parent_net"] = float(r.gross_60) - float(r.cost_rt) - LOCATE
+            row["parent_net"] = float(r.net)        # the registered result with its stop, already after costs
         if bars is None or bars.empty:
             rows.append({**row, "status": "no bars"})
             continue
