@@ -79,14 +79,17 @@ def test_an_open_short_is_closed_at_the_stop_once_the_official_tape_shows_it(db)
     cost = est_costs.cost("short", "MPU", iso(IN), 1.54)
     from sgt.ops.sms_style import bold
 
-    assert len(sent) == 1 and bold("FADE OUT") in sent[0] and "official tape" in sent[0] and "🛑" in sent[0]
-    assert bold(f"({-0.2 - cost:+.1%})") in sent[0]
-    # owner 2026-12-07 (ICCM): the booked price is the rule's assumption and is not worded as a cover
-    assert "bought back" not in sent[0]
-    assert "Paper short reference $1.54 → reconstructed exit by rule at $1.85 (the stop level), not an observed fill" in sent[0]
-    # 2026-12-07: the day line counts this closed trade beside its own dollars; nothing else is open, so nothing more
     usd = (-0.2 - cost) * 0.0125 * fade.nav(db)
-    assert f"📅 Today: 1 closed trade, {bold(f'-${abs(usd):,.0f}')}\n" in sent[0] and "still open" not in sent[0]
+    # 2026-12-08: the short wording. Owner 2026-12-07 (ICCM): the booked price is the rule's assumption and is not
+    # worded as a cover; a result booked afterwards is a reconstructed result, never "closed"
+    assert len(sent) == 1 and sent[0].startswith(
+        f"[SGT] 🛑 {bold('MPU short')}: reconstructed result, an estimated {bold(f'${abs(usd):,.0f} loss')} "
+        f"({0.2 + cost:.1%} after costs).\n")
+    assert "The official tape crossed our stop ($1.848) at 10:54 ET. Our live feed did not show it; it was booked 17 min later." in sent[0]
+    assert "The price used is the rule's (the stop level, $1.848), not an observed fill." in sent[0]
+    assert "bought back" not in sent[0] and "closed with" not in sent[0] and "covered" not in sent[0]
+    # 2026-12-07: the day line counts this closed trade beside its own dollars; nothing else is open, so nothing more
+    assert f"Today's shorts so far: 1 closed, -${abs(usd):,.0f}.\n" in sent[0] and "still open" not in sent[0]
     assert tc.check(db, sent.append, MPU, now=at("11:12")) == 0 and len(sent) == 1          # once
 
 
@@ -100,10 +103,16 @@ def test_a_timer_cover_after_an_official_stop_is_corrected_once(db):
     assert (r["status"], r["reason"]) == ("est_closed", tc.LATE) and r["est_exit"] == pytest.approx(STOP)
     cost = est_costs.cost("short", "MPU", iso(IN), 1.54)
     (text,) = sent
-    assert "CORRECTION" in text and "10:54 ET" in text and f"{-0.2 - cost:+.1%}" in text
-    assert f"not the {(1.54 - 1.70) / 1.54 - cost:+.1%} texted earlier" in text and "(the estimated cover was $1.7, later)" in text and "we covered" not in text and "Paper short reference $1.54; reconstructed exit by rule at $1.848, not an observed fill" in text
+    from sgt.ops.sms_style import bold
+
     usd = (-0.2 - cost) * 0.0125 * fade.nav(db)
-    assert f"(-${abs(usd):,.0f})" in text
+    # 2026-12-08: the short wording of a correction: what changed, why, what the new price is
+    assert text.startswith(f"[SGT] ✏️ {bold('Correction: MPU short')} is now an estimated "
+                           f"{bold(f'${abs(usd):,.0f} loss')} ({0.2 + cost:.1%} after costs), not the "
+                           f"{(1.54 - 1.70) / 1.54 - cost:+.1%} texted earlier.\n")
+    assert "The official tape shows our stop ($1.848) traded at 10:54 ET, before our exit. Our live feed did not show it." in text
+    assert "The new price is the rule's ($1.848), not an observed fill. A late correction, not stop protection." in text
+    assert "we covered" not in text and "closed" not in text
     assert tc.check(db, sent.append, MPU, now=at("11:20")) == 0 and len(sent) == 1
     assert fade.day_est_pnl(db, "2026-11-17") == pytest.approx((-0.2 - cost) * 0.0125)     # the day's estimate follows
 
@@ -216,9 +225,11 @@ def test_a_stop_booked_afterwards_is_never_texted_as_a_cover_and_says_what_our_f
     sent = []
     assert tc.check(db, sent.append, lambda s, a, b: f, now=day("10:17:10")) == 1
     (text,) = sent
-    assert "bought back" not in text and "Paper short reference $1.21 → reconstructed exit by rule at $1.45 (the stop level)" in text
-    assert "not an observed fill" in text and "the free live feed did not show it" in text and "    Reconstructed exit $1.45: at the stop level" in text
-    assert "Our live feed's last print before that: $1.08 at 10:13:53 ET" in text
+    # 2026-12-08: the short wording, with every part the 12-07 record asked for: the crossing, when it was found,
+    # that the price is the rule's, and what our own feed was showing
+    assert "bought back" not in text and "closed with" not in text and "reconstructed result" in text
+    assert "The official tape crossed our stop ($1.446) at 10:01 ET. Our live feed did not show it; it was booked 16 min later." in text
+    assert "The price used is the rule's (the stop level, $1.446), not an observed fill. Our live feed last showed $1.08 at 10:13 ET." in text
     r = row(db, rid)                                      # the record itself is unchanged by the wording
     assert (r["status"], r["reason"]) == ("est_closed", tc.LATE) and r["est_exit"] == pytest.approx(1.205 * 1.2)
     assert '"est_last": 1.08' in r["exit_rev"] and r["est_exit_at"] == iso(day("10:01"))

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
+from tests.fast.kept import card
 from sgt.fast import borrow, fade
 from sgt.ops.store import OpsStore
 
@@ -72,7 +73,10 @@ def test_fade_stamps_borrow_once_and_shows_it_in_the_approval_text(tmp_path):
     fade.monitor(db, out.append, lambda s: 10.0, now=T10 + timedelta(seconds=15), borrow=lookup)
     fade.monitor(db, out.append, lambda s: 10.0, now=T10 + timedelta(seconds=25), borrow=lookup)
     assert seen == ["ABC"]
-    assert "🏦 IBKR 12k sh @ 45%/yr" in out[0]
+    # 2026-12-08: the borrow line is on the kept card; the text carries a borrow line only as a WARNING, and this
+    # stock has shares listed and is shortable, so it carries none
+    assert "🏦 IBKR 12k sh @ 45%/yr" in card(db, 0)
+    assert "Borrow" not in out[0] and "IBKR" not in out[0]
     with db.tx() as c:
         r = dict(c.execute("SELECT * FROM fade_trades").fetchone())
     assert (r["ib_avail"], r["ib_fee"], r["alp_etb"]) == (12000, 45.0, 0)

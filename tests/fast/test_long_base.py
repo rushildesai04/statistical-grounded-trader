@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
+from tests.fast.kept import card
 from sgt.fast import est_costs, fade, long_armed as la, long_book as lb, long_shadow as ls
 from sgt.fast import patterns as pt
 from sgt.ops.sms_style import bold, italic
@@ -162,15 +163,23 @@ def test_the_live_book_buys_the_base_break_and_says_so(db):
     assert (t["kind"], t["est_entry"], t["stop"], t["trigger"], t["status"], t["rules"]) == ("L8", 10.6, 10.25, None, "open", "B1")
     assert t["target"] == pytest.approx(11.3) and pd.Timestamp(t["entry_ts"]) == T1 + 13 * pt.BAR
     assert 0 < t["weight"] <= lb.PROBE_USD / 100_000 + 1e-12     # test size, cut further by the stop distance
-    assert sent[0].startswith(f"[SGT] ✅ {bold('LONG IN')} · {bold('BUY ABCD')} @ {bold('$10.60')}")
-    assert "🛑 stop $10.25 (-3.3%; a trigger, not a cap)" in sent[0]          # owner 2026-11-25: a stop does not cap a loss
-    assert "\n⏱ Break candle closed 10:14:00 ET (5s ago): buy at market now" in sent[0]
-    assert f"🎲 Past win rate {bold('37%')} · base break: " + italic("avg -0.3%/trade over 255 past trades") in sent[0]
+    # 2026-12-08: the text is the short entry: the setup by name, said to be a standard rule; no past figures
+    assert sent[0].startswith(f"[SGT] 🔺 {bold('Buy ABCD')}, about ")
+    assert "Reference price $10.60: the break candle's close; not a fill." in sent[0]
+    assert 'Why: the stock formed our "base break" setup after its alert. This is a standard rule; there is no reason specific to this stock.' in sent[0]
+    assert "Plan: stop $10.25 (3.3% below), target $11.30, otherwise out by" in sent[0]
+    assert "A stop is a trigger, not a limit: the loss can be larger." in sent[0]      # owner 2026-11-25: never a cap
+    assert "Past" not in sent[0] and "avg" not in sent[0] and "win rate" not in sent[0]
+    # the card it used to be is kept for the site's report page, whole
+    assert card(db).startswith("[SGT] ✅ LONG IN · BUY ABCD @ $10.60")
+    assert "🛑 stop $10.25 (-3.3%; a trigger, not a cap)" in card(db)
+    assert "\n⏱ Break candle closed 10:14:00 ET (5s ago): buy at market now" in card(db)
+    assert "🎲 Past win rate 37% · base break: avg -0.3%/trade over 255 past trades" in card(db)
     for k in range(29, 80):
         lb.tick(db, feed(DAY), sent.append, now=at(0, 30 * k))
     (t,) = trades(db)
     assert (t["status"], t["reason"], t["est_exit"]) == ("est_closed", "target", pytest.approx(11.3))
-    assert len(sent) == 2 and sent[1].startswith(f"[SGT] 🟢 {bold('LONG OUT')} · {bold('ABCD')} · made")
+    assert len(sent) == 2 and sent[1].startswith(f"[SGT] 🟢 {bold('ABCD long')} closed with an estimated ") and "It reached the target ($11.30)." in sent[1]
 
 
 # ---- the cost cap (owner 2026-11-20, decision A after SVRE; prereg_long_cost_cap_2026-11-20) -------------------------
@@ -222,7 +231,7 @@ def test_the_same_low_priced_stock_is_bought_after_the_open_hour(db):
     sent = []
     assert lb.tick(db, feed(late), sent.append, now=at(54)) == 1          # the fill candle (10:54 ET) has closed
     (t,) = trades(db)
-    assert t["status"] == "open" and t["est_entry"] == pytest.approx(3.18) and len(sent) == 1 and bold("BUY ABCD") in sent[0]
+    assert t["status"] == "open" and t["est_entry"] == pytest.approx(3.18) and len(sent) == 1 and bold("Buy ABCD") in sent[0]
 
 
 # ---- no long while our own short on the stock is open (owner 2026-11-20, JMIA; prereg_long_while_short_2026-11-20) --
@@ -279,7 +288,7 @@ def test_a_long_is_bought_once_our_short_on_the_stock_has_closed(db):
     for k in range(0, 2 * 14 + 1):
         lb.tick(db, feed(DAY), sent.append, now=at(0, 30 * k), arm=arms.append)
     (t,) = trades(db)
-    assert t["status"] == "open" and arms == [] and len(sent) == 1 and bold("BUY ABCD") in sent[0]
+    assert t["status"] == "open" and arms == [] and len(sent) == 1 and bold("Buy ABCD") in sent[0]
 
 
 def test_the_one_minute_setups_are_no_longer_bought_live(db):
@@ -381,7 +390,8 @@ def test_a_base_break_is_bought_when_its_candle_closes_and_needs_no_heads_up_tex
     assert lb.tick(db, feed(DAY), sent.append, now=at(13, 10), arm=arms.append) == 1      # closed 10 s ago
     (t,) = trades(db)
     assert (t["status"], t["est_entry"], t["stop"]) == ("open", 10.6, 10.25) and pd.Timestamp(t["entry_ts"]) == T1 + 13 * pt.BAR
-    assert arms == [] and len(sent) == 1 and "(10s ago): buy at market now" in sent[0]
+    assert arms == [] and len(sent) == 1 and "(10s ago): buy at market now" in card(db)
+    assert "Reference price $10.60: the break candle's close; not a fill." in sent[0]
     with db.tx() as c:
         assert c.execute("SELECT COUNT(*) FROM long_armed").fetchone()[0] == 0
     row = {"id": 1, "symbol": "ABCD", "session": "2026-11-09", "posted_at": POSTED.isoformat()}
@@ -534,8 +544,10 @@ def test_the_entry_text_says_what_the_sources_said_at_the_alert(db):
         c.execute("UPDATE fade_trades SET ctx_news_own=0, ctx_news_earn=0, news_kind='NONE', st_n60=12 WHERE id=?", (fid,))
     sent = []
     assert lb.tick(db, feed(DAY), sent.append, now=at(14)) == 1
-    assert sent[0].endswith("\n\U0001F4F0 At the alert: no news in our feed · StockTwits 12/hr\n"      # the link stays last
-                            "🔗 https://www.tradingview.com/chart/?symbol=ABCD")
+    # 2026-12-08: what the sources said is on the kept card (the site); the text no longer carries source counts
+    assert card(db).endswith("\n\U0001F4F0 At the alert: no news in our feed · StockTwits 12/hr\n"     # the link stays last
+                             "🔗 https://www.tradingview.com/chart/?symbol=ABCD")
+    assert "StockTwits" not in sent[0] and "At the alert" not in sent[0]
     other = alert_row(db, "BARE")
     assert lb.tick(db, feed(DAY), sent.append, now=at(14, 15)) == 1 and other
-    assert "At the alert" not in sent[-1]                        # nothing read: no line, the text still goes out
+    assert "At the alert" not in card(db) and len(sent) == 2     # nothing read: no line, the text still goes out

@@ -30,15 +30,14 @@ from typing import Callable
 
 import pandas as pd
 
-from sgt.fast import calc_v1, est_costs
+from sgt.fast import brief, calc_v1, est_costs
 from sgt.fast.fade_rule import (AVG_LOSS, AVG_WIN, BASE_EV, BASE_N, BASE_WIN, BASE_WIN_CI, ET, HOLD,  # noqa: F401
                                 JUDGE_N, STOP, STOP_RATE, STOPPED_NET, STOPS, VETO, VETO_EXIT)
 from sgt.fast.fade_texts import (CONF, CONF_LABEL, CONF_MAX, EXIT_WHY, FILING_HIST, PLAIN, TOD_HIST, _fmt,  # noqa: F401
                                  _qty, _usd, ask_text, borrow_note, confidence, news_group, out_text, signals_line,
                                  tod_hist)
 from sgt.intraday.calendar import default_calendar
-from sgt.ops import alert_log, approvals
-from sgt.ops.sms_style import italic
+from sgt.ops import alert_log, approvals, chartserver, report_page
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -733,14 +732,25 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
             entry_rule=ENTRY_RULE, est_last_print_at=_print_at(saw, px), **when):
         out = _exit_at(r["session"], now)[0].astimezone(ET)
         if r["reason"] == VETO:
-            _veto_text(db, send, r, px, now, out, context)
+            _veto_text(db, send, r, px, now, out, context, print_age_s=_age_s(now, when.get("est_print_at")))
             return
         ctx = _context(db, r, context)
-        with db.tx() as c:                            # the beta stamped by the F7 check, for the text (2026-11-10)
-            ctx = {**ctx, "beta": c.execute("SELECT beta FROM fade_trades WHERE id=?", (r["id"],)).fetchone()[0]}
-        how = " " + italic("(auto: no reply in time)") if r["reason"] == "auto" else ""
-        send("[SGT] " + ask_text(r["symbol"], r["alert_type"], px, entry_notional(db), ctx, borrow_note(r), record(db),
-                                 out_at=out, at=now, forward=forward_alarm(db)) + how)
+        with db.tx() as c:                            # the beta stamped by the F7 check, for the card (2026-11-10)
+            full = {**ctx, "beta": c.execute("SELECT beta FROM fade_trades WHERE id=?", (r["id"],)).fetchone()[0]}
+        # 2026-12-08 (owner: a text readable in ten seconds): the short entry text of ``sgt.fast.brief``. The full
+        # card (``ask_text``) is no longer texted: it is kept for the site's report page.
+        def card() -> str:
+            return ask_text(r["symbol"], r["alert_type"], px, entry_notional(db), full, borrow_note(r), record(db),
+                            out_at=out, at=now, forward=forward_alarm(db))
+
+        report_page.keep_card(db, "short", r["id"], r["symbol"], card)
+        auto = r["reason"] == "auto"
+        send("[SGT] " + brief.safe(
+            lambda: brief.short_entry(
+                r["symbol"], r["alert_type"], px, entry_notional(db), out, chg_day=ctx.get("chg_day"),
+                warnings=brief.short_warnings(dict(r), ctx, _age_s(now, when.get("est_print_at"))),
+                link=chartserver.link(), auto=auto),
+            lambda: card() + (" (auto: no reply in time)" if auto else ""), f"short entry {r['symbol']}"))
 
 
 def _not_first(db: OpsStore, r, start: datetime, now: datetime) -> bool:
@@ -803,7 +813,7 @@ def _context(db: OpsStore, r, context) -> dict:
         ctx = context(r["symbol"]) or {}
     except Exception:  # noqa: BLE001 - context is informational; the text still goes out
         log.warning("context %s failed", r["symbol"])
-        ctx = {}
+        ctx = {"context_failed": True}                # 2026-12-08: the entry text says the news check failed
     n = ctx.get("news")
     cols = {"conf": confidence(r["alert_type"], ctx, datetime.fromisoformat(r["posted_at"]))[0]}   # v2, A2
     if n:
@@ -831,13 +841,35 @@ def _context(db: OpsStore, r, context) -> dict:
     return ctx
 
 
-def _veto_text(db: OpsStore, send, r, px: float, now: datetime, out: datetime, context) -> None:
-    """F5 entry text: the full trade card + "NO <code> = exit now" (approval kind 'fadeexit', open until the exit)."""
+def _age_s(now: datetime, at: object) -> float | None:
+    """Seconds between ``now`` and a print time on record; None when there is none or it is not a zoned time."""
+    try:
+        t = datetime.fromisoformat(str(at))
+        return (now - t).total_seconds() if t.tzinfo else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _veto_text(db: OpsStore, send, r, px: float, now: datetime, out: datetime, context,
+               print_age_s: float | None = None) -> None:
+    """F5 entry text + "reply NO <code>" (approval kind 'fadeexit', open until the exit).
+
+    2026-12-08 (owner: "I should understand each message in approximately ten seconds"): the text is the short entry
+    of ``sgt.fast.brief``. The full card (``ask_text``: past figures by news group, filings, social counts, chart
+    read, tested payoff, live record, borrow) is still built and stored as the approval's ``summary``, where the
+    site's report page shows it; it is no longer texted. Nothing about the trade changes."""
     ctx = _context(db, r, context)
     body = ask_text(r["symbol"], r["alert_type"], px, entry_notional(db), ctx, borrow_note(r), record(db), out_at=out,
                     at=now, forward=forward_alarm(db))
+    try:
+        short = brief.short_entry(r["symbol"], r["alert_type"], px, entry_notional(db), out, chg_day=ctx.get("chg_day"),
+                                  warnings=brief.short_warnings(dict(r), ctx, print_age_s), link=chartserver.link())
+    except Exception:  # noqa: BLE001 - logged; the full card is texted instead (text=None), the entry never untexted
+        log.exception("short entry text for %s could not be built: the full card is sent", r["symbol"])
+        short = None
+    report_page.keep_card(db, "short", r["id"], r["symbol"], lambda: body)
     approvals.request(db, send, strategy=f"fade:{r['id']}", kind="fadeexit", period=r["session"], summary=body,
-                      payload={"fade_id": r["id"], "symbol": r["symbol"]}, expires_at=out, now=now)
+                      payload={"fade_id": r["id"], "symbol": r["symbol"]}, expires_at=out, now=now, text=short)
 
 
 def _vetoed(db: OpsStore, rid: int) -> bool:
@@ -952,8 +984,17 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
         v = nav(db)
         usd = g * (r["weight"] or WEIGHT) * v
         day = day_est_parts(db, r["session"])           # 2026-12-07: closed and still-open apart, each with its count
-        send(out_text(r, entry, exit_px, why, usd, day["closed"][1] * v, day["closed"][0], cost=cost, src=source,
-                      open_day=(day["open"][0], day["open"][1] * v)))
+        # 2026-12-08: the short exit text (``sgt.fast.brief``); ``out_text`` is the earlier, longer card
+        send(brief.safe(
+            lambda: brief.exit_text(
+                "short", r["symbol"], usd=usd, pct=g, cost=cost, entry=entry, exit_px=exit_px, why=why,
+                stop=entry * (1 + STOP), age_s=source.get("exit_src_age_s"),
+                observed=source.get("exit_src_note") == AT_OBSERVED, carried=not fresh,
+                day=brief.day_words("shorts", day["closed"][0], day["closed"][1] * v, day["open"][0],
+                                    day["open"][1] * v), link=chartserver.link()),
+            lambda: out_text(r, entry, exit_px, why, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
+                             src=source, open_day=(day["open"][0], day["open"][1] * v)),
+            f"short exit {r['symbol']}"))
 
 
 def _company_news(db: OpsStore, r, flags: dict | None) -> bool:

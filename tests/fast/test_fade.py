@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import fade_live as fl  # noqa: E402
 import telegram_alert_test as tat  # noqa: E402
 from alert_fade_test import LOCATE  # noqa: E402
+from tests.fast.kept import card
 from sgt.fast import est_costs, fade  # noqa: E402
 from sgt.ops.sms_style import bold, italic  # noqa: E402
 from sgt.intraday.calendar import default_calendar  # noqa: E402
@@ -92,9 +93,13 @@ def test_live_estimates_entry_stop_and_time_exit(db):
     px = {"UP": 10.0, "DN": 10.0, "BIG": 75.0}
     fade.monitor(db, out, px.get, now=T10 + timedelta(seconds=20))
     assert [r["status"] for r in rows(db)] == ["open", "open", "filtered"]
-    assert out[0].startswith(f"[SGT] ✅ {bold('FADE IN')} · {bold('SHORT UP')} @ {bold('$10.00')}\n"
-                             "💬 Paper short reference $10.00: $5,000 of UP; we make money if it falls")             # 5% of $100k
-    assert "🛑 stop $12.00" in out[0] and "⏰ out 11:00 ET" in out[0]
+    # 2026-12-08: the text is the short entry; the card it used to be is kept for the site (5% of $100k)
+    assert out[0].startswith(f"[SGT] 🔻 {bold('Short UP')}, about $5,000 (paper)\n"
+                             "Reference price $10.00.\nWhy: the alert channel flagged a volume spike.")
+    assert "Plan: stop near $12.00 (20% against us), otherwise out by 11:00 ET. A stop is a trigger, not a limit" in out[0]
+    assert card(db, 0).startswith("✅ FADE IN · SHORT UP @ $10.00\n"
+                                  "💬 Paper short reference $10.00: $5,000 of UP; we make money if it falls")
+    assert "🛑 stop $12.00" in card(db, 0) and "⏰ out 11:00 ET" in card(db, 0)
     px.update(UP=12.5, DN=9.0)
     fade.monitor(db, out, px.get, now=T10 + timedelta(minutes=30))
     up, dn = rows(db)[:2]
@@ -107,25 +112,28 @@ def test_live_estimates_entry_stop_and_time_exit(db):
     # 1.27% (round-trip spread 0.77% + 0.5% locate): +10.0% reads +8.7%, -25.0% reads -26.3%, the day -$877 not -$750.
     c = est_costs.cost("short", "DN", dn["est_entry_at"], 10.0)
     assert c == pytest.approx(0.0127, abs=5e-5)
-    assert out[-1] == (f"[SGT] 🟢 {bold('FADE OUT')} · {bold('DN')} · made {bold('+$436 (+8.7%)')}\n"
-                       "Paper short reference $10.00 → estimated cover $9.00 · ⏰ 60 minutes up\n"
-                       "💡 Why: price fell 10.0% while we were short\n"
-                       f"📅 Today: 2 closed trades, {bold('-$877')}\n"
-                       "📈 https://www.tradingview.com/chart/?symbol=DN\n"
-                       + italic("Estimate after about 1.3% costs (spread + locate); official numbers in the midnight "
-                                "summary."))
-    assert out[-2].startswith(f"[SGT] 🛑 {bold('FADE OUT')} · {bold('UP')} · lost {bold('-$1,314 (-26.3%)')}\n"
-                              "Paper short reference $10.00 → estimated cover $12.50 · 🛑 stop triggered: price rose 20% over our short\n")
-    # owner 2026-11-25: a stop is a trigger, not a cap. The loss in its parts: to the stop, beyond it, costs
-    assert ("🛑 Stop $12.00 triggered: intended price risk -20.0%. A stop is a trigger, not a cap.\n"
-            "    Estimated cover $12.50: 5.0 points beyond the stop · about 1.3 points of costs\n") in out[-2]
-    assert "capped" not in out[-2] and "Stop $" not in out[-1]                  # a timer exit carries no stop lines
+    # 2026-12-08 (owner: a text read in ten seconds): the exit text, whole. No quote came at the exit, the test's
+    # reader gives no print time: both are said, as what they are
+    assert out[-1] == (f"[SGT] 🟢 {bold('DN short')} closed with an estimated {bold('$436 gain')} (8.7% after costs).\n"
+                       "It reached its 60-minute time limit. The price went from $10.00 to $9.00.\n"
+                       "No new price was read at the exit, so the estimate uses the last price our feed had seen, "
+                       "$9.00; an actual broker fill could differ.\n"
+                       "⚠️ The time of that price is not on record, so its age is unknown.\n"
+                       "Today's shorts so far: 2 closed, -$877.\n"
+                       "Final figures come in tonight's report.")
+    # owner 2026-11-25: a stop is a trigger, not a cap. The loss in its parts: to the stop (20), past it (5), costs
+    assert out[-2].split("\n")[:3] == [
+        f"[SGT] 🛑 {bold('UP short')} closed with an estimated {bold('$1,314 loss')} (26.3% after costs).",
+        "The price rose through our stop ($12.00).",
+        "The exit estimate is $12.50, 5.0 points worse than the stop. A stop is a trigger, not a limit; an actual "
+        "broker fill could differ."]
+    assert "capped" not in out[-2] and "stop" not in out[-1].lower()            # a timer exit carries no stop lines
     assert fade.day_est_pnl(db, DAY.isoformat()) == pytest.approx(0.05 * (-0.25 + 0.10 - 2 * c))
     # 2026-12-07 (CHGA / STAK): the day line names each population beside its own dollars. When UP stopped out, DN was
     # still open: the old line said "1 trades, -$1,378", a closed count beside closed + open dollars, and the
     # next text's total did not follow from it. Now: the closed trade, then the open one at its last print, apart.
     # (DN's mark at that moment is still its $10.00 entry, read before this look reached it: its estimated costs, -$64)
-    assert f"📅 Today: 1 closed trade, {bold('-$1,314')} · 1 still open, -$64 at its last print\n" in out[-2]
+    assert "Today's shorts so far: 1 closed, -$1,314; 1 still open (-$64 at its last print).\n" in out[-2]
     assert "still open" not in out[-1]                                          # nothing open: nothing said
     parts = fade.day_est_parts(db, DAY.isoformat())
     assert parts["open"] == (0, 0.0) and parts["closed"][0] == 2
@@ -299,7 +307,8 @@ def test_per_trade_approval_enters_and_is_scored_from_the_real_entry_time(db, as
     fade.monitor(db, out, lambda s: 10.5, now=T10 + timedelta(minutes=2, seconds=10))
     r = rows(db)[0]
     assert r["status"] == "open" and r["reason"] == "approved" and r["est_entry"] == 10.5
-    assert out[-1].startswith(f"[SGT] ✅ {bold('FADE IN')} · {bold('SHORT APR')} @ {bold('$10.50')}")
+    assert out[-1].startswith(f"[SGT] 🔻 {bold('Short APR')}, about $5,000 (paper)\nReference price $10.50.")
+    assert card(db).startswith("✅ FADE IN · SHORT APR @ $10.50")
     assert ap.get(db, row["id"])["status"] == "executed"
     fade.monitor(db, out, lambda s: 9.0, now=T10 + timedelta(minutes=63))
     d = fade.due(db, T10 + timedelta(hours=3))
@@ -357,12 +366,12 @@ def test_late_entry_exits_at_the_close_like_the_research_window(db):
     fade.on_alert(db, alert("EOD", at=t - timedelta(seconds=10)), now=t)
     out = Outbox()
     fade.monitor(db, out, lambda s: 10.0, now=t + timedelta(seconds=20))
-    assert "out 16:00 ET" in out[-1]
+    assert "otherwise out by 16:00 ET" in out[-1] and "out 16:00 ET" in card(db)
     fade.monitor(db, out, lambda s: 9.5, now=t + timedelta(minutes=29))
     assert rows(db)[0]["status"] == "open"
     fade.monitor(db, out, lambda s: 9.5, now=t + timedelta(minutes=30, seconds=5))
     r = rows(db)[0]
-    assert r["status"] == "est_closed" and r["reason"] == "close" and "🔔 market close" in out[-1]
+    assert r["status"] == "est_closed" and r["reason"] == "close" and "The market closed, so the position was closed." in out[-1]
     friday = datetime(2026, 11, 27, 12, 30, tzinfo=ET)                     # early close 13:00 on Black Friday
     assert fade._exit_at("2026-11-27", friday) == (datetime(2026, 11, 27, 13, 0, tzinfo=ET), "close")
 
@@ -486,7 +495,7 @@ def test_iex_context_computes_moves_and_tolerates_bad_payloads(monkeypatch):
 
 
 def exit_code(text: str) -> str:
-    return re.search(r"NO (\d{2}) = exit now", text).group(1)
+    return re.search(r"To exit early, reply NO (\d{2})\.", text).group(1)
 
 
 def test_unarmed_alert_enters_at_the_tested_time_and_texts_the_trade_with_an_exit_code(db):
@@ -499,9 +508,34 @@ def test_unarmed_alert_enters_at_the_tested_time_and_texts_the_trade_with_an_exi
                  context=lambda s: {"chg_day": 0.5})
     r = rows(db)[0]
     assert r["status"] == "open" and r["reason"] == fade.VETO and r["est_entry"] == 10.0
-    assert len(out) == 1 and out[0].startswith(f"[SGT] ✅ {bold('FADE IN')} · {bold('SHORT VTO')} @ {bold('$10.00')}")
-    assert "up 50% today" in out[0] and "⏰ out 11:00" in out[0] and out[0].endswith(f"👉 NO {exit_code(out[0])} = exit now")
+    # 2026-12-08: the short entry text, with what to do (nothing) and how to exit; the full card is kept
+    assert len(out) == 1 and out[0].startswith(f"[SGT] 🔻 {bold('Short VTO')}, about $5,000 (paper)\nReference price $10.00.")
+    assert "The stock is up 50% today." in out[0] and "otherwise out by 11:00 ET" in out[0]
+    assert out[0].endswith(f"Nothing to do. To exit early, reply NO {exit_code(out[0])}.")
+    assert "no reason specific to this stock" in out[0] and "Past" not in out[0] and "win" not in out[0].lower()
+    assert card(db).startswith("✅ FADE IN · SHORT VTO @ $10.00") and "up 50% today" in card(db)
+    assert ap.pending(db)[0]["summary"].startswith(f"✅ {bold('FADE IN')}")          # the approval row keeps the card too
     assert fade.due(db, T10 + timedelta(hours=3)).entry_after.isna().all()   # scored at the tested timing
+
+
+def test_a_fault_in_the_short_wording_never_leaves_a_trade_without_its_text(db, monkeypatch, caplog):
+    # 2026-12-08: if the short text cannot be built, the earlier full card goes out (logged); the trade is unchanged
+    from sgt.fast import brief
+
+    def broken(*a, **k):
+        raise RuntimeError("wording fault")
+
+    monkeypatch.setattr(brief, "short_entry", broken)
+    monkeypatch.setattr(brief, "exit_text", broken)
+    out = Outbox()
+    fade.on_alert(db, alert("VTO"), now=T10)
+    fade.monitor(db, out, lambda s: 10.0, now=T10 + timedelta(seconds=12))
+    assert rows(db)[0]["status"] == "open"
+    assert len(out) == 1 and out[0].startswith(f"[SGT] ✅ {bold('FADE IN')}") and "reply NO " in out[0]
+    fade.monitor(db, out, lambda s: 9.0, now=T10 + timedelta(minutes=61))
+    assert rows(db)[0]["status"] == "est_closed" and len(out) == 2 and "VTO" in out[1] and "$9" in out[1]
+    assert "the full card is sent" in caplog.text and "the earlier card is sent" in caplog.text
+    assert brief.safe(lambda: "short", lambda: "long", "x") == "short"
 
 
 def test_no_exits_at_the_next_quote_and_late_codes_say_closed(db):
@@ -519,8 +553,8 @@ def test_no_exits_at_the_next_quote_and_late_codes_say_closed(db):
     got = {r["symbol"]: r for r in rows(db)}
     assert got["NOX"]["status"] == "est_closed" and got["NOX"]["reason"] == fade.VETO_EXIT
     assert got["KEEP"]["status"] == "open"
-    assert out[-1].startswith(f"[SGT] 🟢 {bold('FADE OUT')} · {bold('NOX')} · made")
-    assert "estimated cover $9.50 · 👋 you texted NO" in out[-1]
+    assert out[-1].startswith(f"[SGT] 🟢 {bold('NOX short')} closed with an estimated ")
+    assert "You texted NO, so it was closed. The price went from $10.00 to $9.50." in out[-1]
     fade.monitor(db, out, lambda s: 9.5, now=T10 + timedelta(minutes=61))
     assert {r["symbol"]: r["reason"] for r in rows(db)}["KEEP"] == "60 min"
     assert ap.answer(db, ap.Command("NO", keep), "SM3", now=T10 + timedelta(minutes=62))[0] == \

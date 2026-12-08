@@ -591,9 +591,12 @@ def market_day(day: date) -> tuple[bool | None, str]:
 
 
 def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[str],
-          broker: str | None, research: list[str], marks: dict | None = None) -> str:
+          broker: str | None, research: list[str], marks: dict | None = None, facts: dict | None = None) -> str:
     """``marks``: a dict of the caller's; it receives what the job stores AFTER the report was sent (the revision
-    block's watermark, so a late settle is listed by exactly one report)."""
+    block's watermark, so a late settle is listed by exactly one report).
+    ``facts`` (2026-12-08): a dict of the caller's; it receives the figures of the head of this report (total, dollars
+    by group, the "needs you" lines, the setup line, the revision block, the broker line), so the short text sent
+    (``sgt.ops.day_brief.night``) says the same numbers and never adds them up a second time."""
     day = now_et.date()
     books, by_group = _safe(model_books, "books: unavailable", db, day)
     fl, fade_usd = _safe(fade_today, "fade: today unavailable", db, day)
@@ -688,6 +691,9 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     except Exception:  # noqa: BLE001 - a reporting block: its failure is said, never silent, and stops nothing else
         logging.getLogger(__name__).exception("revision block failed")
         revised = ["revisions (live estimate against settled): unavailable"]
+    if facts is not None:
+        facts.update(total=total, groups=dict(groups), aside=dict(aside), needs=list(needs), setup=setup,
+                     revised=list(revised), open_day=open_day, closed_words=closed_words, broker=broker)
     lines += ["", f"\U0001F4B5 {bold('TODAY')}"] + longs + fl + revised + sc + books + recovered
     lines += ["", f"\U0001F4C8 {bold('RECORD')}"]
     try:

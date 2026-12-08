@@ -512,7 +512,8 @@ def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
     marks: dict = {}
-    text = digest.build(db, now, fills=fills, problems=problems, broker=broker_line(), marks=marks,
+    facts: dict = {}
+    text = digest.build(db, now, fills=fills, problems=problems, broker=broker_line(), marks=marks, facts=facts,
                         research=[digest.megacap_research(), digest.challenger_research(),
                                   digest.challenger_research(Path("reports/fade_exits")),
                                   digest.challenger_research(Path("reports/fade_hold")),
@@ -521,9 +522,22 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/learning")),
                                   options_line(now.date()), coverage_line(db, now.date()),
                                   trial_line(now.date())])
+    # 2026-12-08 (owner: "the current texts are overwhelming"): the full report above goes to the site's report page,
+    # word for word; what is texted is the short form built from the same figures (sgt.ops.day_brief). If the short
+    # form cannot be built the full report is texted as before: a night without a report is never the outcome.
+    from sgt.ops import chartserver, day_brief, report_page
+
+    page_ok = report_page.update(db, "night", text, now)
+    seen = None
+    try:
+        short, seen = day_brief.night(db, now, facts, link=chartserver.link(), seen=day_brief.load_seen(db),
+                                      report_ok=page_ok)
+    except Exception:  # noqa: BLE001 - logged; the full report goes out instead
+        log.exception("short nightly text failed: the full report is texted")
+        short = text
     sms = Sms()
     try:
-        for part in digest.parts(text):             # 2026-11-09: one SMS cut the digest at SMS_MAX characters
+        for part in digest.parts(short):            # 2026-11-09: one SMS cut the digest at SMS_MAX characters
             sms.send(part)
     finally:
         sms.close()
@@ -532,7 +546,12 @@ def cmd_digest(db: OpsStore) -> int:
     # 2026-11-24: only after the report went out. A report that failed to send stores nothing, so the next one still
     # lists every late settle; a second run of tonight's report shows the same block and moves the mark forward only.
     revisions.mark(db, now.date(), marks.get(revisions.WATERMARK))
+    if seen is not None:                            # likewise: which "needs you" lines the owner has now been sent
+        day_brief.store_seen(db, seen)
     print(text)
+    if short is not text:
+        print("--- texted (short form) ---")
+        print(short)
     return 0
 
 
@@ -543,14 +562,28 @@ def cmd_summary(db: OpsStore) -> int:
         print(f"summary {day}: already sent")
         return 0
     text = summary.build(db, day)
+    # 2026-12-08: the full summary goes to the site's report page; the short form is texted (same figures). The full
+    # one is texted, as before, if the short form cannot be built.
+    from sgt.ops import chartserver, day_brief, report_page
+
+    link = chartserver.link()
+    page_ok = report_page.update(db, "midnight", report_page.without_link(text, link), datetime.now(ET))
+    try:
+        short = day_brief.midnight(db, day, link=link, report_ok=page_ok)
+    except Exception:  # noqa: BLE001 - logged; the full summary goes out instead
+        log.exception("short midnight text failed: the full summary is texted")
+        short = text
     sms = Sms()
     try:
-        for part in digest.parts(text):             # 2026-11-27: split like the digest; no line of it is dropped
+        for part in digest.parts(short):            # 2026-11-27: split like the digest; no line of it is dropped
             sms.send(part)
     finally:
         sms.close()
     mark_done(db, f"summary:{day}")
     print(text)
+    if short is not text:
+        print("--- texted (short form) ---")
+        print(short)
     return 0
 
 

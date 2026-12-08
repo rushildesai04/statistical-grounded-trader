@@ -14,6 +14,7 @@ import json
 import pandas as pd
 import pytest
 
+from tests.fast.kept import card
 from sgt.fast import calc_v1, exec_book, fade, fade_rule, long_book as lb
 from sgt.ops.sms_style import bold
 from sgt.ops.store import OpsStore
@@ -84,8 +85,11 @@ def test_the_quote_estimate_sits_beside_the_registered_reference_and_moves_nothi
     assert (ref["venue"], ref["venue_ask"], ref["venue_bid"]) == ("IEX (one exchange)", 10.90, 10.40)
     assert ref["venue_ask_vs_booked"] == round(10.90 / 10.55 - 1, 5) and ref["last_px"] == 10.61
     assert not {k for k in ("est_entry", "entry", "trigger", "stop", "target") if k in ref}
-    assert f"{bold('BUY ABCD')} @ {bold('$10.55')}" in sent[0]
-    assert "IEX offer $10.90" in sent[0] and "not a fill" in sent[0] and "A reference price, not a fill" in sent[0]
+    assert "BUY ABCD @ $10.55" in card(db, 0)
+    assert "IEX offer $10.90" in card(db, 0) and "A reference price, not a fill" in card(db, 0)
+    # 2026-12-08: the text names the reference for what it is, and says when one exchange's offer was far from it
+    assert bold("Buy ABCD") in sent[0] and "Reference price $10.55: " in sent[0] and "; not a fill." in sent[0]
+    assert "⚠️ The one exchange we can see was offering $10.90, 3.3% above the reference price." in sent[0]
     # both quote readers were asked once, and only after the long was on the book
     assert [c for c in w.calls if c[0] != "print"] == [("last", "ABCD", 1), ("quote", "ABCD", 1)]
 
@@ -114,7 +118,8 @@ def test_no_entry_and_no_exit_is_dated_before_the_bot_could_have_acted_on_it(db)
     # the entry is the registered candle reference, older than the booking: recorded as that, with its age, not hidden
     ref = json.loads(t["entry_ref"])
     assert (ref["age_s"], ref["age_from"]) == (60.0, "the start of the fill candle")
-    assert "that candle began 60 s before the booking" in sent[0]
+    assert "that candle began 60 s before the booking" in card(db, 0)
+    assert "Reference price $10.55: the buy-stop trigger, filled inside a free-feed candle; not a fill." in sent[0]
     # the look makes no entry and never closes at a print from before the booking, however far under the stop
     w.print = {"px": 9.0, "at": (BOOKED - pd.Timedelta(seconds=30)).isoformat()}
     w.tick(sent, at(3, 15))
@@ -142,7 +147,8 @@ def test_one_close_one_exit_text_whatever_the_candles_and_the_prints_do_afterwar
     assert {k: t[k] for k in ("status", "reason", "est_exit", "est_exit_at", "stop_seen")} == \
            {k: first[k] for k in ("status", "reason", "est_exit", "est_exit_at", "stop_seen")}
     assert (t["status"], t["reason"], t["est_exit"]) == ("est_closed", "stop", 10.15)
-    assert [bold("LONG IN") in m for m in sent] == [True, False] and bold("LONG OUT") in sent[1] and len(sent) == 2
+    assert [bold("Buy ABCD") in m for m in sent] == [True, False] and len(sent) == 2
+    assert sent[1].startswith(f"[SGT] 🛑 {bold('ABCD long')} closed with an estimated ")
     closes = [d for d in decisions(db) if d["state_to"] == "est_closed"]
     assert len(closes) == 1 and closes[0]["state_from"] == "open" and lb.STOP_LOOK_VERSION in closes[0]["facts"]
     looks = sum(c[0] == "print" for c in w.calls)

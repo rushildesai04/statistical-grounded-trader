@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.fast.kept import card
 from sgt.fast import fade
 from sgt.ops import approvals as ap
 from sgt.ops.store import OpsStore
@@ -161,9 +162,10 @@ def test_auto_entry_after_an_unanswered_ask_is_gated_too(db, monkeypatch):
 def test_short_text_shows_the_beta_split(db):
     """Owner 2026-11-10: the confidence must mean something; the stock's beta and past shorts at that beta are shown."""
     sent, _ = run(db, 1.2)
-    assert "📐 β 1.2 · past no-news shorts at β <1.5: win 61%, avg +3.1% (662)" in sent[0]
-    from sgt.ops.sms_style import italic
-    assert italic("(split of past data, not a tested rule)") in sent[0]
+    # 2026-12-08: a past split is not a forecast for this trade, so it is on the kept card and not in the text
+    assert "📐 β 1.2 · past no-news shorts at β <1.5: win 61%, avg +3.1% (662)" in card(db)
+    assert "(split of past data, not a tested rule)" in card(db)
+    assert "β" not in sent[0] and "win" not in sent[0].lower()
 
 
 def test_beta_line_buckets_and_unknown():

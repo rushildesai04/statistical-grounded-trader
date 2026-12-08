@@ -212,3 +212,34 @@ is off and does not start. The nightly check creates it on a confirmed breach; n
 Removing it is the owner's decision to put the recorder back on, and takes effect at the next deploy. To switch the
 recorder off by hand: `fly ssh console -a sgt-runner -C "touch /data/sgt/reports/feed_shadow/OFF"` (no restart;
 nothing else is touched).
+
+## The texts the owner receives (format of 2026-12-08)
+
+Owner, 2026-12-08: "I should understand each message in approximately ten seconds." Every text answers: what happened,
+which stock or book, what was gained or lost, what matters next, is anything needed. The detail that used to be in the
+texts is on the site, word for word.
+
+| Text | Built by | Carries | No longer carries (where it is now) |
+|---|---|---|---|
+| Entry (short, long) | `sgt.fast.brief.short_entry` / `long_entry` | stock, direction, about how many dollars, reference price and what it is, the recorded reason (a generic rule, said so), stop and time exit, material warnings, link | past win rates, tested payoff, beta split, filings history, social counts, chart reads, live record (the entry card, kept by `report_page.keep_card`: site, report page) |
+| Exit | `sgt.fast.brief.exit_text` | estimated dollars and percent, why it closed, how the price is known, a warning when the price is old or untimed, the day so far, link | the stop arithmetic in parts, chart links |
+| Stop found afterwards | `brief.exit_text(late=...)` | "reconstructed result", when the official tape crossed, how late it was booked, that the price is the rule's, what our feed last showed | (nothing dropped) |
+| Correction | `sgt.fast.brief.correction` | the new result against the texted one, why, that the price is the rule's | |
+| Nightly (20:50 ET) | `sgt.ops.day_brief.night` | result and record type, dollars by trading book, what is open, what needs the owner, broker paper line, link to the full report | RECORD, RESEARCH, every diagnostic line (`digest.build` in full: site, report page) |
+| Midnight (00:05 ET) | `sgt.ops.day_brief.midnight` | final dollars by book, changes at the settle, the feed recorder's answer, link | the recorder's full check (`summary.build` in full: site, report page) |
+
+Rules that hold for every text: a paper price is a reference or an estimate, never a fill; a result booked afterwards
+is a "reconstructed result", never "closed at"; a stop is a trigger, never a limit on the loss; a past average is
+never shown as a forecast; the reason given is the recorded one.
+
+"Needs you" lines in the nightly text: a line that is the same as on an earlier night is named on one "Still open,
+unchanged since last texted" line instead of being repeated. It is texted in full again when its wording changes, every 7 days while
+it stays, and every night when it is a failure that is not resolved (a failed job, a text not delivered, PAUSED, the
+listener down, a waiting approval, a position not closed). Limit: a line whose only change is a number is treated as
+unchanged until its repeat day; the report page has every line in full every night.
+
+Fail-safe: if the short nightly or midnight text cannot be built, the job texts the full report as before. If the
+report page cannot be rebuilt, the text says so in place of the link.
+
+The report page is `/<token>/report` (`sgt.ops.report_page`, served by `sgt.ops.chartserver` like the other three
+pages: same secret path, same headers, GET and HEAD only). It is rebuilt by the nightly and the midnight job.

@@ -24,11 +24,11 @@ from typing import Callable
 
 import pandas as pd
 
-from sgt.fast import calc_v1, est_costs, fade, long_quote, long_shadow, news
+from sgt.fast import brief, calc_v1, est_costs, fade, long_quote, long_shadow, news
 from sgt.fast import patterns as pt
 from sgt.fast.fade_texts import live_note, stop_lines
 from sgt.fast.fade import ET
-from sgt.ops import approvals, chartserver
+from sgt.ops import approvals, chartserver, report_page
 from sgt.ops.sms_style import bold, italic
 from sgt.ops.store import OpsStore, iso, utcnow
 
@@ -603,7 +603,7 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                 # delay the text by its timeout at most and never the booking; kept on the row and said in the text.
                 # Everything about the reference is inside one guard: the long is booked, so whatever goes wrong
                 # here (a malformed time from the feed, a write that fails) the entry text must still go out.
-                ref_line = ""
+                ref, ref_line = None, ""
                 try:
                     ref = entry_reference(s, t, now, bool(now_line), last_trade, row["symbol"], venue_quote,
                                           _shares(db, row["id"], t.entry))
@@ -613,8 +613,16 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                                   (_ref_json(ref), row["id"]))
                 except Exception:  # noqa: BLE001 - a label on the record; the trade and its text stand without it
                     log.exception("entry reference of long for alert %s not recorded", row["id"])
-                send(entry_text(db, row["symbol"], s, t, now_line + ref_line + matrix_line(raw, now)
-                                + context_line(db, row["id"])))
+                    ref, ref_line = None, ""           # 2026-12-08: not on the row, so the text says "not recorded"
+                # 2026-12-08 (owner: a text read in ten seconds): the full card is kept for the site's report page,
+                # the short one is texted. Keeping the card is inside its own guard; the text goes out either way.
+                def card(row=row, s=s, t=t, extra=now_line + ref_line) -> str:
+                    return entry_text(db, row["symbol"], s, t, extra + matrix_line(raw, now)
+                                      + context_line(db, row["id"]))
+
+                report_page.keep_card(db, "long", row["id"], row["symbol"], card)
+                send(brief.safe(lambda: entry_brief(db, row["symbol"], s, t, ref), card,  # noqa: B023 - called here
+                                f"long entry {row['symbol']}"))
         except Exception:  # noqa: BLE001 - one alert failing never stops the book; logged with its id
             log.exception("long candidate %s failed", row["id"])
     if opened:                                 # a long opened in this pass gets its first exit check in it, as before
@@ -857,7 +865,8 @@ def _advance(db: OpsStore, bars: LiveBars, send, now: datetime, stop_print=None)
             if seen is not None:
                 cols["stop_seen"] = json.dumps(seen)
             if _set(db, r["id"], "open", **cols):
-                send(exit_text(db, r, t, seen))
+                send(brief.safe(lambda: exit_brief(db, r, t, seen), lambda: exit_text(db, r, t, seen),  # noqa: B023
+                                f"long exit {r['symbol']}"))
         except Exception:  # noqa: BLE001 - one trade failing never stops the book; logged with its id
             log.exception("long trade %s failed", r["id"])
 
@@ -1216,6 +1225,35 @@ def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str =
                                                                            if n < PROOF_N else ""))
     chart = news.chart_url(symbol)
     return "\n".join(lines) + extra + (f"\n🔗 {chart}" if chart else "")
+
+
+def entry_brief(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, ref: dict | None) -> str:
+    """The long's entry as it is TEXTED since 2026-12-08 (``sgt.fast.brief``); the same size, levels and exit time as
+    ``entry_text``, which stays the stored card."""
+    v = nav(db)
+    usd = weight(db, s, t, v) * v
+    out = min(t.entry_ts + pt.HOLD, pd.Timestamp(default_close(t.entry_ts.tz_convert(ET).date().isoformat())))
+    return brief.long_entry(symbol, NAMES.get(s.kind, s.kind), t.entry, usd, s.stop, target(s, t), out.to_pydatetime(),
+                            test_size=full_weight(db, s, t, v) * v - usd > 0.5, warnings=brief.long_warnings(ref),
+                            link=chartserver.link(), basis=str((ref or {}).get("basis") or ""))
+
+
+def exit_brief(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late: dict | None = None) -> str:
+    """The long's exit as it is TEXTED since 2026-12-08: the same result as ``exit_text`` (same cost, weight and book
+    value). ``late``: booked afterwards by the official-tape check (``brief.exit_text``)."""
+    r = dict(r)
+    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), t.entry) or 0.0
+    net = t.gross - cost
+    usd = (r["weight"] or fade.WEIGHT) * nav(db) * net
+    session = r.get("session")
+    n_day, day_usd = _day(db, session) if session else (0, 0.0)
+    # ``seen`` (a stop seen on a print between candles) stays on the row and on the site; the text words every stop
+    # the same way: a trigger, an estimate, not a fill.
+    return brief.exit_text(
+        "long", r["symbol"], usd=usd, pct=net, cost=cost, entry=t.entry, exit_px=t.exit, why=t.reason,
+        stop=float(r["stop"]) if r.get("stop") else None, target=float(r["target"]) if r.get("target") else None,
+        observed=None, source="our live feed's candles", late=late,
+        day=brief.day_words("longs", n_day, day_usd) if n_day else "", link=chartserver.link())
 
 
 def seen_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade) -> str:

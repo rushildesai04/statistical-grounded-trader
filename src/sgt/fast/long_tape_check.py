@@ -23,10 +23,11 @@ from datetime import datetime
 
 import pandas as pd
 
-from sgt.fast import est_costs, fade
+from sgt.fast import brief, est_costs, fade
 from sgt.fast import patterns as pt
 from sgt.fast.fade import ET
 from sgt.fast.tape_check import BASIS, DELAY, LATE, RECHECK, Bars
+from sgt.ops import chartserver
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -97,11 +98,24 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                       position_state="open -> closed at decided_at" if was_open else "unchanged (already closed live)")
             if was_open:
                 t = pt.Trade(r["kind"], "long", pd.Timestamp(started), entry, pd.Timestamp(at), px, "stop", px / entry - 1)
-                send(long_book.exit_text(db, r, t, late=True)        # 2026-12-07: a booked price, not worded as a sale
-                     + f"\nSeen late: the stop traded at {at.astimezone(ET):%H:%M} ET on the official tape; the free "
-                       "live feed did not show it.")
+                # 2026-12-07: a booked price, not worded as a sale. 2026-12-08: the short wording of sgt.fast.brief
+                # (``long_book.exit_text(late=True)`` and ``correction_text`` are the earlier, longer ones).
+                send(brief.safe(
+                    lambda: long_book.exit_brief(db, r, t, late={
+                        "at": at, "found_at": now, "last": r.get("est_last"),
+                        "open_through": px < float(r["stop"]) - 1e-9}),
+                    lambda: long_book.exit_text(db, r, t, late=True)
+                    + f"\nSeen late: the stop traded at {at.astimezone(ET):%H:%M} ET on the official tape; the free "
+                      "live feed did not show it.", f"late long stop {r['symbol']}"))
             else:
-                send(correction_text(db, r, entry, px, at))
+                def short() -> str:
+                    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry) or 0.0
+                    g, was = px / entry - 1 - cost, float(r["est_exit"]) / entry - 1 - cost
+                    return brief.correction(
+                        "long", r["symbol"], usd=(r["weight"] or fade.WEIGHT) * long_book.nav(db) * g, pct=g,
+                        was_pct=was, cost=cost, at=at, stop=float(r["stop"]), exit_px=px, link=chartserver.link())
+
+                send(brief.safe(short, lambda: correction_text(db, r, entry, px, at), f"long correction {r['symbol']}"))
         except Exception:  # noqa: BLE001 - one trade failing never stops the others; logged with its id
             log.exception("official-tape check failed for long %s", r.get("id"))
     return n

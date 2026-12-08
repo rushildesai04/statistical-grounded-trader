@@ -360,6 +360,13 @@ def test_digest_job_runs_end_to_end_without_network(db, monkeypatch, when):
     (text,) = sent.sent
     assert text.startswith("[SGT]") and "could not reach Alpaca" in text
     assert "Error" not in text and "Traceback" not in text
+    # 2026-12-08: what is texted is the short form, in one part; the full report is on the site's report page
+    from sgt.ops.sms_style import units
+
+    assert units(text) <= 1490 and "Nothing needs you" in text and "RECORD" not in text
+    assert "Each book is its own simulated account" in text and "Full report: site link not configured." in text
+    page = Path("reports/charts/report.html").read_text()
+    assert "Nightly report, in full" in page and "RECORD" in page and "could not reach Alpaca" in page
 
 
 def test_exit_offer_replies_keep_or_exit_and_executes_nothing(db):
@@ -369,7 +376,7 @@ def test_exit_offer_replies_keep_or_exit_and_executes_nothing(db):
     for sym in ("KEP", "OUT"):
         ap.request(db, sms.send, strategy=f"fade:{sym}", kind="fadeexit", period="2026-11-05", summary=f"IN {sym}",
                    payload={"fade_id": 1, "symbol": sym}, expires_at=exp)
-    keep, out = (re.search(r"NO (\d{2}) = exit now", t).group(1) for t in sms.sent)
+    keep, out = (re.search(r"To exit early, reply NO (\d{2})\.", t).group(1) for t in sms.sent)
     assert sc.handle(db, sms, ap.parse(f"ok {keep}"), "SM1") == "KEEP: KEP stays short and exits by itself."
     assert sc.handle(db, sms, ap.parse(f"no {out}"), "SM2") == "EXIT: closing OUT at the next price (about 10 s)."
     assert sc.handle(db, sms, ap.parse(f"no {out}"), "SM3") == "No change: OUT is already exiting on your NO."

@@ -94,11 +94,13 @@ def test_a_stale_exit_price_is_used_exactly_as_before_and_its_age_is_on_record(t
     old = [k for k in r if k not in NEW and k not in ("est_last_print_at", "est_print_at", "created_at")]
     assert {k: r[k] for k in old} == {k: p[k] for k in old}                  # nothing but the record differs
     assert (r["status"], r["reason"], r["est_exit"], r["est_exit_at"]) == ("est_closed", "60 min", 9.0, iso(now))
-    # the same two texts, word for word, but for the one thing the record adds since 2026-12-07 (owner: "Keep the
-    # price, source, age ... available"): the age of the print the estimate came from, said beside the price
-    aged = " (last trade, 72 s old)"
-    assert len(sent) == 2 and sent[0] == sent_plain[0] and aged in sent[1] and aged not in sent_plain[1]
-    assert sent[1].replace(aged, "") == sent_plain[1] and "estimated cover $9.00" + aged in sent[1]
+    # the same entry text. The exit texts (2026-12-08, the short wording) differ only in how the price is known:
+    # a print with its age, against a price whose time is not on record, which is said as a warning
+    assert len(sent) == 2 and sent[0] == sent_plain[0]
+    assert "The exit estimate uses a market print at $9.00 (72 s old); an actual broker fill could differ." in sent[1]
+    assert "The exit estimate uses a market print at $9.00; an actual broker fill could differ." in sent_plain[1]
+    assert "⚠️ The time of that price is not on record, so its age is unknown." in sent_plain[1] and "⚠️" not in sent[1]
+    assert "closed with an estimated" in sent[1] and "It reached its 60-minute time limit." in sent[1]
     assert (r["exit_src_px"], r["exit_src_age_s"], r["exit_src_note"]) == (9.0, 72.115, fade.AT_OBSERVED)
     assert r["exit_src_at"] == (now - timedelta(seconds=72.115)).isoformat()
     # the book with a quote that records nothing: the missing time is said, never rebuilt

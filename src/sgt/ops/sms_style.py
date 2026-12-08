@@ -26,6 +26,15 @@ def italic(s: str) -> str:
     return s.translate(_ITALIC)
 
 
+_PLAIN = {ord(v): chr(k) for t in (_BOLD, _ITALIC) for k, v in t.items()}
+
+
+def plain(s: str) -> str:
+    """``s`` with every styled letter and digit back as ASCII (2026-12-08: a text kept for the site's report page is
+    stored unstyled, so it is searchable and half the size)."""
+    return s.translate(_PLAIN)
+
+
 # One SMS body: Twilio refuses a body over 1,600 characters and counts a styled letter or an emoji as two (UTF-16
 # units). 1,490 leaves room for the (i/n) mark. In production since 2026-11-09 for the digest's parts.
 UNITS_MAX = 1490

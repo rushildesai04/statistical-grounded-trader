@@ -326,7 +326,10 @@ def test_cmd_digest_sends_every_part(db, monkeypatch):
     big = "\n".join(f"line {i} " + "z" * 100 for i in range(30))
     monkeypatch.setattr(sc.digest, "build", lambda *a, **k: big)
     assert sc.cmd_digest(db) == 0
+    # 2026-12-08: this build hands over no figures, so the short form cannot be made: the job falls back to texting
+    # the full report, in parts, exactly as before. A night without a report is never the outcome.
     assert len(sent) == 3 and sent[0].startswith("(1/3)") and "line 29" in sent[-1]
+    assert "line 29" in Path("reports/charts/report.html").read_text()   # and the full report is on the site's page
 
 
 def test_cmd_summary_sends_every_part(db, monkeypatch):
@@ -342,10 +345,37 @@ def test_cmd_summary_sends_every_part(db, monkeypatch):
     monkeypatch.setattr(sc, "Sms", FakeSms)
     big = "\n".join(f"line {i} " + "z" * 100 for i in range(30))
     monkeypatch.setattr(sc.summary, "build", lambda *a, **k: big)
+    from sgt.ops import day_brief
+
+    def broken(*a, **k):
+        raise RuntimeError("short form unavailable")
+    monkeypatch.setattr(day_brief, "midnight", broken)
     assert sc.cmd_summary(db) == 0
+    # 2026-12-08: when the short form cannot be built the full summary is texted, in parts, as before
     assert len(sent) == 3 and sent[0].startswith("(1/3)") and "line 29" in sent[-1]
     monkeypatch.setattr(sc.summary, "build", lambda *a, **k: "short")
     assert sc.cmd_summary(db) == 0 and len(sent) == 3                    # once per session: not sent again
+
+
+def test_cmd_summary_texts_the_short_form_and_keeps_the_full_one_on_the_site(db, monkeypatch):
+    """Owner 2026-12-08: the midnight text is the short one; the full summary is on the report page, word for word."""
+    sent = []
+
+    class FakeSms:
+        def send(self, text):
+            sent.append(text)
+
+        def close(self):
+            pass
+    monkeypatch.setattr(sc, "Sms", FakeSms)
+    big = "\n".join(f"line {i} " + "z" * 100 for i in range(30))
+    monkeypatch.setattr(sc.summary, "build", lambda *a, **k: big)
+    assert sc.cmd_summary(db) == 0
+    (text,) = sent
+    assert text.startswith("[SGT] 🌙") and ", final: " in text and "line 29" not in text
+    assert "Shorts on alerts: no trades" in text and "not one account's return" in text
+    page = Path("reports/charts/report.html").read_text()
+    assert "Midnight summary, in full" in page and "line 29" in page
 
 
 def test_fade_off_line_and_forward_record_problems_reach_the_digest(tmp_path, monkeypatch):
