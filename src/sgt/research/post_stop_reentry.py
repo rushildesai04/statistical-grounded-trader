@@ -8,14 +8,24 @@ new trade has its own entry, its own invalidation and its own expiry; at most on
 Nothing here is imported by the live books (``sgt.fast``), and nothing here changes a stop, a result or a rule.
 Everything is decided from completed official one-minute bars in time order: a decision at bar j reads bars <= j.
 
-The candidate ("failed squeeze"), from the parent's stop bar onward:
+The candidate ("first lower close after the stop"), from the parent's stop bar onward. It is a mechanical entry
+rule under test. It is NOT a reversal detector: on the training sample it fires on 188 of the 189 stops whose bars
+are unbroken, the squeezes that continue included (amendment 1, 2026-12-07).
 
-1. the HIGH BAR is the bar with the highest high since the stop bar (the stop bar included; a tie goes to the later
-   bar). A bar that reaches or passes that high becomes the high bar; it is never a trigger.
-2. TRIGGER: the first completed bar after the stop bar that does not reach the high and CLOSES below the high bar's
-   low. The stock has stopped making highs and has taken out the low of its highest minute. It must come within
-   EXPIRE_MIN of the stop bar.
-3. ENTRY: the open of the next bar (within ENTRY_LIMIT_MIN of the trigger bar's end, inside the entry hours, $1-50).
+Timing, exactly (amendment 1). Bars are official one-minute bars labelled by their start; bar k covers
+[ts_k, ts_k + 60 s) and is COMPLETE at ts_k + 60 s. The stop bar is bar s. Assumption stated in the registration:
+the parent's stop is known when it happens (full tape, real time), so at the latest when bar s is complete.
+
+1. POST-STOP HIGH before bar j (j > s): H_j = max(high_s .. high_{j-1}); the HIGH BAR is the latest bar among
+   s .. j-1 whose high equals H_j (a tie goes to the later bar).
+2. Bar j is examined when it is complete, never earlier. If high_j >= H_j it becomes the high bar and is not a
+   trigger (an equal high counts as reaching it). Otherwise it is the TRIGGER when close_j < low(high bar). The
+   first such j with ts_j - ts_s <= EXPIRE_MIN minutes is the only one used. The decision exists at
+   ``decided_ts`` = ts_j + 60 s, which is after the stop bar is complete: no re-entry is ever decided before the
+   stop could be known.
+3. ENTRY: the open of the first bar that starts at or after ``decided_ts`` (never the trigger bar itself), when it
+   starts within ENTRY_LIMIT_MIN of ``decided_ts``, inside the entry hours, $1-50. Every input of the order (the
+   high, the high bar's low, the trigger bar's close) is from bars complete before that open.
 4. INVALIDATION: the post-stop high, never further than the registered 20% (the stop is never wider than the rule's).
 5. EXIT: the invalidation, or HOLD_MIN minutes after the entry, or the close (the fade's own exit).
 
@@ -59,6 +69,7 @@ class Setup:
     high: float | None = None                    # the post-stop high when the trigger came (the invalidation's source)
     high_ts: pd.Timestamp | None = None
     trigger_ts: pd.Timestamp | None = None       # start of the trigger bar; the decision exists at its END
+    decided_ts: pd.Timestamp | None = None       # trigger_ts + 60 s: when every input of the decision is known
     entry_ts: pd.Timestamp | None = None
     entry: float | None = None
     level: float | None = None                   # the re-entry's stop level
@@ -106,8 +117,8 @@ def find_setup(bars: pd.DataFrame, entry_ts, entry: float, last_entry: time = ti
 
 
 def _enter(b: pd.DataFrame, j: int, stop_ts, hi: float, hi_i: int, last_entry: time, min_dist: float) -> Setup:
-    base = dict(stop_ts=stop_ts, high=hi, high_ts=b.ts[hi_i], trigger_ts=b.ts[j])
     decided = b.ts[j] + pd.Timedelta(minutes=1)          # the trigger bar is complete
+    base = dict(stop_ts=stop_ts, high=hi, high_ts=b.ts[hi_i], trigger_ts=b.ts[j], decided_ts=decided)
     if j + 1 >= len(b) or b.ts[j + 1] - decided > pd.Timedelta(minutes=ENTRY_LIMIT_MIN):
         return Setup(NO_ENTRY_BAR, **base)
     ts, px = b.ts[j + 1], float(b.open[j + 1])
@@ -141,6 +152,19 @@ def score(bars: pd.DataFrame, s: Setup) -> dict | None:
     else:
         cover, why, at = float(w.close.iloc[-1]), "time", w.ts.iloc[-1]
     return {"cover": cover, "exit": why, "exit_ts": at, "gross": (s.entry - cover) / s.entry}
+
+
+def hold_minutes(bars: pd.DataFrame, entry_ts, entry: float, level: float | None = None) -> float | None:
+    """Minutes a short entered at ``entry_ts`` holds its position under the bar rules (to the bar that reaches the
+    stop, else to the end of the 60-minute window or the close), for the capital-usage table. ``level`` None = the
+    parent's 20% stop."""
+    b, t0 = _rth(bars), pd.Timestamp(entry_ts)
+    w = b[(b.ts >= t0) & (b.ts < t0 + pd.Timedelta(minutes=HOLD_MIN))]
+    if w.empty:
+        return None
+    hit = w[w.high >= (entry * (1 + STOP) if level is None else level) - 1e-12]
+    end = hit.ts.iloc[0] if len(hit) else w.ts.iloc[-1]
+    return float((end - t0).total_seconds() / 60 + 1)
 
 
 def path_class(bars: pd.DataFrame, entry_ts, entry: float) -> str | None:
