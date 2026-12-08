@@ -426,7 +426,7 @@ def test_a_late_seen_stop_is_a_level_on_the_candle_that_reached_it_and_a_separat
     assert [m["kind"] for m in v["markers"]] == ["alert", "short", "cover", "seen"]
     m = marks(v)
     assert m["cover"] == {"time": charts.et_epoch("2026-12-02T19:11:00Z"), "kind": "cover", "rule": True,
-                          "price": pytest.approx(3.636), "text": "stop level 3.636 reached · booked by rule, not a fill"}
+                          "price": pytest.approx(3.636), "text": "rule stop 3.636 · no fill"}
     assert m["seen"] == {"time": charts.et_epoch("2026-12-02T19:27:00Z"), "kind": "seen", "price": 3.43,
                          "text": "seen 14:27:05 ET · our feed last 3.43"}
     assert m["seen"]["time"] != m["cover"]["time"]                             # crossing and detection: two places
@@ -446,7 +446,9 @@ def test_a_settled_card_keeps_the_live_record_of_a_late_seen_stop_beside_the_rep
     m = marks(v)
     assert m["short"]["text"] == "replay short 3.02" and m["cover"]["text"].startswith("replay cover") and not m["cover"].get("rule")
     assert m["live_stop"]["rule"] and m["live_stop"]["price"] == pytest.approx(3.636) and m["live_stop"]["time"] == charts.et_epoch("2026-12-02T19:11:00Z")
-    assert m["live_stop"]["text"] == "live record: stop level 3.636 reached · booked by rule, not a fill"
+    assert m["live_stop"]["text"] == "live rule stop 3.636 · no fill"
+    # a label is centred on its candle and cut at the pane's edge (seen on the deployed ICCM card, 2026-12-07): kept short
+    assert all(len(k["text"]) <= 32 for k in m.values() if k.get("rule"))
     assert m["seen"]["text"] == "seen 14:27:05 ET · our feed last 3.43"
 
 
@@ -455,7 +457,7 @@ def test_a_long_stop_booked_afterwards_is_a_level_too():
     t = {**LONG, "reason": "stop (official tape, seen late)", "est_exit": 3.9}
     m = marks(charts.trade_view(t, bars(), side="long"))
     assert m["sell"]["rule"] and m["sell"]["price"] == 3.9 and "seen" not in m
-    assert m["sell"]["text"] == "stop level 3.90 reached · booked by rule, not a fill" and m["buy"]["text"] == "buy ref 4.00"
+    assert m["sell"]["text"] == "rule stop 3.90 · no fill" and m["buy"]["text"] == "buy ref 4.00"
 
 
 def test_the_late_labels_are_the_ones_the_stop_checks_write():

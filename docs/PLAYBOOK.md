@@ -1187,8 +1187,9 @@ ICCM's "cover" marker above the 10:01 candle with the booked 1.446 in its label,
 exit, and nothing on the chart showed 10:17:10, when the stop was seen with our feed's last print at 1.08. Now every
 marker with a price sits at that price, and the words say what the price is: "short ref" and "est. cover" for the
 live paper record, "replay short" and "replay cover" for the settled replay. A stop booked by rule is a grey square
-on the candle that reached it, "stop level 1.446 reached, booked by rule, not a fill", and a separate grey circle at
-the candle of detection says "seen 10:17:10 ET, our feed last 1.08". Five separate things stay separate on the
+on the candle that reached it, "rule stop 1.446, no fill" (first written longer; on the deployed ICCM card the
+chart cut the label's first words at the pane's edge, so it was shortened the same night), and a separate grey circle
+at the candle of detection says "seen 10:17:10 ET, our feed last 1.08". Five separate things stay separate on the
 record: the first official print at the stop (10:01:45.222), the detection (10:17:10.64), the booked price (1.446,
 the level, an assumption), the official quote at detection (1.08 bid, 1.09 ask) and the marker (crossing candle,
 at the level). A stop resting on the full tape would have triggered at 10:01:45, before the decline; its fill is
