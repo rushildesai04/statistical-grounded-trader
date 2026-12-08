@@ -67,6 +67,13 @@ review may name a research question. It may not prescribe a fix from hindsight, 
 rule change needs a registered test on data the idea was not found in. "Known limitation" is a description, never a
 closure: the limitation stays listed with its owner decision or its open question.
 
+**Simulated position accounting (owner 2026-12-07, after ICCM).** The paper books' limits (open count, gross, the
+long book's lock on a stock we are short) release when the system RECORDS the close, whether the close was seen live
+or booked afterwards from the official tape. Decided: keep it; no hold-until-the-60-minute-timer rule. This is
+simulated position accounting and nothing more. Exposure controls of any future broker-connected book must follow
+actual orders, fills and reconciled positions, never a retrospective replay close: a stop booked afterwards is a
+model's statement about the past, and a real position is closed only when a real order has filled.
+
 ## 1. What we trade and why it works
 Short small caps ($1-50) right after a MetaTradings momentum alert. Mechanism: retail-attention buying sprees in small
 caps are followed by falling prices (Barber, Huang, Odean, Schwarz, "Attention Induced Trading and Returns"); the alert
@@ -78,6 +85,7 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
 | entry | first 1-min bar at or after alert + 10 s (live: latest IEX trade; a print older than 90 s after a >= 10% move in 5 min looks like a halt and is not a price; without such a move it is a thin-on-IEX stock and is used) | prereg_alert_fade; RAYA / SNT fixes 2026-11-06 |
 | entry minute (2026-11-25, owner) | a live short is decided inside its registered entry minute (the first minute at or after alert + 10 s) or not at all. Later than that the alert is recorded, never shorted, no text: "substitute" when the free feed's trade list shows an earlier trade, "unknown" when nothing can confirm or rule out earlier official trading in time (the official feed refuses data younger than about 15 minutes; a silent free feed is never read as a halt). The official bars are read the same night and say which it was. Not covered, unchanged: no free-feed print for 5 minutes (skipped as before), approved / auto entries, restart rules, and an alert that itself arrives after its minute (delivery, open) | `entry_eligibility_2026-11-25.md`, `live-entry-v2` |
 | filters | alert type in the 10 cells, 09:30-15:44 ET, $1-50, first event per symbol-day | prereg_alert_fade |
+| first event (2026-12-07, owner: option A; `sgt.fast.first_event`, label `first-event-v1`) | a headline NEWS alert that qualifies as the stock's event of the day (entry bar inside the hours, a free-feed print within 5 minutes, $1-50) holds the day's slot: a later alert of that stock is recorded with its row id and is not shorted. Not qualified: the later alert is handled as before. Unknown at the later alert's entry minute: recorded "unknown", not shorted. The slot follows posting time. Qualifying is not trading: the NEWS row stays filtered (F6); the repeat rule and the long book read it as before. Nightly, the official verdict is written beside it (`event_official`) and a short taken after a registered NEWS event is marked (`event_note`, `event_ref`) with its status, result and review membership untouched | section 5, 2026-12-07; prereg_alert_fade |
 | stop | 20% above entry (worst case inside a bar). Live, the free feed can miss a move on a thin name, so since 2026-11-17 (owner decision 3A, `sgt.fast.tape_check`) the official one-minute bars, free once about 16 minutes old, are read every minute for each live short: an open trade whose stop the official tape crossed is closed there, and a trade covered later on the timer is corrected to the stop with one CORRECTION text. Estimates and texts only: the nightly official result was always computed from that tape | prereg_alert_fade (10/20/30/none explored on train); MPU 11-17 |
 | exit | 60 minutes after entry, or the 16:00 close if earlier | prereg_alert_fade |
 | beta (F7) | no short when the stock's beta >= 3 (owner 2026-11-10; past: >= 3 -2.14%/trade, < 1.5 +1.86%). The scanner followed the same rule on 11-10 and is paused since 11-11 (owner: longs first; it still records and scores spikes: digest line) Unknown beta still shorts: tested 2026-11-11, no-news unknown +1.03%/trade (n 367), not worse than beta < 3 (p 0.36) | fade.py, prereg_alert_fade F7; scanner.py, prereg_scanner_book A1 |
@@ -192,9 +200,9 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
 | sell limit 2-10% above the first print, else market | +0.53% .. -0.36% | +0.19% .. +0.32% | prereg_fade_limit_entry_2026-11-17 |
 | enter at alert + 10..60 s instead of the next bar | +0.49% .. +0.82% | not opened | prereg_fade_entry_seconds_2026-11-17 |
 | LONG from the alert day's close, overnight to 5 days | -1.1% .. -6.3% | not opened | prereg_alert_after_day_2026-11-17 |
-| regime gate: no fades after a poor prior 5 sessions (win share < 50%, or mean net < 0) | skipped trades -0.24% / +0.47% (n 511 / 924): gate +0.05% / -0.19% per trade (p 0.36 / 0.83); sessions have no memory (lag-1 corr +0.06) | not opened; Nov 2026 it would skip 5 of 10 sessions (skipped -4.7%) | prereg_fade_regime_gate_2026-11-13 |
-| LONG: owner's Clean Bull Flag Finder (exact port, EMA 9 > 21, whole session after the alert); 2R / 30 min, or hold while 9 > 21 | -1.60% / -1.78% (n 5,250 / 4,661; stopped at the flag low 55%); strength >= 75: 68 trades, noise | not opened; Nov 2026 -1.42% / -1.22% | prereg_bull_flag_finder_2026-11-13 |
-| LONG: break of structure (pivot 5) while EMA 9 > 21; same two exits | -1.45% / -1.56% (n 5,017 / 4,531). Next bar after a BoS: up 1%+ 21.4% vs 17.3% usual, mean +0.08%: true but a tenth of the cost | not opened; Nov 2026 -0.13% / -0.04% | prereg_bos_ema_2026-11-13 (A1: the owner's own Pine script, same result -1.45% / -1.59%) |
+| regime gate: no fades after a poor prior 5 sessions (win share < 50%, or mean net < 0) | skipped -0.24% / +0.47% (n 511 / 924): gate +0.05% / -0.19% per trade (p 0.36 / 0.83); no memory (lag-1 corr +0.06) | not opened; Nov 2026: skips 5 of 10 sessions (skipped -4.7%) | prereg_fade_regime_gate_2026-11-13 |
+| LONG: owner's Clean Bull Flag Finder (exact port, EMA 9 > 21, whole session); 2R / 30 min, or hold while 9 > 21 | -1.60% / -1.78% (n 5,250 / 4,661; stopped at the flag low 55%); strength >= 75: 68 trades, noise | not opened; Nov 2026 -1.42% / -1.22% | prereg_bull_flag_finder_2026-11-13 |
+| LONG: break of structure (pivot 5) while EMA 9 > 21; same two exits | -1.45% / -1.56% (n 5,017 / 4,531). Bar after a BoS: up 1%+ 21.4% vs 17.3% usual, mean +0.08%: true, a tenth of the cost | not opened; Nov 2026 -0.13% / -0.04% | prereg_bos_ema_2026-11-13 (A1, owner's Pine script: -1.45% / -1.59%) |
 | cover on VWAP reclaim | +0.52% | +0.22% | same |
 | cover on EMA 9/21 cross up | +0.68% | +0.99% | same |
 | 15% profit target | +0.23% | +0.37% | same |
@@ -214,34 +222,35 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
 | inverse-volatility sizing (smaller in jumpy names) | +0.17% per $ vs +0.97% | +0.37% vs +1.12% | prereg_fade_volsize_2026-11-08 |
 | timed exit as a limit at the bid (2 min, then market) | queue model -0.00% (bars said +0.25%: fill artifact) | -0.06% | prereg_fade_passive_exit_2026-11-08 |
 | LONG every alert (5% stop, +5% target, 15 min) | -1.65% (51% stopped) | -1.72% | prereg_long_family_2026-11-09 |
-| LONG calm alerts (the quintile that loses as a short) | -0.87% | -1.11% | same |
+| LONG calm alerts (quintile that loses as a short) | -0.87% | -1.11% | same |
 | LONG the reopen after a halt | -2.12% (63% stopped) | -3.52% | same |
 | LONG first red candle (next open / break of its high) | -1.19% / -2.44% | -1.27% / -2.36% | prereg_long_setups_2026-11-10 |
-| LONG the bull flag breakout (5% pole, 2-4 bar flag, >= 2 red, <= 50% retrace, lighter volume) | -1.72% (gross -0.82%) | -1.55% | same |
+| LONG bull flag breakout (5% pole, 2-4 bar flag, >= 2 red, <= 50% retrace, lighter volume) | -1.72% (gross -0.82%) | -1.55% | same |
 | LONG a break of structure (close over the last swing high after a higher low) | -1.85% | -2.72% | same |
 | LONG the first red candle after a halt reopen | -1.87% / -2.83% | -0.19% / -7.01% | same |
-| SHORT the failed bull flag (break below the flag low) | -1.38% | -0.74% | same |
-| bull flag v2 (owner-graded detector: pole >= 10%, no gaps, new high of day, flag lighter than the push): LONG breakout / SHORT failure | -2.05% (n 199) / -1.85% (n 556) | not opened | prereg_flag_v2_2026-11-10 |
+| SHORT failed bull flag (break below the flag low) | -1.38% | -0.74% | same |
+| bull flag v2 (owner-graded: pole >= 10%, no gaps, new high of day, flag lighter than the push): LONG breakout / SHORT failure | -2.05% (n 199) / -1.85% (n 556) | not opened | prereg_flag_v2_2026-11-10 |
 | BUY a sudden drop we detect (-5% in 5 min, 5x volume, new low; 20% stop, 60 min) | +0.32% (gross +1.07%; lower95 -0.39%, 2nd half -0.09%, top month 57%) | sealed | prereg_flush_long_2026-11-10 |
-| BUY a big sudden drop (>= 10% in 5 min; idea from the row above) | +1.06% (seen, n 95; 2nd half -0.72%) | **-2.15%** (n 87, decided here) | prereg_big_flush_2026-11-10 |
+| BUY a big sudden drop (>= 10% in 5 min; from the row above) | +1.06% (seen, n 95; 2nd half -0.72%) | **-2.15%** (n 87, decided here) | prereg_big_flush_2026-11-10 |
 | LONG book: sell half at the 2R target, trail the rest under the latest swing low (owner's GEVO note) | -2.42% vs live -2.29% (n 2,242; diff p 0.97); whole runner -2.55%, trail from entry -2.40% | not opened | prereg_long_runner_2026-11-11 |
-| LONG book gated by the trader's five rules (9/24 EMA, 5x volume, MACD hist > 0, PSAR green, above VWAP) | kept -3.13% vs skipped -2.02% (n 546 / 1,696; p 0.997) | not opened | prereg_trader_rules_long_2026-11-12 |
+| LONG book gated by the trader's five rules (9/24 EMA, 5x volume, MACD hist > 0, PSAR green, over VWAP) | kept -3.13% vs skipped -2.02% (n 546 / 1,696; p 0.997) | not opened | prereg_trader_rules_long_2026-11-12 |
 | LONG the trader's own entry on alerts (fresh 9/24 cross + the other four, 30 min) | +0.60% but n 15 (p 0.075 vs book; no stop -0.67%) | not opened | same |
 | LONG book: hold a 2R winner while MACD is positive (trader on GEVO) | -2.50% vs -2.29% (p 0.96); target trades +7.41% vs +8.78% | not opened | same |
 | LONG book: skip stops wider than 7.09% (owner, POAS 11-12) | kept -2.01% vs skipped -3.44% (p 0.033 > 0.0125) | not opened | prereg_long_risk_2026-11-12 |
 | LONG book: size by risk, w = min(1, 2.68% / stop distance) | per $ -1.96% vs -2.29% (p 0.004) | -1.96% vs -2.37% | same: passes, still losing |
-| LONG book: sell at the next open when the fill candle closes below entry (owner, POAS/ZDGE) | -2.09% vs -2.29% (p 0.007) | -2.22% vs -2.37% | same: passes, still losing |
+| LONG book: sell at next open when the fill candle closes below entry (owner, POAS/ZDGE) | -2.09% vs -2.29% (p 0.007) | -2.22% vs -2.37% | same: passes, still losing |
 | LONG book: both together (risk size + red-candle exit), adopted 2026-11-12 | per $ -1.88% vs -2.29% (p 0.002) | -1.91% vs -2.37% | same, A2: ADOPTED, still losing |
 | LONG book (A2): breakeven stop after +1R (owner, RETO 11-12) | per $ -1.86% vs -1.88% (p 0.12; 162 of 2,242 changed) | not opened | prereg_long_breakeven_2026-11-12 |
 | LONG book (A2): only on repeat alerts (multi-day runners) | per $ -1.78% vs first-time -1.91% (p 0.20) | not opened | prereg_repeat_regime_2026-11-12 R1 |
 | fade (F8 kept): skip after hot-tape days (prior session > 9 alerts) | hot +1.72% vs not +2.90% (p 0.14); hot still profitable | not opened | same, R2 |
-| fade (F8 kept): skip 5-day price runners (> +14.2%, split-adjusted) | runners +2.69% vs kept +2.49% (p 0.57); without F8 runners lose, and 77% of them are F8 repeats | not opened | prereg_price_runner_2026-11-12 |
+| fade (F8 kept): skip 5-day price runners (> +14.2%, split-adjusted) | runners +2.69% vs kept +2.49% (p 0.57); without F8 runners lose (77% are F8 repeats) | not opened | prereg_price_runner_2026-11-12 |
 | LONG book: skip fills opening > 1R above the trigger (RETO) | 1 of 2,242 on SIP bars: an IEX-bar effect, not a rule | - | same |
 | fade: cover when a bull flag breaks out (buy-stop at the flag high) | +0.09% per fade vs plain | +0.05% (p 0.38; no-news 0.00%) | prereg_fade_flag_2026-11-10 |
 | fade: skip when a bull flag completed in the 15 min before the alert | skipped -0.87% (p 0.17) | skipped +2.91% | same |
-| stop for the day after two losses | skipped trades +2.18% | +2.53% | prereg_fade_dayflow_2026-11-08 |
+| stop for the day after two losses | skipped +2.18% | +2.53% | prereg_fade_dayflow_2026-11-08 |
 | skip after >= 3 fades in 30 min | +0.07% skipped (n.s.) | +1.65% skipped | same |
 | fade our own spikes (no channel) | -1.23% (n 517) | sealed | prereg_self_fade_2026-11-06 |
+| fade: re-short after its stop | -0.00% (n 170; 86 stopped again) | not opened | prereg_post_stop_reentry_2026-12-07 |
 | other: trader rules, ORB, crypto C1/C2/C2M, earnings, large-cap intraday | all FAIL | | docs/findings |
 
 ## 5. Loss reviews (each: facts, classification, lesson, test)
@@ -942,20 +951,29 @@ one-exchange feed's 787 prints beside it). Times ET. Size: 1.25% of $95,194.42 =
 | **Detected and closed** | **11:39:09.30** | by the live monitor's next pass (it runs every 10 s): 5.92 s after the official crossing, 5.76 s after the feed's print. Booked at 10.00 |
 | The market at the decision | 11:39:03.5 to 11:39:09.3 | 1,136 official prints, 81,696 shares, 9.77 to 10.21. Official quote at the decision: bid 10.09 to 10.10, ask 10.12 to 10.16 for 100 to 200 shares. Two seconds later: 9.80 x 9.90 |
 
-**Was $10.00 observed, stale or assumed?** Observed: a print of our own feed, recorded with its time, the feed's
-latest print of 100 shares or more when the monitor decided (the three later prints it had were odd lots at 9.95,
-9.95 and 10.10). It was 5.76 seconds old, and in those seconds the official tape had moved on: the ask at the
-decision was 10.12 to 10.16. So the booked cover is an observed price that a buy order sent at the decision would
-not have got: such an order pays the ask, about 1.5 to 2.0 points of the entry worse than what was booked. The
-execution model prices exactly that tonight. It is not a retrospective assumption: nothing was booked for a time
-before the monitor looked.
+**What $10.00 is (corrected on the owner's word, 2026-12-07).** An observed last trade: a print of our own feed,
+recorded with its time, 5.76 seconds old when the monitor decided. It is not a retrospective assumption: nothing was
+booked for a time before the monitor looked. It is also not a demonstrated executable buy price at the decision.
+Kept apart:
+
+| | Value | What it is |
+|---|---|---|
+| Booked cover | 10.00 (300 shares printed, 11:39:03.545) | our feed's last trade of 100 shares or more; three later prints it had were odd lots at 9.95, 9.95 and 10.10 |
+| Age at the decision | 5.757 s | recorded, not judged: the live exit applies no age limit to the print it uses (a look that returns a price is used). So "fresh" or "not stale" cannot be said of it; no criterion exists here to say it by |
+| Official ask at the decision (11:39:09.27 to 09.31) | 10.12 to 10.16 | what a buy order sent then would have faced first |
+| Size shown at that ask | 100 to 200 shares | against 146 to buy: at 100 shown the order is larger than the quote, and nothing is known beyond the top of the book |
+| Ask-based estimate of the cover | 10.12 to 10.16, i.e. -23.41% to -23.90% before costs | 1.46 to 1.95 points of the entry worse than what was booked; an estimate from a quote, not a fill |
+| Official prints between our feed's print and the decision | 1,136 prints, 81,696 shares, 9.77 to 10.21 | the market moved through the booked price in both directions in those 5.76 s |
+
+The execution model prices this cover from quotes tonight; its figure is reported beside the booked one, not in its
+place.
 
 **The reported loss, unrounded.** (8.20 - 10.00) / 8.20 = -21.951% before costs. Estimated costs 0.952% (spread
-and the assumed locate). Net -22.903% = -$272.53. In parts: -20.000 points to the stop level, -1.951 points beyond
-it (the text's "2.0 points beyond the stop"), -0.952 points of costs (the text's "about 1.0"). Twenty of the 22.9
-points are the stop itself: the stock rose 20% from the entry, and that part is the rule's loss, not slippage and
-not data. The 1.95 points beyond the stop are the feed's step from 9.735 to 10.00 and the monitor's pass; with the
-ask at the decision the overrun would be nearer 3.4 to 3.9 points.
+and the assumed locate). Net -22.903% = -$272.53. In parts: -20.000 points from the entry to the stop level, -1.951
+points beyond it (the text's "2.0 points beyond the stop"), -0.952 points of costs (the text's "about 1.0"). The
+1.951 points beyond the stop are our feed's step from 9.735 to 10.00; on the ask at the decision the overrun would
+be 3.41 to 3.90 points. Arithmetic only: 20 of the 22.9 points lie between the entry and the stop level, so the
+larger part of the reported loss is the adverse move up to the stop, not what happened at or after it.
 
 **The two mechanisms.**
 
@@ -963,18 +981,23 @@ ask at the decision the overrun would be nearer 3.4 to 3.9 points.
 |---|---|---|
 | How the stop was found | afterwards: the official one-minute candle, read when it became free | live: a print of our own feed |
 | Official crossing to our decision | 15 min 25.4 s | 5.92 s |
-| Booked price | 1.446, the stop level: a rule's assumption, no print of ours | 10.00: our feed's own print, 5.76 s old |
+| Booked price | 1.446, the stop level: a rule's assumption, no print of ours | 10.00: an observed last trade of our feed, 5.76 s old; not a demonstrated executable price |
 | Booked exit time | 10:01:00, the candle's start: 16 minutes before the decision | 11:39:09.30, the decision itself |
 | State changed retrospectively | the position closed at the decision (10:17:10), with an exit time and price in the past | no: everything is dated at the decision |
 | Entry support | 1.205 against an official bid of 1.21 x 300 for 988 shares: at the bid or better for 300, unknown beyond | 8.20 against an official bid of 8.24 x 100 that became 8.11 x 700 0.3 s later, for 146 shares: not supported for the whole order |
 | Borrow | assumed: the paper broker listed none; another broker's list showed 85,000 at 191% a year | assumed: the paper broker listed none; the other list showed 9,000 at 120% a year |
-| Cover support | a resting stop order would have met 2,500 shares at 1.45 and prints to 1.47 | a buy at the decision meets the ask, 10.12 to 10.16 |
+| Cover support | a resting stop order would have met 2,500 shares shown at 1.45 and prints to 1.47; depth beyond the top unknown | a buy at the decision faces the ask, 10.12 to 10.16, with 100 to 200 shares shown for 146; depth beyond the top unknown |
 | Halt, gap or missing interval at the stop | none on the official tape; the feed missed the crossing by 1.1 cents | none on the official tape; the feed stepped over the stop by 16 cents in one print |
 | Defect beyond the known feed limitation | the exit text worded the booked price as a cover (fixed, #266); the decision line did not say the booking was retrospective (fixed with this entry) | none found |
 
-Both are losses of the rule as implemented: each stock rose 20% from its entry inside the hour and the stop is what
-the rule pays for that. In both the borrow is an assumption, which is the open question of the whole book and the
-reason neither is expected in the registered sample (no listed shares at the paper broker).
+**What these two trades show, and what they do not.** Verified mechanics: in each the price moved against the
+short by enough to reach its stop inside the hour, and the records above say when and how that was seen. Not
+established: why either stock rose (a filing flag, a news alert or a halt beside the entry is context, and no cause
+is attributed); that the strategy is sound (two stop-outs prove nothing either way); that no enhancement exists.
+The borrow is an assumption in both, which is the open question of the whole book: the paper broker listed no
+shares, so neither trade is expected in the registered sample. The earlier favourable results for these alert
+kinds are tests on historical bars with modeled costs; they stay subject to the execution and validation limits
+listed in `exec_baseline_2026-11-21.md`, section 7.
 
 **State after a stop booked afterwards: the general case, not this example.** "No binding limit was released" on
 12-07 says nothing about a day when one binds. What the code does, now pinned by `tests/fast/test_retro_close.py`:
@@ -995,27 +1018,200 @@ moment). What must not happen is a decision reading the booked time or price as 
 none does. The decision line of such a booking now carries the word "retrospective", the two times apart (the
 candle's start and the decision), the live observation it replaced, and the open count and gross before and after.
 
-**A choice that is the owner's, not changed here.** Whether a stop booked afterwards should free the short book's
-limits and the long lock at the decision (as now and as always), or hold them until the live 60-minute timer. The
-first follows the position; the second would keep capacity reserved for a position no record holds. Recommended:
-leave it. It is named because it is eligibility, and eligibility is not changed silently.
+**Decided by the owner, 2026-12-07.** A stop booked afterwards frees the simulated book's limits and the long
+lock when the system records the close, as it always has; no hold-until-the-timer rule is added. It is simulated
+position accounting. Exposure controls of a future broker-connected book must follow actual orders, fills and
+reconciled positions, never a retrospective replay close (section 0).
 
 **Is there a recurring decision failure worth its own hypothesis?** Checked against the tests that already exist;
 none is opened.
 
 | Pattern in these trades | Earlier test | Applies? |
 |---|---|---|
-| ICCM: the channel's own NEWS alert 23 s after the alert we shorted, before the entry (as BIAF 12-01, BFRG 12-02) | `prereg_fade_channel_news_2026-11-20`, one held-out run: FAIL as a gate (those fades made +3.27%, n 36) | yes: the same population. Three live stop-outs do not reopen it |
+| ICCM: the channel's own NEWS alert 23 s after the alert we shorted, before the entry (as BIAF 12-01, BFRG 12-02) | `prereg_fade_channel_news_2026-11-20`, one held-out run: FAIL as a gate (those fades made +3.27%, n 36) | yes: the same population. Three live stop-outs are an observation and do not reopen it; they do not confirm it either |
 | JLHL: a channel NEWS alert without a headline flag, three minutes BEFORE the alert we shorted, during a halt | none: the 11-20 test reads news alerts after the fade's own alert, from the alerts that carry a headline | no. One trade; an observation, not a hypothesis |
-| JLHL: a short on the "resumed" alert after a halt | the cells of the original test: resumed alerts are the best fade cell (+3.16% held-out, n 218); RETO 11-12 reviewed the same way | yes: skipping them is tested and worse |
+| JLHL: a short on the "resumed" alert after a halt | the cells of the original test: on historical bars with modeled costs, resumed alerts were the best fade cell (+3.16% held-out, n 218); RETO 11-12 reviewed the same way | yes, within that test's limits (no executed fills, borrow assumed): skipping them was tested and was worse there |
 | Both: an offering or current-report flag at the entry | the filing splits shown on every entry card; BIAF 12-01: a flag is context, not a cause | yes: no rule |
-| Both: the stop reached within the hour | the stop study (194 of 764 held-out fades reach it) | yes: the expected share of the rule's losses |
+| Both: the stop reached within the hour | the stop study (194 of 764 held-out fades reach it) | yes: a stop-out is inside what that test counted; it says nothing about these two causes |
 
 The instrument for "are these shorts profitable as executed" is the registered review (11 of 50, early look at 25),
 not a filter cut from two losses.
 
 **Three records for both trades** are completed here once the settle (20:40) and the execution model (21:25) have
 written theirs.
+
+### 2026-12-07 (Mon): the day's four shorts in one table (ICCM, JLHL, CHGA, STAK), the day-total text, and the payoff of the day
+
+Added to the ICCM and JLHL entries above on the owner's word, as one reconciliation and not a separate audit. Read from
+the alert rows, the decision record, the exit-source record, the official tape and the official quotes. Times ET. Every
+trade: 1.25% of $95,194.42 = $1,189.93. The three records of each trade are kept apart; none is chosen.
+
+**The day-total text (reconciled to the cent; one reporting defect fixed, no calculation wrong).**
+
+| Text, sent | Said | What it held | Exact |
+|---|---|---|---|
+| ICCM exit, 10:17:10 | 1 trade, -$259 | ICCM closed | -258.8131 |
+| JLHL exit, 11:39:09 | 2 trades, -$531 | ICCM + JLHL closed | -531.3452 |
+| CHGA exit, 14:49:36 | 3 trades, **-$848** | three closed, -803.4641, **plus STAK, still open, at its last print, -44.8833** | -848.3475 |
+| STAK exit, 15:33:09 | 4 trades, **-$220** | four closed | -220.1610 |
+
+The -$848 carried the open STAK short at 4.04 (our feed's last print of 100 shares or more, 14:33:14.8, 16 minutes old:
+the stock was halted). The count beside it was the closed trades only. So -$848 + $583 = -$265 counts that -$44.88 twice,
+and the fourth text's -$220 is right. The line named one population and summed two. Fixed (PR #269, running since
+16:17 ET): "Today: 3 closed trades, -$803 · 1 still open, -$45 at its last print". No revision of any trade lies behind
+the difference: the only revision of the day is ICCM's late-booked stop, already in the first text.
+
+**CHGA (fade 800): stop seen live, promptly. Not a late booking.**
+
+| Step | Time | What |
+|---|---|---|
+| Earlier alerts | 13:38:29, 13:38:52 | volume alert: no trade, price 0.9942 outside $1 to $50. A NEWS alert of the channel 23 s later: recorded, not a tested kind |
+| Alert (new high) | 13:56:57 | received 13:57:09.8 (12.8 s; push). Vendor news: none; beta 0.86; no alert in the prior 7 days |
+| Borrow evidence | list of 13:35:14 | a broker's stock-loan list: 100,000 shares at 37.0% a year (a list, not a locate). The paper broker: not shortable |
+| Entry | 13:58:18.61 | paper short reference 1.04 = our feed's print of 13:58:15.20 (3.4 s old; at 13:58:08.6 the feed had no print inside the entry minute yet, so the entry waited for one). Official quote at the entry: bid 1.03 x 3,500, ask 1.04 x 3,800; 1,145 shares needed. A short sells at the bid: 1.03 was shown for the size, one cent (0.96%) under the reference |
+| Path | 13:58 to 14:48 | official high 1.21 (14:24); every minute has a bar; no halt |
+| **Stop crossed** (1.248) | **14:49:24.026** | first official print at or above: 1.25 x 145. Quote just before: 1.23 x 3,900 / 1.24 x 3,100 |
+| Our feed | 14:49:27.860 | its first print at or above the stop, 3.83 s after the official one: 1.265 x 100 |
+| **Detected and closed** | **14:49:36.575** | the live monitor's next pass: 12.55 s after the official crossing, 8.709 s after the feed's print (the monitor runs every 10 s). Booked 1.265, an observed last trade; no age criterion applies to it |
+| The market at the decision | 14:49:24 to 14:49:36.6 | 563 official prints, 192,438 shares, 1.24 to 1.27. Official quote at the decision: bid 1.25 x 11,400, **ask 1.26 x 5,700** (1,145 needed) |
+
+Booked: gross -21.6346%, assumed costs 1.23386%, net -22.8685%, -$272.12. Ask-based estimate at the decision (1.26): gross
+-21.154%, half a point better than the booked print. Beyond the stop: 1.63 points booked, 1.15 at the ask.
+
+**STAK (fade 801): 60-minute exit. +49.02% after assumed costs is the LIVE PAPER ESTIMATE, not a verified executable
+return (owner, 2026-12-07).** The official quote at the cover supports the cover side of the estimate. The entry side is
+unresolved: the bid showed a third to two thirds of the size, and no borrow was located. The decline itself is real on
+the official tape; a third of it happened across a 20-minute halt in which no cover was possible.
+
+| Check | Result |
+|---|---|
+| Eligibility | channel NEWS alert 14:14:10 (not a tested kind: no row). New-high alert 14:31:55, received 14:32:01.6 (6.6 s). Vendor news: none; beta -2.34 (under 3); no alert row 11-28 to 12-06; price inside $1 to $50; inside the registered entry minute |
+| Borrow evidence at the entry | a broker's stock-loan list of 14:22:02 (read 14:32:08): 100,000 shares at **326.2% a year**. A list, not a locate: no locate was requested or confirmed. The paper broker: not shortable, not easy to borrow |
+| Short-sale price test | prior close 2.64, trigger 2.376. Day low before the entry 2.46 (pre-market included); 12-04 low 2.46 against the 12-03 close 2.55: no carry-over. **Not in effect at the entry, by the bars** (the exchange's own list was not read). First print at or under 2.376: 14:56:06.4, 23 minutes after the entry; from then it binds new short sales, not a cover |
+| Entry | 14:33:08.286, paper short reference 3.94 = our feed's print of 14:33:06.26 (2.0 s old). Official quote 0.77 s before: **bid 3.92 x 100**, ask 4.00 x 6,000; 0.16 s after: bid 3.94 x 200. **303 shares needed: the bid showed 100 to 200.** Official prints 14:33:06 to 14:33:10: 3.88 to 4.09; the bid in the next 62 s ran 3.46 to 4.19 (502,736 shares that minute) |
+| Halts | no official print and no quote 14:34:42.5 to 14:54:42.7 (20 min 0 s; last print 3.25, reopening cross 2.58 x 55,969) and 14:58:13.9 to 15:03:14.0 (5 min; reopening cross 2.05 x 10,787). Our feed: no print 14:33:14.8 to 14:54. The channel posted no "halted" alert we recorded. The kind of halt was not read from the exchange |
+| Missing data | none outside the two halts: every official minute 15:03 to 15:38 has a bar |
+| Corporate actions | none on the vendor's list for 11-20 to 12-15; adjusted daily closes equal the raw ones; price continuous across both halts (3.25 to 2.58, 2.02 to 2.05): a fall, not a split |
+| Stop (4.728) before the timed exit | **not crossed**: official high after the entry 4.24 (1,933 prints to the halt read whole; 2.94 after it) |
+| Timed exit | decided 15:33:09.579. Estimated cover 1.96 = our feed's print of 15:30:01.62, **188 s old**. Official quote at the decision (15:33:09.509): bid 1.95 x 700, **ask 1.96 x 1,400** (303 needed). Between that print and the decision: 207 official prints, 29,400 shares, 1.94 to 1.99 |
+
+Live paper estimate: gross +50.2538%, assumed costs 1.23386%, net +49.0199%, +$583.30. Where the fall came from: entry
+3.94 to the last print before the halt 3.25 (+17.5 points, 93 seconds); across the halt 3.25 to 2.58 (+17.0, no cover
+possible, the reopening could have been on either side); 2.58 to 1.96 afterwards (+15.7).
+
+**Borrow costs of STAK: known, assumed, unknown (kept apart; nothing is substituted for anything).** A locate charge
+and an annualized stock-loan rate are different costs and both can apply to one short.
+
+| | What | Status |
+|---|---|---|
+| Known | a broker's stock-loan list showed 100,000 shares at 326.2% a year (list stamped 14:22:02) | an indicative list rate at one broker; not a quote to us, not a locate |
+| Known | the paper broker listed the stock as not shortable | no short was possible there |
+| Assumed | 0.5% of the notional as a locate fee, the same for every short (`est_costs.LOCATE`); 0.734% round-trip spread | the registered cost model; unchanged, not replaced by any financing figure |
+| Unknown | whether a locate existed at 14:33, for 303 shares, and its price | never requested |
+| Unknown | whether a short opened and covered the same day accrues stock-loan interest at that broker, and on what day count | the broker's convention was not verified; no daily charge is assumed or added |
+| Unknown | the entry fill for 303 shares against 100 to 200 shown at the bid | not modeled in the live estimate |
+
+**The 14:14 channel NEWS alert before STAK's entry: kept as known context; its treatment matches the existing
+definitions.** (1) A NEWS alert without the channel's headline flag is not a tested kind: the research drops it before
+any event is formed (`telegram_alert_test.load_alerts`) and the live book records it with no row ("not a cell"). So the
+stock's first tested event of the day is the new-high alert of 14:31:55, in the test and live alike. (2) Amendment F6
+bars a news-type alert and company news found by the vendor lookup at the entry: the alert traded was not news-type and
+the lookup found nothing. (3) Amendment F8 counts tested alerts on the seven prior days: none. (4) The closed test of
+2026-11-20 concerned a channel news alert AFTER the alert we short and before the end of the hold; this one came 17
+minutes 45 seconds BEFORE, so it is outside that population, and that test is not run again. No exclusion is added and
+no sealed study was opened. The alert stays on the record (alert 27996).
+
+**A mismatch found beside it, on CHGA (not on STAK): the owner approved its correction the same day (option A,
+17:04 ET); first-event-v1, live on the runner since 17:50 ET (v138, commit 5570ecb, verified); the first nightly stamps ran at 20:40 ET: 15 NEWS rows stamped (12 registered events, 3 not: entry bar under $1), the four shorts below marked, 51 NEWS rows since 11-09 still to stamp at 15 a night; no NEWS alert has passed through the live rule yet.** CHGA's channel NEWS alert of 13:38:52 carried the headline flag. Under
+the tested definitions it is the stock's event of the day: its entry bar (13:40, official open 1.0046) is inside the
+hours and $1 to $50, and the tested population takes the first such event per stock and day (`primary_events`, then
+`drop_duplicates(symbol, session)`). The no-news test then excludes it as a news event, and no later alert of that
+stock-day is a tested event. The live book filed a news-type alert as "filtered", and a filtered row did not block a
+later alert, so the new-high alert of 13:56:57 was traded. On the whole live record (counts only, no outcomes
+compared): of 35 shorts taken from 2026-11-10 to 2026-12-07, 4 were of this kind (fade 127 AMIX 11-10 after news row
+123; 365 GMM 11-18 after 364; 480 JZ 11-24 after 479; 800 CHGA 12-07 after 798). A fifth with an earlier headline NEWS
+alert (654 AMBR 12-01, news row 618) was not: that alert's entry bar opened at 0.825, under $1, so it was no event.
+
+The rule now (`sgt.fast.first_event`, label `first-event-v1`, part of `RULE_VERSION` on every decision line): a
+headline NEWS alert is qualified as an event with the short book's own entry evidence (entry bar inside the hours, a
+free-feed print within 5 minutes, $1 to $50). Qualified: a later alert of the stock that day is recorded with that
+row's id and the reason, and is not shorted. Not qualified: the later alert is handled as before. Unknown (the listener
+was away for its entry bar, or it is still undecided when the later alert's entry minute ends): the later alert is
+recorded "unknown" and not shorted. The slot follows the channel's posting time, never the order of arrival; a NEWS
+alert that arrives after another alert was decided changes nothing. Qualifying is not trading: the NEWS row itself
+stays filtered under F6, and the repeat rule and the long book read it exactly as before. What it does not prove: the
+live qualification reads the one-exchange feed, so it can differ from the official bar; the nightly job writes the
+official verdict beside it (`event_official`) and marks a short taken after a registered NEWS event as outside the
+tested population (`event_note`, `event_ref`), without changing its status, result or review membership. The four
+rows above keep everything they had; whether they stay in the registered review's sample is a separate decision for
+the owner and nothing was changed on it. STAK's 14:14 alert is not this case (previous paragraph). Not changed, each
+its own decision: the long book takes a headline NEWS alert as the stock's first event even when it is not a
+registered event (AMBR 12-01: long row 113 on news row 618, no long watch on the later registered event); 21 later
+alerts since 11-22 were recorded "duplicate" on stock-days whose only earlier rows were not events (aligning those
+would add trades); the same structure exists for rows filtered at entry for borrow, unknown beta or the off switch
+(0 shorts in the record followed one).
+
+**The four trades, three records each.** Retrieved from the records the scheduled jobs wrote (settle 20:40 ET, execution model 21:25 ET); nothing was recomputed.
+
+| Trade | Live paper estimate (one-exchange feed) | Settled rule replay (official bars) | Execution model (real quotes; a model, not fills) | Ledger label; flags |
+|---|---|---|---|---|
+| ICCM (789) | short ref 1.205; stop level 1.446 booked by rule, seen 15 min 25 s late; -21.75%, -$258.81 | entry 1.235, so stop 1.482, which the official bars did not reach; out 1.195 at 60 min; +1.5% | entry 1.22 at the quote; stop exit 1.47 at 10:01:47.9; -21.0% (5 s delay: -21.3%) | MODELED; thin, borrow conflict |
+| JLHL (794) | 8.20 to 10.00 (an observed last trade, not an executable price); -22.90%, -$272.53 | 8.195 to 9.834, stop; -21.0% | 8.09 to 9.77, stop; -21.3% (worst price of the minute: -27.3%) | UNRESOLVED; borrow conflict, price test |
+| CHGA (800) | 1.04 to 1.265; -22.87%, -$272.12 | 1.05 to 1.26, stop; -21.2% | 1.03 to 1.24, stop; -20.9% (worst price of the minute: -23.8%; 5 s delay: -23.3%) | UNRESOLVED; borrow conflict, price test; marked after news row 798 |
+| STAK (801) | 3.94 to 1.96 (print 188 s old at the exit); +49.02%, +$583.30 | 4.05 to 1.9591 at 60 min; +50.4% | 3.99 to 1.96 at 60 min; +50.4% (5 s delay: +49.8%) | MODELED; thin, borrow conflict |
+| Day | -$220.16 | +$113 (the nightly report's line) | no day sum is written by the job | 2 MODELED, 2 UNRESOLVED |
+
+The live estimate and the settled replay disagree on the day's sign, and the whole difference is ICCM: the replay enters
+at the official open of the entry minute (1.235), its stop is 1.482, and the official high after entry was 1.47, so the
+replay never stops and books +1.5% at 60 minutes. The live path entered at 1.205, its stop was 1.446, and the official
+tape traded through it at 10:01:45. The execution model, entering at the real quote (1.22), is stopped at 1.47 and
+books -21.0%. Two of the three records lose 21% on ICCM; the settled +1.5% is the replay's own entry price, not a
+better outcome that was available. The settled record stays as the frozen replay wrote it. What this does not prove:
+no fill occurred on any of the four; every borrow flag says the paper broker and the listed-shares source disagreed,
+so shortability is unknown.
+
+**The payoff of the day (descriptive; live estimates; same size and cost model for all four).**
+
+| | Trades | Dollars | Per trade, net |
+|---|---|---|---|
+| Stops | ICCM, JLHL, CHGA | -803.46 | -21.75%, -22.90%, -22.87% |
+| Timed exit | STAK | +583.30 | +49.02% |
+| Day | 4 | -220.16 (-0.231% of the book) | mean -4.63% |
+
+The one winner offset 72.6% of the three losses; it was 2.18 times the average loss. Break-even for the day needed
++67.5% net on the fourth trade. This describes one day of four trades. It is not a test, not an estimate of the
+strategy's payoff, and no rule, size or stop is changed on it. The registered review stays count-only: shorts 13 of 50 with no exclusion flag after tonight's ledger (9 sessions; ICCM and STAK added, JLHL and CHGA flagged and not counted), longs 9 of 30. The review is not due (early look at 25 shorts) and no result is read from it here.
+
+**The chart of a late-seen stop (ICCM): a demonstrated presentation defect, fixed (PR #271).** The trade chart drew
+ICCM's "cover" marker above the 10:01 candle with the booked 1.446 in its label, in the same shape as an observed
+exit, and nothing on the chart showed 10:17:10, when the stop was seen with our feed's last print at 1.08. Now every
+marker with a price sits at that price, and the words say what the price is: "short ref" and "est. cover" for the
+live paper record, "replay short" and "replay cover" for the settled replay. A stop booked by rule is a grey square
+on the candle that reached it, "stop level 1.446 reached, booked by rule, not a fill", and a separate grey circle at
+the candle of detection says "seen 10:17:10 ET, our feed last 1.08". Five separate things stay separate on the
+record: the first official print at the stop (10:01:45.222), the detection (10:17:10.64), the booked price (1.446,
+the level, an assumption), the official quote at detection (1.08 bid, 1.09 ask) and the marker (crossing candle,
+at the level). A stop resting on the full tape would have triggered at 10:01:45, before the decline; its fill is
+unknown. That the stock later fell is not a reason the short should have been kept: the stop is the rule, and
+nothing is changed on it. No calculation, position state or registered result was touched.
+
+**A separate short after the stop: asked on ICCM, registered, run once on training, FAIL.** The owner asked whether a
+stock that stops the fade and then fails can be a new, separately defined short (not a wider stop, not a cancelled
+loss, one attempt). No earlier test was this mechanism: the later-alerts test and its X-REALERT addendum enter on
+the channel's next alert, not on the tape after our own stop. The rules that prevent it today (one event per stock
+and day, the repeat rule, the late-seen stop) were listed with their purposes and left alone. One candidate was
+registered before any result (`docs/findings/prereg_post_stop_reentry_2026-12-07.md`): after the stop bar, the first
+completed bar that closes under the low of the post-stop high's bar, within 60 minutes; short at the next open; stop
+at that high or 20%, whichever is nearer; 60 minutes; once. Counts first: 944 training parents, 210 stops, 189 with
+unbroken bars, 188 triggers, 170 entries. The trigger fires on almost every stop, so it is a timing rule and was
+never called a reversal detector. An independent check before the run found no blocker. Result, one run: mean net
+-0.004% a re-entry (n 170), bound -2.2%, second half -1.63%, 86 of 170 stopped again. Per stock-day the strategy's
+mean is unchanged (+2.77%) and its 1% tail goes from -21.8% to -42.5%; stock-days worse than -30% go from 1 to 78.
+Where the stock reversed the re-entry made +5.66% (90); where it kept squeezing it lost -9.90% (37): the rule cannot
+tell them apart beforehand. A defect in the run's baseline column (the parent's result was read without its stop)
+was found after the run and corrected beside the result file; the verdict does not depend on it. Nothing was opened
+after the fail: no held-out, no variant. ICCM and the other reviewed live stops were never in the sample. No trading
+path, baseline or registered review changed.
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.

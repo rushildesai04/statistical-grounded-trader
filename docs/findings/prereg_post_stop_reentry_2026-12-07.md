@@ -4,6 +4,7 @@ STATUS: amendment 1 below is FROZEN (2026-12-07, before any result). Where it di
 replaces them; the original text is kept as written. No result of the candidate had been computed on any sample
 when it was frozen. The study script refuses to score until this file carries the approval line.
 STATUS: APPROVED BY THE OWNER 2026-12-07 for ONE training-only run of amendment 1 ("Approve option A for one training-only evaluation after completing these narrow specification checks"; "run training once and report the result, including a failure. No threshold changes or follow-up variants after seeing outcomes"). Not approved: any held-out or other evaluation set, any variant, any use in trading.
+RESULT 2026-12-07 22:49 ET: training, run once: **FAIL** (section "Result" at the end). Nothing else was opened: no held-out, no variant, no trading. The candidate is closed.
 
 Owner brief 2026-12-07 (ICCM): "The objective is to identify a genuinely new opportunity after invalidation, not
 rescue a losing trade through hindsight." This file is the registration he asked to see before any outcome is read.
@@ -293,3 +294,83 @@ A fourth correction came from the test gate, not from the reviewer: the test of 
 command, which is safe only while the approval line is absent. With the line written it failed in a checkout that
 holds no data, before reading anything, so nothing was scored. It now exercises both refusals (not approved; already
 run once) on temporary copies and can never start a scoring run.
+
+## Result (training, run once, 2026-12-07 22:49 ET, main `57653b6`): FAIL
+
+Files: `reports/post_stop_reentry/dev.json` and `dev_events.csv` (written once), trial ledger
+`post-stop-reentry-2026-12-07-dev`. The script refuses a second run. No threshold was changed and no variant was run.
+
+**The re-entry's own results (170 entries; fractions of one position, after assumed costs and the locate charge).**
+
+| Measure | Result |
+|---|---|
+| Mean net | -0.004% (before costs +1.42%) |
+| Share above zero | 44.1% |
+| Lower 95% bound of the mean | -2.20% by symbol, -1.98% by session |
+| Fixed halves | +1.55% before 2025-10-01 (87); -1.63% from it (83) |
+| Stopped a second time | 86 of 170 (50.6%), mean -14.21% |
+| 1% quantile / mean of the worst 5% (9) / worst | -21.75% / -21.56% / -21.75% |
+| Mean with the spread cost x1.5 | -0.47% |
+| Capital | 6,086 position-minutes added to 47,057 (+12.9%); at most 4 added in one session |
+| Minimum distance 3% / 8% (for the record, not a choice) | n 183, +0.14% / n 146, +0.18% |
+
+| Path after the parent's stop (hindsight classes, described before the run) | Stops | Re-entries | Mean net | Stopped again |
+|---|---|---|---|---|
+| Reversed | 104 | 90 | +5.66% | 28 |
+| Kept squeezing | 47 | 37 | -9.90% | 32 |
+| Neither | 35 | 26 | -5.09% | 14 |
+| Both | 24 | 17 | -0.71% | 12 |
+
+The trigger does not tell these apart: it fired on 188 of 189, and what it gained on the stocks that reversed it
+gave back on the ones that did not.
+
+**Gates.**
+
+| Gate | As the run wrote it | With the corrected baseline (below) |
+|---|---|---|
+| At least 100 entries | pass (170) | same |
+| Mean above zero | FAIL | same |
+| Lower bound above zero, session and symbol | FAIL | same |
+| Both fixed halves positive | FAIL | same |
+| No month above half of the total | FAIL (the total is not positive) | same |
+| Re-entry 1% quantile not below -27% | pass (-21.75%) | same |
+| Stock-day 1% quantile within 5 points of the existing strategy | pass, on a wrong baseline | FAIL (-42.47% against -21.75%) |
+
+Four gates fail on the re-entry's own results. The verdict does not depend on the correction.
+
+**A defect in the run's baseline, found after the run; corrected beside the file, not over it.** The script read the
+parent's result from `gross_60` of the trade file, which is the 60-minute result WITHOUT the 20% stop. The fade's
+registered result with its stop is `net` of `reports/fade_news/dev_events.csv`. So every "existing strategy" figure
+in `dev.json` (mean per parent, stock-day tails, stopped parents' mean, days worse than -30%) describes a strategy
+with no stop and is wrong; the seventh gate was read against it. The stop detection itself is right: the 210 stops
+the script found are exactly the 210 stop results of the registered record. The re-entry's results and gates one to
+six never used that column. The independent check (A8) did not catch it, and neither did the tests, which used
+made-up parent results. `reports/post_stop_reentry/dev_correction.json` holds the corrected read, computed from the
+run's saved events and the registered results; the candidate was not scored again. The script now reads the
+registered result (test added); `dev.json` is left as written.
+
+| Per parent stock-day (944) | Existing strategy | Existing plus one re-entry |
+|---|---|---|
+| Mean net | +2.772% | +2.772% (added: -0.001%) |
+| 1% quantile | -21.75% | -42.47% |
+| Mean of the worst 5% (48) | -22.49% | -39.19% |
+| Worst | -31.17% | -48.13% |
+| Stock-days worse than -30% | 1 | 78 |
+| Stock-days worse than -40% | 0 | 20 |
+| Stopped parents (210), mean | -21.59% | -21.59% |
+
+On the 170 stock-days that re-entered, the first loss averaged -21.50% and the two together -21.51%; the 86 stopped
+twice averaged -35.74% together.
+
+**Reading.** On training the re-entry added nothing to the average and doubled the worst stock-days: one in two
+re-entries was stopped again. This is the failure the owner's brief named beforehand ("Do not let a positive re-entry
+average conceal substantially worse cumulative tail risk"); here the average was not even positive.
+
+**What this does not prove.** It is one definition on one sample, read once. It does not show that no post-stop
+setup exists; it shows that this one, defined before the result, does not pass. It does not show the first stop was
+wrong or right. The 3% and 8% rows are within noise of zero and are not candidates. The scoring assumed timely
+full-tape stop detection, which the current feed does not have.
+
+**Next decision (the owner's).** Recommended: close it. A failed training run gives no reason to open any evaluation
+set, and none was opened. The held-out period, the sealed studies and the live record are untouched. A different
+post-stop idea would need its own distinct hypothesis and registration, not a variant of this trigger.

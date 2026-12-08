@@ -303,3 +303,20 @@ def test_a_parent_without_bars_stays_in_every_per_parent_figure():
     assert s["parents"] == 422 and s["added_per_parent"] == pytest.approx(120 * 0.04 / 422)
     assert s["existing_mean_per_parent"] == pytest.approx((120 * -0.212 + 300 * 0.03 + 2 * -0.10) / 422)
     assert s["added_per_stopped_parent_abstentions_as_zero"] == pytest.approx(0.04)      # the two are not stops
+
+
+def test_the_parent_result_is_the_registered_one_with_its_stop(monkeypatch):
+    """Found after the single run of 2026-12-07: the existing strategy's figure was read from the 60-minute result
+    without the stop. A stopped fade that later fell must count as its registered loss, never as a gain."""
+    st = _study()
+    import sgt.intraday.store as store
+
+    class NoBars:
+        def __init__(self, *a, **k): pass
+        def read_frame(self, *a, **k): return None
+
+    monkeypatch.setattr(store, "ParquetBarStore", NoBars)
+    p = pd.DataFrame({"symbol": ["CRNC"], "session": ["2025-01-03"], "entry_ts": ["2025-01-03 14:34:00+00:00"], "entry": [11.06],
+                      "cost_rt": [0.0077004], "gross_60": [0.2407], "net": [-0.2127004]})
+    t = st.build(p, with_results=True)
+    assert t.parent_net.iloc[0] == pytest.approx(-0.2127004)
