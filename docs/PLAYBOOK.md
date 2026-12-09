@@ -1649,6 +1649,35 @@ night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
 
+### 2026-12-09: where the alert books lose (one registered diagnostic on every event, both directions)
+
+Owner: "Determine where the system loses its advantage, if it has one. Do not stop at 'the rule was followed'."
+Full text, tables and intervals: `findings/alert_path_diagnosis_2026-12-09.md` (registration
+`prereg_alert_path_diagnostic_2026-12-09.md`, written before the run; harness `scripts/alert_path_diagnostic.py`).
+The held-out period was not read and nothing was computed by the price-test flag.
+
+| Finding | Development (2,345 events) | Forward (190 events, 27 sessions) |
+|---|---|---|
+| The alert posts after the run | +16.0% in the 15 minutes before | +20.1% |
+| Buying it loses at every horizon, before and after costs | net -2.2% at 5 min to -4.1% at 60, every interval below zero | net -4.1% to -4.5%, intervals below zero to 60 min |
+| Shorting it has a small gross drift | rule gross +2.37%, modeled costs 1.39, net +0.97% [+0.33%, +1.57%] | gross +1.67%, net +0.24% [-2.48%, +2.97%] |
+| The short's mean is its best trades | -1.00% without the best 5% of events | -1.92% |
+| The mix of alerts changed | $1 to $2 stocks 28%, run-up of 30% or more 13% | 43%, 21% |
+
+Read: the long book loses at the choice of direction, which no entry, size or exit can repair. The short book has
+no established edge: a gross drift about 1.7 times its modeled cost, an unknown real borrow cost, and a forward
+interval five points wide. Live selection, entry price, timing and the borrow listing are each "not shown" as the
+place the result is lost.
+
+Every alert trade was selected by a fixed rule with its reason stored at the decision. The model-written review on
+the trade page is written after the close with the outcome known; it selected nothing and now says so on the page.
+
+No new rule on these alerts is proposed. Proposed instead, each the owner's to accept: (1) no further engineering
+on the long book; its registered review at 30 (10 today) retires or keeps it; (2) a screen for any future source
+before a rule is built on it (both directions, fixed horizons, gross drift at least three times full cost, mean
+above zero without the best 5%). The short is decided by the reviews already registered (forward replay at 300:
+184 today; real-quote cohort at 50: 16 today) and by whether any broker confirms a locate.
+
 ### 2026-12-05: the dollars of an alert trade are what the book booked (one figure on every page)
 
 Audit of the site against the ledgers. Every book reconciles to its own ledger. One display inconsistency was found and removed: the Fade Tape cards sized a settled trade on the book's value before its DAY; the book compounds its settled trades in settlement order. For a trade settled the same night the two differ by a few dollars. For a trade restated later they differ by the move of the book in between, and every later card moved when the old trade was restated.
