@@ -673,7 +673,10 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
             # an offer already outside the stop / target: recorded with its class and reason, not opened, no text.
             quote_once, priced = long_quote.once(venue_quote), None
             if price_from_offer:
-                priced = price_entry(db, s, t, quote_once, row["symbol"], now)
+                # the quote is read NOW, which can be many seconds after this pass began (every candidate before
+                # this one cost a bar request; SWEEP_EVERY exists for that reason). Its age is measured at the read:
+                # against the pass's start a fresh quote would look like one from the future and be refused.
+                priced = price_entry(db, s, t, quote_once, row["symbol"], fixed or utcnow())
                 if priced.get("class"):
                     _insert(db, row, s, t, OVER, now, reason=priced["cause"], priced=priced, entry_rule=ENTRY_RULE,
                             not_opened={"class": priced["class"], "cause": priced["cause"],

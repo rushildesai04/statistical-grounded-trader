@@ -196,6 +196,22 @@ def test_without_the_flag_the_tick_loop_books_at_the_signal_price_as_before_and_
     assert b["est_entry"] == 10.64 and b["entry"] != 10.64            # the estimate and the replay stay two records
 
 
+def test_the_quote_is_aged_at_its_read_not_at_the_start_of_the_pass(db, monkeypatch):
+    """A live pass reads its clock once, then spends seconds on bar requests before it reaches a booking. A quote
+    stamped inside that time is fresh at the read; measured against the pass's start it would look like a quote from
+    the future and the long would be refused as unpriceable."""
+    clock = iter([NOW])
+    late = (pd.Timestamp(NOW) + pd.Timedelta(seconds=20)).to_pydatetime()
+    monkeypatch.setattr(lb, "utcnow", lambda: next(clock, late))        # the pass began at NOW; every later read: +20 s
+    tb.alert_row(db)
+    stamp = (pd.Timestamp(NOW) + pd.Timedelta(seconds=18)).isoformat()   # the exchange stamped it 18 s into the pass
+    n = lb.tick(db, tb.feed(tb.DAY), [].append, venue_quote=lambda s: quote(at=stamp), price_from_offer=True)
+    (t,) = tb.trades(db)
+    p = json.loads(t["priced"])
+    assert n == 1 and (t["status"], t["est_entry"]) == ("open", 10.64)
+    assert (p["age_s"], p["at"]) == (2.0, stamp) and pd.Timestamp(p["booked_at"]) == pd.Timestamp(late)
+
+
 def test_the_offer_is_usable_only_by_the_named_criteria():
     ok = lq.offer(lambda s: quote(), "ABCD", NOW)
     assert ok == {"px": 10.64, "size": 300.0, "at": quote()["at"], "age_s": 3.0, "bid": 10.58, "bid_size": 200.0,
