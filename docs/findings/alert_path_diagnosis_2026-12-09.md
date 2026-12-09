@@ -8,20 +8,30 @@ and pushed at 12:15 ET before any of its figures existed; harness `scripts/alert
 period on 2026-12-09, plus the registered record named where it is used. The harness first reproduced the published
 baseline exactly: development 2,345 of 2,345 events (mean +0.97%), forward 184 of 184.
 
-Periods: DEV = 2025-01-03 to 2026-06-30 (2,345 events, 354 sessions; explored for months, so nothing on it confirms
-anything). FWD = 2026-10-30 to 2026-12-08 (190 events on 27 sessions, 184 with a scoreable hour). The held-out period
-was not read. Nothing was computed by the price-test flag. Square brackets are 95% intervals by session bootstrap.
-All figures are per event, as a share of the entry price; none is a broker fill.
+| Period | Sessions | Events | Scored by the registered rule | Note |
+|---|---|---|---|---|
+| DEV | 2025-01-03 to 2026-06-30 (354) | 2,345 | 2,345 | explored for months: nothing on it confirms anything |
+| FWD | 2026-10-30 to 2026-12-08 (27) | 190 | 184 | the 6 others are alerts of the half day 2026-11-27 whose entry bar falls after that day's 13:00 ET close: no regular-hours price follows the entry, the published forward record leaves them unscored, and so does this. Run-up, delay and mix use all 190 (the alerts were posted). Every outcome figure (horizons, rule, path, trimmed means) uses the 184. **Corrected the same day:** the first version of the horizon rows used 190, see "Correction" in section 2 |
+
+The held-out period was not read. Nothing was computed by the price-test flag. Square brackets are 95% intervals by
+session bootstrap. All figures are per event, as a share of the entry price; none is a broker fill.
+
+**What this document can and cannot say.** It describes where the present results come from on the population it
+measured. It proves no cause. Each "SUPPORTED" below means a named comparison whose interval excludes the
+alternative, on that population, under that entry and those costs; nothing more.
+
+**Decisions taken on it (owner, 2026-12-09, after reading it).** Recorded in section 8. Sections 5 and 6 are kept as
+they were proposed, with each superseded line marked.
 
 ## 0. The answer first
 
 | Question | Answer |
 |---|---|
-| 1. Where is the expected return lost? | **Longs: at the choice of direction.** After these alerts the price falls on average. Buying loses before costs at every horizon, in both periods, with intervals that exclude zero. No entry, size or exit rule downstream can repair a negative gross drift. **Shorts: nowhere in particular, because there is little to lose.** The short has a gross drift of about +2.4% a trade (rule, DEV). The spread (0.89%) and the ASSUMED locate (0.5%) take 1.4 of it. What is left (+0.97%) is smaller than any one of: the cost of the stop (0.83), a four-point change in the stop-out share, or the best 5% of trades |
+| 1. Where is the expected return lost? | **Longs: at the choice of direction, on the population tested.** That population is every first alert of a tested kind, bought at the registered entry bar and held to a fixed horizon. Direction (gross, before any cost): the average move after the entry is down at every horizon in both periods; the interval excludes zero at every horizon on DEV and at 5, 15 and 60 minutes on FWD (not at 30 minutes or the close). Return (net of the modeled spread): negative with an interval below zero at every horizon on DEV and at 5, 15 and 60 minutes on FWD (not at 30 minutes or the close). What this does not prove: a negative unconditional drift does not show that no selective long rule could work. It shows that a selective rule must overcome it, and the selective rules evaluated so far (the long setups of section 4) did not. **Shorts: nowhere in particular, because there is little to lose.** The short has a gross drift of about +2.4% a trade (rule, DEV). The spread (0.89%) and the ASSUMED locate (0.5%) take 1.4 of it. What is left (+0.97%) is smaller than any one of: the cost of the stop (0.83), a four-point change in the stop-out share, or the best 5% of trades |
 | 2. What supports that? | Section 2: eleven possibilities, each with its comparison and interval. Four are supported, seven are not shown |
 | 3. What is unresolved? | Whether the short's drift still exists (FWD rule gross +1.67% [-0.87%, +4.26%]) and whether it can be executed (a share listed is not a locate). Both are already the subject of registered forward decisions; neither can be answered sooner by analysis |
 | 4. Engineering corrections done | The model-written trade review now says it was written after the trade and selected nothing (section 1.2). The corrections of the same day's offer-entry rollout are PR #282 |
-| 5. The highest-value experiment | **None new is justified on this alert universe.** The two questions that matter for the short are already registered with fixed endpoints (section 5). A new condition on the same alerts would be a further cut of explored data. Two changes are proposed instead: stop engineering the long book and let its registered review end it or keep it; and screen any future source with this harness before a rule is built on it |
+| 5. The highest-value experiment | **None new is proposed on this alert universe.** The two questions that matter for the short are already registered with fixed endpoints (section 5). A new condition on the same alerts would be a further cut of explored data. Two changes are proposed instead: stop engineering the long book and let its registered review end it or keep it; and screen any future source with this harness before a rule is built on it |
 | 6. What would make us adopt, reject, replace or retire | Section 6: the fixed numbers, already registered, with the count today and the expected date |
 
 ## 1. The decisions, not the explanations
@@ -40,8 +50,9 @@ All figures are per event, as a share of the entry price; none is a broker fill.
 | Exit | stop 20% above the entry, else the 60th minute | exploration on training, then the registration | the stop costs 0.83 of gross (3.20% without, 2.37% with) and removes the worst cases (-78% on training, playbook section 3 point 8). 24.7% of events are stopped; 25% of those would have ended in profit at the hour |
 | Costs | modeled spread 0.89% a round trip; locate 0.5% ASSUMED | spread checked against real quotes on 2,925 fades (playbook 3.16); the locate has no evidence | 1.39 of the 2.37 gross: 59% |
 
-The long book runs the same alerts through setups (base break and the others) and buys. Its chain differs at the
-direction stage only in the sense that matters: section 2, possibility 3.
+The long book runs the same alerts through setups (base break and the others) and buys a selected subset. This
+diagnostic measured buying EVERY event at the entry bar, not the setups; the setups' own evidence is the earlier
+registered tests and the live record (section 4).
 
 ### 1.2 Which explanations existed before the trade
 
@@ -61,9 +72,9 @@ particular describes a point that 79% of all fades show (section 2, possibility 
 
 | # | Possibility | Comparison | DEV | FWD | Reading |
 |---|---|---|---|---|---|
-| 1 | The alert arrives after the useful move | run-up in the 15 minutes before posting; then the long from the entry | run-up +16.0% [+15.3%, +16.8%]; long gross at 5 / 15 / 30 / 60 min: -1.34% / -1.70% / -2.28% / -3.20% | run-up +20.1% [+17.5%, +22.9%]; long gross -3.13% / -3.77% / -2.42% / -3.59% | **SUPPORTED for a buyer.** The up-move is over when the alert posts |
-| 2 | The alert marks activity, not a tradable direction | the average best point in each direction inside the hour against the average drift | best point for a short 14.6% below the entry, best point for a long 16.2% above it; drift at the hour 3.2% down; 55% of rule shorts end above zero | 17.6% below, 20.2% above; drift 3.6% down; 50% above zero | **Mostly so.** The price travels about as far each way. There is a direction (down), and it is about a fifth of the travel |
-| 3 | The system takes the wrong side, or trades when it should abstain | long net at each horizon | -2.23% [-2.61%, -1.87%] at 5 min to -4.10% [-4.96%, -3.28%] at 60 | -4.07% [-5.54%, -2.46%] at 5 min; -4.52% [-7.50%, -1.27%] at 60 | **SUPPORTED for the long book.** Every interval is below zero in both periods |
+| 1 | The alert arrives after the useful move | GROSS direction: run-up in the 15 minutes before posting; then the long from the entry, before costs | run-up +16.0% [+15.3%, +16.8%]; long gross at 5 / 15 / 30 / 60 min: -1.34% [-1.68%, -0.99%] / -1.70% [-2.25%, -1.15%] / -2.28% [-2.95%, -1.57%] / -3.20% [-4.04%, -2.34%] | run-up +20.1% [+17.5%, +22.9%]; long gross -2.33% [-3.90%, -0.73%] / -3.00% [-4.97%, -0.91%] / -1.60% [-4.19%, +1.05%] / -2.80% [-5.59%, -0.10%] | **SUPPORTED for a buyer at the entry bar, as a statement about direction:** on average the up-move is over when the alert posts (FWD at 30 minutes: not shown) |
+| 2 | The alert marks activity, not a tradable direction | the average best point in each direction inside the hour against the average drift | best point for a short 14.6% below the entry, best point for a long 16.2% above it; drift at the hour 3.2% down; 55% of rule shorts end above zero | 17.6% below, 20.2% above; drift 2.8% down; 50% above zero | **Mostly so.** The price travels about as far each way. There is a direction (down), and it is about a fifth of the travel |
+| 3 | The system takes the wrong side, or trades when it should abstain | NET return: the long at each horizon after the modeled spread (a separate statement from row 1: this one includes costs) | -2.23% [-2.61%, -1.87%] at 5 min to -4.10% [-4.96%, -3.28%] at 60; close -3.74% [-5.74%, -1.44%] | -3.26% [-4.69%, -1.60%] at 5 min; -3.92% [-5.91%, -1.84%] at 15; -2.53% [-5.06%, +0.27%] at 30; -3.73% [-6.35%, -0.89%] at 60; close -3.33% [-8.25%, +2.22%] | **SUPPORTED for buying every event at the entry bar:** the interval is below zero at every horizon on DEV and at 5, 15 and 60 minutes on FWD (FWD at 30 minutes and the close: not shown). The live long book buys a selected subset by setup rules; its own record is the registered review (section 6, L), not this row |
 | 4 | The entry price consumes it | posting to the registered entry; live entry against the registered one | +2.28% further up before the entry (this helps a short and hurts a long) | +3.10% [+1.79%, +4.48%]; live shorts 0.58% under the registered price, median 0.00% [-1.19%, +0.03%] | Not shown for the short. For a long it is part of 1 |
 | 5 | The price moves in favour only briefly | minute of the hour's low; share of events 5% or more in favour at some point | low at minute 22 (median); 79% show 5% or more; of those, 30% end at zero or worse | low at minute 16; 84% show 5% or more; of those, 40% end at zero or worse | Not shown as a fault of the rule: the short's gross grows with time (1.34 / 1.70 / 2.28 / 3.20). Almost every fade shows a "best exit"; that is the path, not a missed profit |
 | 6 | The stop is badly matched to the movement | average worst point of a short; stopped trades that would have ended in profit | worst point +16.2% [+15.2%, +17.2%], larger than the average best point (14.6%); 24.7% stopped, 25% of those right in the end | worst point +20.2%; 29.9% stopped, 29% of those right | A known trade-off, not a defect: without the stop the mean is higher (+0.83) and the worst cases reach -78% (training, playbook section 3 point 8) |
@@ -82,7 +93,32 @@ direction. Median listed fee 45% a year: a listing and a rate, not a locate and 
 Three figures outside the registered table were computed while reading the output, by mistake: DEV rule net by
 half-year (+1.1%, +1.8%, +0.5%), the average absolute 60-minute move (DEV 14.7%), and the correlation of the
 15-minute run-up with the short's 60-minute result (DEV 0.06). They are reported so that nothing looked at is
-hidden. No statement here rests on them.
+hidden. No statement here rests on them. They are exploratory: seen once, outside any registration, on explored
+data. None of them can be cited as validation for a later choice (a period split, a volatility bound, a run-up
+condition); a rule built on one of them would need its own registration and data it has not seen.
+
+**Correction (2026-12-09, afternoon; a defect in the first version of this document).** The owner asked for the
+190 forward events against the 184 scored to be explained. The explanation exposed an error: the six unscored
+events are alerts of the half day 2026-11-27 whose entry bar came after the 13:00 ET close. The harness had no
+regular-hours price after those entries and, for the fixed horizons only, fell through to "the last close", a
+price from BEFORE the entry. It reported six "long results" of -11% to -45% at every horizon. The forward horizon
+rows therefore overstated the long's loss and the short's gain by about 0.8 points:
+
+| FWD figure | First version (190, six invalid) | Corrected (184) |
+|---|---|---|
+| long net, 5 min | -4.07% [-5.54%, -2.46%] | -3.26% [-4.69%, -1.60%] |
+| long net, 30 min | -3.36% [-6.23%, -0.43%] | -2.53% [-5.06%, +0.27%] |
+| long net, 60 min | -4.52% [-7.50%, -1.27%] | -3.73% [-6.35%, -0.89%] |
+| short net, 5 min | +1.70% [-0.01%, +3.09%] | +0.90% [-0.71%, +2.32%] |
+| short net, 60 min | +2.15% [-0.92%, +5.13%] | +1.37% [-1.48%, +4.01%] |
+
+What changes in the reading: on FWD the long's net interval at 30 minutes now includes zero (it did not before).
+What does not change: every DEV figure (no DEV event has an entry after its close); the registered rule's figures
+in both periods (+0.97%, +0.24%); the path, trimmed-mean, strata, mix and timing figures. The harness now gives
+such an event no horizon figure, with a test; the test that had encoded the error on flat bars is corrected. The
+forward period was re-run with the corrected harness; the first run's outputs are kept beside it
+(`reports/alert_path/fwd_run1_original.json`). A deterministic correction of a reporting defect, not a second
+evaluation: no definition, horizon or stratum was changed.
 
 Two harness fixes were made after the registration and before any new figure was read, both found by the baseline
 reconciliation (commit c18077b): a JSON type error, and six forward events with no regular-hours window that the
@@ -94,8 +130,8 @@ published record leaves unscored and the harness now leaves unscored too.
 |---|---|---|---|---|---|
 | DEV short (spread and 0.5% locate) | -0.05% [-0.41%, +0.30%] | +0.30% [-0.23%, +0.82%] | +0.89% [+0.16%, +1.59%] | +1.81% [+1.00%, +2.64%] | +1.46% [-0.96%, +3.54%] |
 | DEV long (spread) | -2.23% [-2.61%, -1.87%] | -2.59% [-3.13%, -2.06%] | -3.18% [-3.91%, -2.47%] | -4.10% [-4.96%, -3.28%] | -3.74% [-5.74%, -1.44%] |
-| FWD short | +1.70% [-0.01%, +3.09%] | +2.34% [-0.13%, +4.46%] | +0.98% [-1.90%, +3.86%] | +2.15% [-0.92%, +5.13%] | +1.76% [-4.15%, +6.70%] |
-| FWD long | -4.07% [-5.54%, -2.46%] | -4.71% [-6.97%, -2.33%] | -3.36% [-6.23%, -0.43%] | -4.52% [-7.50%, -1.27%] | -4.13% [-9.21%, +1.63%] |
+| FWD short (184 scored) | +0.90% [-0.71%, +2.32%] | +1.57% [-0.59%, +3.51%] | +0.17% [-2.42%, +2.73%] | +1.37% [-1.48%, +4.01%] | +0.97% [-4.79%, +5.95%] |
+| FWD long (184 scored) | -3.26% [-4.69%, -1.60%] | -3.92% [-5.91%, -1.84%] | -2.53% [-5.06%, +0.27%] | -3.73% [-6.35%, -0.89%] | -3.33% [-8.25%, +2.22%] |
 
 These horizons have no stop. They describe the path; none is a candidate exit and none is chosen. The registered
 rule (20% stop, 60 minutes) is the +0.97% and +0.24% of section 2.
@@ -134,6 +170,8 @@ drift's persistence is the second question, and it needs several hundred more tr
 
 ### 5.1 The long book: stop building on it; its registered review decides it
 
+*Decided by the owner on 2026-12-09: choice A (section 8).*
+
 | | |
 |---|---|
 | Decision changed | not a trading rule: where the engineering goes, and what ends the book |
@@ -144,11 +182,14 @@ drift's persistence is the second question, and it needs several hundred more tr
 | Frequency and tail | unchanged until the review. At the test size (about $500) a long that loses 3% is about $15 |
 | What changes today | on the owner's word only: no further long-book rule, entry or pricing work unless it fixes a defect in a record. The open long decisions of the same day (D1 to D5, `long_offer_entry_corrections_2026-12-09`) stay the owner's; none of them can change the sign of the drift |
 
-The evidence alone supports ending the long book now. The owner's standing instruction (2026-11-18) is that longs
-stay on, and a registered review exists; so the proposal is to finish that review without spending more on the
-book, not to switch it off. That choice is the owner's (section 6, L).
+The owner's instruction of 2026-11-18 was that longs stay on, and a registered review exists; so the proposal is
+to finish that review without further strategy work on the book, not to switch it off. That choice is the owner's
+(section 6, L).
 
 ### 5.2 A screen before any rule is built on a source
+
+*Owner, 2026-12-09: NOT adopted as a rule. It stays a research proposal (section 8). The "three times cost" line
+and the "first use" line below are withdrawn; they are kept so the record shows what was proposed.*
 
 | | |
 |---|---|
@@ -162,7 +203,7 @@ book, not to switch it off. That choice is the owner's (section 6, L).
 
 ### 5.3 Considered and not proposed
 
-- A shorter hold for the short. FWD's first five minutes look good (+1.70% net); DEV's are -0.05%. Choosing a
+- A shorter hold for the short. FWD's first five minutes are +0.90% net [-0.71%, +2.32%]; DEV's are -0.05%. Choosing a
   horizon from this table is what the registration forbids, and the earlier hold tests are comparable and negative.
 - A later or a limit entry to sell into the squeeze. Tested, comparable, negative (section 4).
 - Trading only where shares are listed. Not shown to differ; it is already a registered forward decision.
@@ -177,12 +218,32 @@ book, not to switch it off. That choice is the owner's (section 6, L).
 | S2. Short, executable cohort on real quotes (`exec_book`) | at 50: RETIRE at an average at or under -2%; KEEP needs above 0 and a lower bound above -2%; otherwise extended once to 100 or 2027-02-26. Early look at 25: pause under -5% | 16 of 50, 10 sessions | count only until due |
 | S3. Short, the access question | proposed here, the owner's to accept: if by the S1 decision no broker has confirmed a locate at the alert for these stocks at a known cost, the short book is called "not executable as tested" in every report, whatever S1 and S2 say | no locate has ever been confirmed; listings only | needs the broker steps already prepared (`locate_feasibility_2026-12-02.md`) |
 | L. Long, registered review | at 30: RETIRE at an average at or under 0; KEEP needs above 0 and a lower bound above -1%. Early look at 15: pause under -3% | 10 of 30, 7 sessions | choices: **A** finish the review, no further engineering (recommended, consistent with the registration); **B** end the book now on the evidence of section 2 |
-| The source itself | if S1 drops the short, this alert channel has no supported use on either side and further cuts of it stop (`economic_assessment_2026-11-27` section 6 said the same) | | replaced by nothing until a source passes the screen of 5.2 |
+| The source itself | if S1 drops the short, this alert channel has no supported use on either side and further cuts of it stop (`economic_assessment_2026-11-27` section 6 said the same) | | the stock-loan source is decided by its own registration, unchanged (section 8) |
 
 ## 7. What this does not show
+
+- A cause. The comparisons say where the present results come from on the measured population; none of them
+  establishes why the alerts behave this way, or that they will go on doing so.
+- That no selective long rule on these alerts could work. The unconditional drift is negative; the evaluated
+  selections lost; other selections are untested, and none is proposed.
 
 - That the short has an edge, or that it has none. FWD is 184 events with intervals of five points.
 - Anything about execution beyond one broker's listing: no locate, no fee, no fill.
 - Any exit. Best points, horizons without a stop and "stopped then right" are descriptions of paths.
 - Anything about the held-out period or the price-test class: neither was read.
 - Why the mix of alerts changed, or that the change caused the forward result.
+
+## 8. The owner's decisions on this document (2026-12-09, afternoon)
+
+| # | Decision | What it means here |
+|---|---|---|
+| L | **A.** "Complete the registered review, including its early-pause condition. Stop further strategy refinements on this alert-based long approach. Continue necessary correctness, recording, and operational fixes." | the long book keeps trading on paper under its registered rules. At 15 modeled longs: pause if the average is under -3%. At 30: retire at an average at or under 0; keep needs above 0 and a lower bound above -1%. Today 10 of 30 |
+| | "The registered retirement criteria remain authoritative. An earlier instruction against recommending shutdown must not override a subsequently approved retirement rule." "If it fails, retire it under the defined process. Do not preserve it indefinitely because the implementation is correct." | the instruction of 2026-11-18 no longer stands against the review: when the review says pause or retire, that is what is reported and done |
+| S | The screen of 5.2 is "a research proposal, not a proven standard". "Three times modeled cost is an arbitrary margin unless justified." Removing the best 5% is a stress test, not a rejection rule: it "could exclude approaches intentionally dependent on rare large winners" | no screen is in force. Nothing is accepted or rejected by it |
+| | For a future source, defined beforehand: point-in-time event construction and realistic eligibility; gross and net opportunity under explicit cost scenarios; liquidity, borrow and capacity constraints; dependence on exceptional events and tail losses; multiple-testing treatment across directions and horizons; independent validation and a bounded research budget | each future source gets its own registration with these six items, approved before any evaluation |
+| | "Keep the stock-loan source's existing 300-event registration unchanged. Do not bolt new pass/fail criteria onto it or inspect sealed results early." | `prereg_borrow_scan_forward_2026-11-18` decides that source by its own text, once, at 300 events. Counts only until then |
+| X | "Use 'execution feasibility not established' while broker approval, order feasibility, or costs are unresolved." | the label of the short book today, in place of the proposed S3 wording |
+| | "A missing confirmed locate does not by itself prove every short was impossible; broker arrangements differ. Conversely, listed shares and a positive replay never establish an executable edge." "When evidence shows the specific assumed order was invalid or unavailable, say 'not executable as modeled' for that case." | "not executable as modeled" is said per trade, on evidence about that order (for example a price-test restriction in force); never of the book as a whole |
+
+Next economic milestone, in the owner's words: "evidence at the registered reviews plus usable broker/data access".
+No further filter, no restart of a failed research line.

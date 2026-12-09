@@ -249,6 +249,9 @@ def mismatch(book: str, path: Path = LEDGER, outside=(), today: str | None = Non
     return {"ids": ids, "n": len(rest), "mean": sum(rest) / len(rest) if due and rest else None}
 
 
+FEASIBILITY = "execution feasibility not established"
+
+
 def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = None) -> str | None:
     """One line for the nightly summary: the forward sample only (trades from REVIEW_FROM); None while it is empty.
     ``outside`` = per book, the ids of trades marked outside the tested population (see ``mismatch``)."""
@@ -283,5 +286,8 @@ def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = N
     # session behind the day's settled results beside it. It says which session it runs through.
     last = max((s[b]["span"][1] for b in BOOKS if s[b]["span"]), default=None)
     through = f", trades through {last[5:]}" if last else ""
-    return f"executable baseline since {REVIEW_FROM[5:]}{through} (a model, not fills; a research ledger, not stop " \
-        "protection): " + "; ".join(parts) if parts else None
+    # Owner 2026-12-09: "Use 'execution feasibility not established' while broker approval, order feasibility, or
+    # costs are unresolved." "Listed shares and a positive replay never establish an executable edge." The ledger's
+    # registered name ("executable baseline": the trades with no exclusion flag) stays; the label says what it is not.
+    return f"executable baseline since {REVIEW_FROM[5:]}{through} (a model, not fills; {FEASIBILITY}; a research " \
+        "ledger, not stop protection): " + "; ".join(parts) if parts else None

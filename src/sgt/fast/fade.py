@@ -163,6 +163,11 @@ BORROW_NONE = "no shares to borrow at IBKR (a real account could not short it)"
 BORROW_FEW = "too few shares to borrow at IBKR for this size"
 BORROW_UNKNOWN = "borrow unknown at entry (no fresh IBKR list): no short"
 BORROW_REASONS = (BORROW_NONE, BORROW_FEW, BORROW_UNKNOWN)
+# Owner 2026-12-09 (decision D3, first-event-v3): "qualifying first events hold the slot across unknown-beta/book-off
+# refusal". These refusals are PERMISSIONS: each is written after the entry print was read inside the five minutes and
+# found inside $1-50, which is what makes an alert the stock's event of the day (``first_event``). A row refused for
+# one of them holds the day's slot; a later alert of that stock-day is recorded with its row id, not shorted.
+PERMISSION_REASONS = (*BORROW_REASONS, BETA_UNKNOWN, OFF_REASON)
 # Alerts the short did not take although they were events in a tested cell with a priced entry bar.
 EVENT_FILTERS = (NEWS_REASON, BETA_REASON, BETA_UNKNOWN, REPEAT_REASON, OFF_REASON, *BORROW_REASONS)
 
@@ -223,10 +228,12 @@ RULE_VERSION = ("fade 2026-11-21: F6 no-news, F7 beta<3 (unknown = no short), F8
                 "restart) | first event 2026-12-07 (first-event-v1): a headline NEWS alert that qualifies as an event "
                 "holds the stock's slot for the day; a later alert is recorded with its row id, not shorted; unknown "
                 "qualification = not shorted | first event 2026-12-09 (first-event-v2): an alert refused for borrow at "
-                "its entry holds the slot as well")
+                "its entry holds the slot as well | first event 2026-12-09 (first-event-v3): so does one refused at its "
+                "entry because its beta was unknown or because the book was off")
 # 2026-12-07: decision lines written by runner v137 and earlier carry the label without the first-event part; the rule
 # took effect with the deploy of this change (docs/PLAYBOOK.md, section 5, 2026-12-07).
 # 2026-12-09: lines written by runner v144 and earlier carry it without the first-event-v2 part (owner 2026-12-09).
+# 2026-12-09: lines written by runner v146 and earlier carry it without the first-event-v3 part (owner's decision D3).
 RECORDED = ("status", "reason", "news_own", "beta")     # a row update that touches one of these is a decision
 
 
@@ -702,25 +709,20 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
         _set(db, r["id"], "pending", status="filtered", reason=f"price {_fmt(px)} outside $1-50")
         return
     if no_beta:                                       # read again on every pass of the entry window, then no short
-        if now - posted > MAX_ENTRY_DELAY:
-            _set(db, r["id"], "pending", status="filtered", reason=BETA_UNKNOWN)
+        if now - posted > MAX_ENTRY_DELAY:            # first-event-v3: refused, and still the stock's event of the day
+            _set(db, r["id"], "pending", status="filtered", reason=BETA_UNKNOWN,
+                 **_event_cols(r, px, saw, now, BETA_UNKNOWN))
         return
     if need_borrow and (why := no_shares(db, r, px)) is not None:   # owner 2026-11-16: no shares, no short (no text)
         # Owner 2026-12-09 (first-event-v2): refused for borrow, and still the stock's event of the day. Its entry
         # print is in hand and inside the band, which is what makes an alert an event; the refusal and that record
         # are ONE row update. Should the record itself fail to build, the refusal is still written (fail closed on
         # the trade) and the fault is logged: the row then holds nothing, as before this version.
-        from sgt.fast import first_event as fe
-
-        try:
-            held = fe.refused_cols(r, px, _print_at(saw, px), now)
-        except Exception:  # noqa: BLE001 - logged; the refusal below is written either way
-            log.exception("event record of fade %s (refused for borrow) could not be built", r["id"])
-            held = {}
-        _set(db, r["id"], "pending", status="filtered", reason=why, **held)
+        _set(db, r["id"], "pending", status="filtered", reason=why, **_event_cols(r, px, saw, now, why))
         return
     if is_off(db):                                    # owner 2026-11-12: a would-be short, not taken (no text)
-        _set(db, r["id"], "pending", status="filtered", reason=OFF_REASON)
+        # first-event-v3 (owner 2026-12-09, D3): the same record as a borrow refusal, for the same reason
+        _set(db, r["id"], "pending", status="filtered", reason=OFF_REASON, **_event_cols(r, px, saw, now, OFF_REASON))
         return
     when = {"est_print_at": saw["at"]} if saw.get("at") else {}      # the print the price came from (data age)
     elig = ELIG_REGISTERED
@@ -765,6 +767,20 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
                 link=chartserver.link(), auto=auto),
             lambda: "[SGT] " + card() + (" (auto: no reply in time)" if auto else ""), f"short entry {r['symbol']}",
             compact=lambda: _entry_basic(db, r, px, out), note=_fell_back(db)))
+
+
+def _event_cols(r, px: float, saw: dict, now: datetime, reason: str) -> dict:
+    """The event record of an alert that is being REFUSED at its entry for a missing permission (``PERMISSION_REASONS``:
+    borrow since first-event-v2, unknown beta and book off since first-event-v3), for the same row update that refuses
+    it. Should the record fail to build, the refusal is still written (fail closed on the trade) and the fault is
+    logged: the row then holds nothing, as before these versions."""
+    from sgt.fast import first_event as fe            # it imports this module: read here, never at import time
+
+    try:
+        return fe.refused_cols(r, px, _print_at(saw, px), now, reason)
+    except Exception:  # noqa: BLE001 - logged; the caller writes the refusal either way
+        log.exception("event record of fade %s (refused: %s) could not be built", r["id"], reason[:40])
+        return {}
 
 
 def _fell_back(db: OpsStore):

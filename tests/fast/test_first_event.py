@@ -511,17 +511,94 @@ def test_an_earlier_news_event_and_a_borrow_refusal_each_say_what_they_are(db):
         assert fe.said(n).startswith("NEWS alert of 09:40:00 ET")
 
 
-def test_other_refusals_of_a_first_alert_hold_nothing_the_owners_decision_names_borrow_only(db):
-    """The book switched off refuses the first alert at the same point of the entry. The owner's decision of
-    2026-12-09 names borrow, so this refusal writes no event record and the later alert is decided as before."""
+# ---- first-event-v3 (owner 2026-12-09, decision D3): unknown beta and book off hold the slot as well --------------
+def test_a_first_alert_refused_while_the_book_is_off_holds_the_slot_and_the_later_alert_is_not_shorted(db):
+    """Until first-event-v3 this refusal wrote no event record, and a later alert of the day could be shorted once
+    the book was back on. The refusal is written after the entry print was read inside the band: an event."""
     feed, sent = Feed(OFF=[("10:00:02", 1.20), ("10:31:02", 1.30)]), []
     fade.on_alert(db, high("OFF", "09:59:48", mid=1), now=et("09:59:52"))
     db.set_flag(fade.OFF_FLAG, "1")
     tick(db, feed, "10:00:05", sent, borrow=lend(PLENTY))
-    db.set_flag(fade.OFF_FLAG, "0")
+    db.set_flag(fade.OFF_FLAG, "0")                              # back on: the later alert still cannot stand in
     (n,) = rows(db)
-    assert (n["status"], n["reason"], n["event_q"]) == ("filtered", fade.OFF_REASON, None)
-    assert fade.on_alert(db, high("OFF", "10:30:40", mid=2), now=et("10:30:45")).startswith("pending #")
+    assert (n["status"], n["reason"], n["est_entry"]) == ("filtered", fade.OFF_REASON, None) and sent == []
+    assert (n["event_q"], n["event_q_px"], n["event_rule"]) == (fe.QUALIFIED, 1.20, fe.RULE_PERMISSION)
+    assert fade.on_alert(db, high("OFF", "10:30:40", mid=2), now=et("10:30:45")) == "duplicate symbol-session"
+    tick(db, feed, "10:31:05", sent, borrow=lend(PLENTY))
+    assert sent == [] and len(rows(db)) == 1
+    (later,) = [e for e in events(db) if e["message_id"] == 2]
+    assert later["status"] == "duplicate" and later["reason"].startswith(fe.LATER_OFF)
+    assert f"alert refused while the book was off of 09:59:48 ET, row #{n['id']}" in later["reason"]
+    (said,) = [d for d in lines(db) if d["state_to"] == "duplicate"]
+    assert said["reason"] == fe.LATER_OFF and json.loads(said["facts"])["event_rule"] == fe.RULE_PERMISSION
+
+
+def test_a_first_alert_refused_for_unknown_beta_holds_the_slot_once_the_refusal_is_written(db):
+    """The beta is read again on every pass of the five minutes; nothing is written and nothing is held while the
+    alert waits. The refusal is written after the five minutes, with the entry print that was in hand."""
+    feed, sent, none = Feed(NB=[("10:00:02", 1.20), ("10:31:02", 1.30)]), [], (lambda symbol, now: None)
+    fade.on_alert(db, high("NB", "09:59:48", mid=1), now=et("09:59:52"))
+    tick(db, feed, "10:00:05", sent, borrow=lend(PLENTY), beta=none)
+    assert (rows(db)[0]["status"], rows(db)[0]["event_q"]) == ("pending", None)
+    tick(db, feed, "10:04:55", sent, borrow=lend(PLENTY), beta=none)
+    (n,) = rows(db)
+    assert (n["status"], n["reason"], n["est_entry"]) == ("filtered", fade.BETA_UNKNOWN, None) and sent == []
+    assert (n["event_q"], n["event_q_px"], n["event_rule"]) == (fe.QUALIFIED, 1.20, fe.RULE_PERMISSION)
+    assert fade.on_alert(db, high("NB", "10:30:40", mid=2), now=et("10:30:45")) == "duplicate symbol-session"
+    tick(db, feed, "10:31:05", sent, borrow=lend(PLENTY), beta=lambda symbol, now: 1.2)
+    assert sent == [] and len(rows(db)) == 1
+    (later,) = [e for e in events(db) if e["message_id"] == 2]
+    assert later["reason"].startswith(fe.LATER_BETA) and "alert refused for unknown beta of 09:59:48 ET" in later["reason"]
+
+
+@pytest.mark.parametrize("why", [fade.OFF_REASON, fade.BETA_UNKNOWN])
+def test_an_off_or_unknown_beta_refusal_from_before_this_version_is_never_read_as_an_event(db, why):
+    """Rows refused by runner v146 and earlier carry no qualification record (NULL): they hold nothing, and no
+    historical trade or record is rewritten."""
+    old = stored(db, "OLD", "new_high", "09:58:50", "filtered", why, 1)
+    feed, sent = Feed(OLD=[("10:31:02", 1.30)]), []
+    assert fade.on_alert(db, high("OLD", "10:30:40", mid=2), now=et("10:30:45")).startswith("pending #")
+    tick(db, feed, "10:31:05", sent, borrow=lend(PLENTY))
+    assert rows(db)[1]["status"] == "open" and len(sent) == 1
+    assert (one(db, old)["event_q"], one(db, old)["event_rule"], one(db, old)["status"]) == (None, None, "filtered")
+
+
+def test_an_edited_alert_refused_while_the_book_is_off_is_not_an_event_and_holds_nothing(db):
+    feed, sent = Feed(ED=[("10:00:02", 1.20), ("10:31:02", 1.30)]), []
+    fade.on_alert(db, high("ED", "09:59:48", mid=1), now=et("09:59:52"))
+    with db.tx() as c:
+        c.execute("UPDATE fade_trades SET edited=1 WHERE symbol='ED'")
+    db.set_flag(fade.OFF_FLAG, "1")
+    tick(db, feed, "10:00:05", sent, borrow=lend(PLENTY))
+    db.set_flag(fade.OFF_FLAG, "0")
+    assert rows(db)[0]["event_q"].startswith(fe.NOT_QUALIFIED + "the channel edited")
+    assert fade.on_alert(db, high("ED", "10:30:40", mid=2), now=et("10:30:45")).startswith("pending #")
+
+
+def test_refusals_made_before_the_entry_print_is_read_still_hold_nothing(db):
+    """High beta is refused BEFORE the entry print is read: no price, so qualification was never established and the
+    row carries no event record (decision D3 covers the refusals written after the print only)."""
+    feed, sent = Feed(HB=[("10:00:02", 1.20), ("10:31:02", 1.30)]), []
+    fade.on_alert(db, high("HB", "09:59:48", mid=1), now=et("09:59:52"))
+    tick(db, feed, "10:00:05", sent, borrow=lend(PLENTY), beta=lambda symbol, now: 9.0)
+    (n,) = rows(db)
+    assert (n["status"], n["reason"], n["event_q"]) == ("filtered", fade.BETA_REASON, None)
+    assert fade.on_alert(db, high("HB", "10:30:40", mid=2), now=et("10:30:45")).startswith("pending #")
+
+
+def test_the_v3_reasons_have_plain_words_on_the_site_and_a_class_in_the_coverage_line():
+    from sgt.fast import coverage
+    from sgt.ops import alert_feed
+
+    assert alert_feed.why(fe.LATER_OFF) == ("an earlier alert was this stock's event today (it was refused while the "
+                                            "book was off): recorded, not shorted")
+    assert alert_feed.why(fe.LATER_BETA) == ("an earlier alert was this stock's event today (it was refused for "
+                                             "unknown beta): recorded, not shorted")
+    assert coverage.classify({"status": "filtered", "reason": fe.LATER_OFF}) == (3, "after the day's event (refused, book off)")
+    assert coverage.classify({"status": "filtered", "reason": fe.LATER_BETA}) == (
+        3, "after the day's event (refused for unknown beta)")
+    assert "first-event-v3" in fade.RULE_VERSION and "first-event-v3" in fe.RULE_PERMISSION
+    assert set(fade.PERMISSION_REASONS) == {*fade.BORROW_REASONS, fade.BETA_UNKNOWN, fade.OFF_REASON}
 
 
 def test_the_nightly_stamp_marks_a_short_taken_after_a_borrow_refused_event_without_changing_it(db, monkeypatch):

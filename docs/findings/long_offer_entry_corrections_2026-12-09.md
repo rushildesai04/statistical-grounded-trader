@@ -325,3 +325,13 @@ skip holds the slot). Nothing was broadened: these are decisions D3 and D4.
 | D3 | a first event refused for unknown beta or because the book is off (5.2) | A: leave it; report the count nightly. B: hold the slot, on the same principle as borrow | B is the consistent reading of "qualification apart from permission"; A costs nothing today (0 cases). Recommended: B |
 | D4 | a session-closed or no-print skip holds the slot although it is not an event (5.2) | A: leave it (fewer trades than the tested population, never one outside it). B: release the slot to match the builder (more trades) | A |
 | D5 | which figure is the long book's headline (1.4) | A: the rule replay from the signal price on official candles, as now, with the offer-priced estimate named beside it. B: the offer-priced live estimate | A: the replay is reproducible from official data; a one-exchange quote read once is not |
+
+### 7.1 Decided by the owner (2026-12-09, afternoon)
+
+| # | Decision | Applied |
+|---|---|---|
+| D1 | "interim 60-second quote limit" (A) | `long_quote.MAX_AGE_S` = 60 s from the deploy of this change (90 s before); every pricing record written since carries `age_limit_s`; the rule label of the pricing is unchanged. Still interim: reviewed after 30 offer-check decisions by quote counts only (section 2.4), never from returns |
+| D2 | "signal-price red-candle comparison" (A) | no change: as registered and tested |
+| D3 | "qualifying first events hold the slot across unknown-beta/book-off refusal" (B) | `first-event-v3`: a first alert refused for unknown beta or because the book was off, after its entry print was read inside $1 to $50, is the stock's event of the day; a later alert is recorded with its row id and not shorted. Rows refused before the deploy hold nothing. A later alert that gets no row is not a long-book event either, as after a borrow refusal since v2 |
+| D4 | "preserve the current session/no-print behavior pending specification comparison" (A) | no change: a session-closed or no-print skip keeps the slot. Open item: the comparison of those skips with the registered builder on official bars (whether each skipped alert was an event); 25 rows as of 11:38 ET 12-09 |
+| D5 | "replay headline with offer estimate beside it" (A) | no change: as built in `long-offer-cost-v1` |

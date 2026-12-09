@@ -329,7 +329,9 @@ def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: 
     criteria), INVALIDATED when the offer is at or under the stop, EXPIRED when it is at or above the target. No
     minimum reward-to-risk is applied: that would be a new rule, and none was decided.
     Never raises: anything unexpected is UNPRICEABLE with its reason. Never falls back to the candle's price."""
-    out = {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now)}
+    # ``age_limit_s``: the quote-age limit in force at this booking (owner 2026-12-09: 60 s, interim; 90 s before)
+    out = {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now),
+           "age_limit_s": long_quote.MAX_AGE_S}
     try:
         q = long_quote.offer(read, symbol, now)
         out.update({k: q[k] for k in ("source", "px", "size", "ask", "ask_size", "bid", "bid_size", "at", "age_s")
@@ -357,7 +359,8 @@ def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: 
                 "cost_rule": est_costs.OFFER_RULE}
     except Exception as exc:  # noqa: BLE001 - fail closed: a long that cannot be priced is not opened
         log.exception("pricing of the long for %s failed", symbol)
-        return {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now), "class": UNPRICEABLE,
+        return {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now),
+                "age_limit_s": long_quote.MAX_AGE_S, "class": UNPRICEABLE,
                 "cause": f"no usable offer at the booking: the pricing failed ({type(exc).__name__})"}
 
 

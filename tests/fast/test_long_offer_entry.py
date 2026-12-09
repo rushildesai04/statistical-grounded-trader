@@ -120,7 +120,8 @@ def test_an_offer_far_above_the_signal_is_said_and_no_minimum_reward_to_risk_is_
     (quote(size=0), "the offer shows no shares"),
     (quote(size=None), "the offer shows no shares"),
     (quote(bid=10.7), "crossed quote (bid above the offer)"),
-    (quote(age=91), "the quote was 91 s old (interim allowance 90 s)"),
+    (quote(age=61), "the quote was 61 s old (interim limit 60 s)"),
+    (quote(age=75), "the quote was 75 s old (interim limit 60 s)"),      # inside the 90 s it replaced: refused now
     (quote(age=-30), "the quote's time is 30 s after the booking (clock disagreement)"),
     (quote(at="yesterday-ish"), "the quote carries no time"),
     (quote(at="2026-11-09T15:14:02"), "the quote carries no time"),
@@ -216,12 +217,28 @@ def test_the_offer_is_usable_only_by_the_named_criteria():
     ok = lq.offer(lambda s: quote(), "ABCD", NOW)
     assert ok == {"px": 10.64, "size": 300.0, "at": quote()["at"], "age_s": 3.0, "bid": 10.58, "bid_size": 200.0,
                   "source": lq.SOURCE}
-    assert lq.offer(lambda s: quote(age=90), "ABCD", NOW)["px"] == 10.64          # at the bound: usable
+    assert lq.offer(lambda s: quote(age=60), "ABCD", NOW)["px"] == 10.64          # at the bound: usable
     assert lq.offer(lambda s: quote(age=-4), "ABCD", NOW)["age_s"] == 0.0          # inside the clock slack
     assert lq.offer(lambda s: quote(bid=None), "ABCD", NOW)["px"] == 10.64         # no bid is not a crossed quote
     stale = lq.offer(lambda s: quote(age=400), "ABCD", NOW)
     assert "px" not in stale and (stale["ask"], stale["age_s"]) == (10.64, 400.0)  # what was read stays on the record
-    assert (lq.MAX_AGE_S, lq.PRICE_RULE.split()[0]) == (90.0, "long-offer-entry-v1")
+    # owner 2026-12-09 (decision D1): 60 s, interim; the rule label of the pricing is unchanged
+    assert (lq.MAX_AGE_S, lq.PRICE_RULE.split()[0]) == (60.0, "long-offer-entry-v1")
+
+
+def test_every_pricing_record_says_which_quote_age_limit_was_in_force(db):
+    """Owner 2026-12-09 (decision D1): the limit changed from 90 s to 60 s without a new rule label, so the record
+    itself carries the limit, on a priced long and on a refused one alike."""
+    run(db, quote(age=75))
+    (t,) = tb.trades(db)
+    p = json.loads(t["priced"])
+    assert (p["age_limit_s"], p["class"], p["age_s"]) == (60.0, lb.UNPRICEABLE, 75.0) and t["status"] != "open"
+
+
+def test_a_priced_long_records_the_limit_too(db):
+    run(db, quote(age=59))
+    (t,) = tb.trades(db)
+    assert json.loads(t["priced"])["age_limit_s"] == 60.0 and t["status"] == "open"
 
 
 def test_once_asks_the_reader_one_time_per_symbol():
