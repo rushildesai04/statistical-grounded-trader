@@ -222,9 +222,11 @@ RULE_VERSION = ("fade 2026-11-21: F6 no-news, F7 beta<3 (unknown = no short), F8
                 "decided inside the registered entry minute, else record-only, late delivery included (not: approved, "
                 "restart) | first event 2026-12-07 (first-event-v1): a headline NEWS alert that qualifies as an event "
                 "holds the stock's slot for the day; a later alert is recorded with its row id, not shorted; unknown "
-                "qualification = not shorted")
+                "qualification = not shorted | first event 2026-12-09 (first-event-v2): an alert refused for borrow at "
+                "its entry holds the slot as well")
 # 2026-12-07: decision lines written by runner v137 and earlier carry the label without the first-event part; the rule
 # took effect with the deploy of this change (docs/PLAYBOOK.md, section 5, 2026-12-07).
+# 2026-12-09: lines written by runner v144 and earlier carry it without the first-event-v2 part (owner 2026-12-09).
 RECORDED = ("status", "reason", "news_own", "beta")     # a row update that touches one of these is a decision
 
 
@@ -259,7 +261,7 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
             # stock's event of the day. This alert is on the record with that event's row id; it gets no row.
             db_dup, first = True, held[1]
             alert_log.put(c, k, a.posted_at, now, a.via, rec, alert_log.DUPLICATE,
-                          f"{first_event.LATER_REASON}: {first_event.said(first)}", None)
+                          f"{first_event.later_reason(first)}: {first_event.said(first)}", None)
         else:
             db_dup = False
             rid = c.execute("INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status,"
@@ -272,10 +274,10 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
     how = {"via": a.via, "recovered_at": iso(rec) if rec else None,                  # the replay label, on the record
            "recovered_age_s": round((rec - a.posted_at).total_seconds(), 1) if rec else None}
     if db_dup:      # the stock already has a live row today: no second trade, but the alert is on the record
-        why = ({"event_id": first["id"], "event": first_event.said(first), "event_rule": first_event.RULE}
+        why = ({"event_id": first["id"], "event": first_event.said(first), "event_rule": first_event.rule_of(first)}
                if first is not None else {})
         db.decide("short", None, a.symbol, None, "duplicate",
-                  first_event.LATER_REASON if first is not None else "the stock already has a live alert today",
+                  first_event.later_reason(first) if first is not None else "the stock already has a live alert today",
                   RULE_VERSION, alert_type=a.alert_type, posted_at=iso(a.posted_at), received_at=iso(now),
                   message_id=a.message_id, **why, **how)
         return None
@@ -704,7 +706,18 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
             _set(db, r["id"], "pending", status="filtered", reason=BETA_UNKNOWN)
         return
     if need_borrow and (why := no_shares(db, r, px)) is not None:   # owner 2026-11-16: no shares, no short (no text)
-        _set(db, r["id"], "pending", status="filtered", reason=why)
+        # Owner 2026-12-09 (first-event-v2): refused for borrow, and still the stock's event of the day. Its entry
+        # print is in hand and inside the band, which is what makes an alert an event; the refusal and that record
+        # are ONE row update. Should the record itself fail to build, the refusal is still written (fail closed on
+        # the trade) and the fault is logged: the row then holds nothing, as before this version.
+        from sgt.fast import first_event as fe
+
+        try:
+            held = fe.refused_cols(r, px, _print_at(saw, px), now)
+        except Exception:  # noqa: BLE001 - logged; the refusal below is written either way
+            log.exception("event record of fade %s (refused for borrow) could not be built", r["id"])
+            held = {}
+        _set(db, r["id"], "pending", status="filtered", reason=why, **held)
         return
     if is_off(db):                                    # owner 2026-11-12: a would-be short, not taken (no text)
         _set(db, r["id"], "pending", status="filtered", reason=OFF_REASON)
@@ -788,8 +801,8 @@ def _not_first(db: OpsStore, r, start: datetime, now: datetime) -> bool:
         return False
     state, n = held
     if state == fe.QUALIFIED:
-        _set(db, r["id"], "pending", status="filtered", reason=fe.LATER_REASON, event_ref=n["id"], event_rule=fe.RULE,
-             entry_evidence=fe.said(n))
+        _set(db, r["id"], "pending", status="filtered", reason=fe.later_reason(n), event_ref=n["id"],
+             event_rule=fe.rule_of(n), entry_evidence=fe.said(n))
         return True
     if state == fe.UNKNOWN or now >= start + ENTRY_MINUTE:
         why = "" if state == fe.UNKNOWN else "; still undecided when this alert's registered entry minute ended"

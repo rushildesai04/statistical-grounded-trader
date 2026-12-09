@@ -221,7 +221,7 @@ def test_real_november_record_alarms_and_cuts_the_fade_book(fdb):
     write_forward(fdb, nets)
     r = lm.check_forward(fdb)
     assert r["alarms"] and r["alarms"][-1].startswith("win rate") and r["mean"] < -0.02
-    assert lm.line(r).startswith(f"! DRIFT fade forward record (every alert): {len(nets)} forward trades")
+    assert lm.line(r).startswith(f"! DRIFT fade forward record (every alert): {len(nets)} alerts replayed (every-alert forward replay, not executed live trades), ")
     msgs = lm.guard_lines(fdb, [r], date(2026, 11, 13))
     assert len(msgs) == 1 and "size for new trades of alert fade (no-news) cut to 50% (was 100%)" in msgs[0]
     assert lm.scale(fdb, "alert fade (no-news)") == 0.5 and lm.scale(fdb, "long book (paper)") == 1.0
@@ -243,13 +243,13 @@ def test_the_drift_line_says_which_trade_its_alarm_tripped_on(fdb):
     write_forward(fdb, early)
     r = lm.check_forward(fdb)
     detail = r["alarms"][-1]
-    assert r["tripped_at"] == 40 and lm.line(r).endswith(f"-> {detail} [tripped at trade 40 of 40]")
+    assert r["tripped_at"] == 40 and lm.line(r).endswith(f"-> {detail} [tripped at alert 40 of 40]")
     write_forward(fdb, early + [0.04] * 40)                    # 40 winners later: 68% over all 80, the test is quiet
     r = lm.check_forward(fdb)
     assert r["win"] == pytest.approx(54 / 80) and r["alarms"][-1] != "" and r["tripped_at"] < 80
     line = lm.line(r)
-    assert f"80 forward trades" in line and "win 68%; tested +1.12%, win 57%" in line
-    assert line.endswith(f"[tripped at trade {r['tripped_at']} of 80; not tripped since]")
+    assert "80 alerts replayed (every-alert forward replay, not executed live trades)" in line and "/alert" in line and "win 68%; tested +1.12%, win 57%" in line
+    assert line.endswith(f"[tripped at alert {r['tripped_at']} of 80; not tripped since]")
     assert detail in r["alarms"]                               # the flag key of the first text is unchanged
 
 

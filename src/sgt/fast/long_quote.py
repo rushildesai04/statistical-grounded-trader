@@ -14,9 +14,18 @@ live figure is a BOUND, and is labelled as one:
 The official quote standing at the booking instant is read later, by the nightly execution ledger
 (``entry_quote`` on a long's row, ``scripts/exec_ledger.py``), and reported beside the reference.
 
-Nothing here decides anything: the booking, its registered reference price, the stop and the target are untouched.
+``venue`` decides nothing: the booking, its registered reference price, the stop and the target are untouched.
 The quote is external data: read strictly, bounded, and anything unexpected becomes a note, never a number.
 Pure apart from the ``read`` callable it is handed.
+
+Owner 2026-12-09 (``PRICE_RULE``, ``offer``): "Price new live-paper long entries from the contemporaneous offer.
+Preserve the signal/reference price separately. Record quote source, timestamp, age, and displayed size. ... Do not
+assume the full order fills at the best offer when size is insufficient. Missing, stale, or unusable quotes need an
+explicit unpriceable status. Do not substitute the old candle close." So since this version the same quote also
+PRICES the live paper long (``sgt.fast.long_book.price_entry``): ``offer`` says whether the quote is usable, by
+criteria named here, and hands back the offer with its source, time, age and displayed size. It is still one
+exchange's offer and still not a fill: the price a market buy of the shares SHOWN would cost at most. Shares beyond
+the displayed size are not priced. The registered replay and the execution model never read any of this.
 """
 from __future__ import annotations
 
@@ -41,6 +50,73 @@ def _price(x) -> float | None:
 def _size(x) -> float | None:
     ok = isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
     return float(x) if ok else None
+
+
+# ---- the offer that prices a live paper long (owner 2026-12-09) --------------------------------------------------
+PRICE_RULE = "long-offer-entry-v1 2026-12-09"
+# A quote is usable for pricing when ALL of these hold; each failure is a stated reason, never a fallback price:
+#   it was read (a reader exists, the request answered, the answer is a quote);
+#   it shows an offer above zero, and no bid above that offer (a crossed quote is not a market);
+#   it carries a time with a zone, not later than the booking by more than CLOCK_SLACK_S;
+#   it is at most MAX_AGE_S old at the booking (the live reader's own staleness bound for a last trade, 90 s);
+#   it shows at least one share on offer.
+MAX_AGE_S, CLOCK_SLACK_S = 90.0, 5.0
+SOURCE = "IEX standing quote (one exchange, free feed)"
+
+
+def once(read: Reader | None) -> Reader | None:
+    """``read`` asked at most ONCE per symbol: the quote that prices a long is the quote its record shows. Never
+    raises (a failed read is a "why")."""
+    if read is None:
+        return None
+    got: dict[str, dict] = {}
+
+    def book(symbol: str) -> dict:
+        if symbol not in got:
+            try:
+                got[symbol] = read(symbol)
+            except Exception as exc:  # noqa: BLE001 - external read: its failure is a reason, never a price
+                got[symbol] = {"why": f"quote read failed ({type(exc).__name__})"}
+        return got[symbol]
+    return book
+
+
+def offer(read: Reader | None, symbol: str, now: datetime) -> dict:
+    """The offer a live paper long is priced from: ``{"px", "size", "at", "age_s", "bid", "bid_size", "source"}``
+    when the quote is usable (criteria above), else ``{"why": ...}`` with whatever of the quote could be read beside
+    it (for the record). Never raises, never returns a price together with a "why"."""
+    if read is None:
+        return {"why": "no quote reader"}
+    try:
+        q = read(symbol)
+    except Exception as exc:  # noqa: BLE001 - external read
+        return {"why": f"quote read failed ({type(exc).__name__})"}
+    if not isinstance(q, dict):
+        return {"why": "no quote to read"}
+    if q.get("why"):
+        return {"why": str(q["why"])[:NOTE_MAX]}
+    ask, bid, size = _price(q.get("ask")), _price(q.get("bid")), _size(q.get("ask_size"))
+    seen = {"source": SOURCE, "ask": ask, "ask_size": size, "bid": bid, "bid_size": _size(q.get("bid_size"))}
+    try:
+        at = pd.Timestamp(str(q.get("at")))
+        if at.tzinfo is None or pd.isna(at):
+            return {"why": "the quote carries no time", **seen}
+        age = (pd.Timestamp(now) - at).total_seconds()
+    except (ValueError, TypeError):
+        return {"why": "the quote carries no time", **seen}
+    seen.update(at=at.isoformat(), age_s=round(max(0.0, age), 1))
+    if ask is None:
+        return {"why": "the exchange shows no offer", **seen}
+    if bid is not None and bid > ask:
+        return {"why": "crossed quote (bid above the offer)", **seen}
+    if age < -CLOCK_SLACK_S:
+        return {"why": f"the quote's time is {-age:.0f} s after the booking (clock disagreement)", **seen}
+    if age > MAX_AGE_S:
+        return {"why": f"the quote was {age:.0f} s old (limit {MAX_AGE_S:.0f} s)", **seen}
+    if size is None or size < 1:
+        return {"why": "the offer shows no shares", **seen}
+    return {"px": ask, "size": size, "at": seen["at"], "age_s": seen["age_s"], "bid": bid, "bid_size": seen["bid_size"],
+            "source": SOURCE}
 
 
 def venue(read: Reader | None, symbol: str, booked: float, now: datetime, shares: float | None = None) -> dict:

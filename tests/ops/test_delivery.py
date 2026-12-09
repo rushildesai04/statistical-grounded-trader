@@ -24,10 +24,13 @@ ROWS = [row("Tue, 08 Dec 2026 01:50:05 +0000", "delivered", "(1/8) [SGT] report"
 def test_an_undelivered_text_is_named_with_its_time_and_carrier_error_and_nothing_private():
     line = delivery.line(lambda since: ROWS, SINCE)
     assert line == ("texts NOT delivered by the carrier: 1 of 2 sent since Mon 20:30 ET. Which: Mon 20:50 \"(7/8) fade exec: 51 trades  more…\" "
-                    "(carrier error 30007). The trades and the latest full report are on the site")
-    # the short nightly text may cut a line to 80 characters: the count and the time survive the cut (12-08: they did not)
-    assert day_brief._cut(line, 80) == ("texts NOT delivered by the carrier: 1 of 2 sent since Mon 20:30 ET. "
-                                        "(more in the full report)")
+                    "(carrier error 30007). No later text is confirmed delivered yet. The trades and the latest full "
+                    "report are on the site")
+    # the text says it in whole sentences: how many, which (time and carrier error, never the body), what is known
+    from sgt.ops import needs
+    assert needs.classify(line) == needs.ACTION and needs.short(line) == (
+        "1 text did not reach your phone: Mon 20:50 (carrier error 30007). No later text is confirmed delivered yet. "
+        "The full report is on the site.")
     assert "555" not in line and "secret" not in line and "SMx" not in line
     assert day_brief.ALWAYS.search(line)                                   # texted in full every night while it stands
     assert day_brief.ALWAYS.search("texts NOT delivered today: 1 fade text (send failed)")

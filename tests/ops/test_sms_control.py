@@ -1,6 +1,7 @@
 """SMS control plane (scripts/sms_control.py) and the 60/40 approval gate (scripts/rebalance_passive.py)."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -392,8 +393,9 @@ def test_the_nightly_text_names_a_text_the_carrier_did_not_deliver_and_a_status_
     monkeypatch.setattr(sc, "paper_get", lambda *a, **k: (_ for _ in ()).throw(sc.httpx.ConnectError("offline")))
     assert sc.cmd_digest(db) == 0
     (text,) = sent.sent
-    assert "texts NOT delivered by the carrier: 1 of 1 sent since Mon 20:40 ET" in text
-    assert "(carrier error 30007)" in text and "Nothing needs you" not in text
+    assert "1 text did not reach your phone: Mon 20:50 (carrier error 30007). No later text is confirmed delivered yet." in text
+    assert "Action required" in text and "Nothing needs you" not in text
+    assert json.loads(db.flag("delivery_open"))["which"].startswith("Mon 20:50")   # carried until a later text is delivered
     Told.rows = None                                                       # the list could not be read: said, not "fine"
     sent.sent.clear()
     assert sc.cmd_digest(db) == 0 and "text delivery status could not be read" in sent.sent[0]

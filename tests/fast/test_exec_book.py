@@ -164,8 +164,9 @@ def test_a_marked_trade_stays_in_the_registered_sample_and_the_line_says_so(tmp_
     t = eb.line(p, None, {"short": {480}})
     assert eb.review("short", p) == was and was["n"] == 3                       # membership and result untouched
     assert t.startswith(plain.split("; 0 flagged")[0])                          # the registered figures read the same
-    assert ("; 1 of the counted (#480) was taken on an alert posted after the stock's registered news event of the "
-            "day: outside the tested population, and skipped by the live rule since 12-07. Counted, as the registration "
+    assert ("; 1 of the counted (#480) was taken on an alert posted after the stock's registered event of the day (a "
+            "news alert, or an alert refused for borrow): outside the tested population, and skipped by the live rule "
+            "(since 12-07 after a news event, since 12-09 after a borrow refusal). Counted, as the registration "
             "defines the sample; without it 2 trades (a diagnostic, never the review); 0 flagged") in t
     assert "averaging" not in t                                                 # no number beside the review early
     assert eb.mismatch("short", p, {480}) == {"ids": [480], "n": 2, "mean": None}
@@ -181,7 +182,7 @@ def test_only_trades_the_review_reads_are_named_whatever_their_result(tmp_path):
               row("short", 443, -0.034), row("short", 800, -0.209, label="UNRESOLVED", session="2026-12-07"),
               row("short", 801, -0.30, session="2026-12-07")])
     assert eb.mismatch("short", p, {127, 365, 800}) is None
-    assert "registered news event" not in eb.line(p, None, {"short": {127, 365, 800}})
+    assert "registered event of the day" not in eb.line(p, None, {"short": {127, 365, 800}})
     assert eb.mismatch("short", p, {127, 365, 800, 801}) == {"ids": [801], "n": 1, "mean": None}
 
 

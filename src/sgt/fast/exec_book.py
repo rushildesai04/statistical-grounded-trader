@@ -271,8 +271,9 @@ def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = N
         if m:       # 2026-12-08: counted by the registration, outside the tested population; said here every night
             one = len(m["ids"]) == 1
             note += (f"; {len(m['ids'])} of the counted (#{', #'.join(str(i) for i in m['ids'])}) "
-                     f"{'was' if one else 'were'} taken on an alert posted after the stock's registered news event of "
-                     "the day: outside the tested population, and skipped by the live rule since 12-07. Counted, as the "
+                     f"{'was' if one else 'were'} taken on an alert posted after the stock's registered event of the "
+                     "day (a news alert, or an alert refused for borrow): outside the tested population, and skipped by "
+                     "the live rule (since 12-07 after a news event, since 12-09 after a borrow refusal). Counted, as the "
                      f"registration defines the sample; without {'it' if one else 'them'} {m['n']} trade{'' if m['n'] == 1 else 's'}"
                      + (f" averaging {m['mean']:+.1%}" if m["mean"] is not None else "")
                      + " (a diagnostic, never the review)")

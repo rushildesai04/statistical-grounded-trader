@@ -13,13 +13,16 @@ as they were (``sgt.ops.digest.build``, ``sgt.ops.summary.build``) and their ful
 Records, research samples, indicator reads, benchmark comparisons and diagnostics are not in these texts. They are
 on the report page, unchanged.
 
-"Needs you" lines. A line that is the same as on an earlier night is not texted in full again: it is named on one
-"still open, unchanged" line. It comes back in full when its wording changes, every REPEAT_DAYS
-days while it stays, and ALWAYS when it is a failure that is not resolved (``ALWAYS``): a failed job, a text that did
-not go out, a paused system, a listener that is down, an approval that is waiting, a position that was not closed.
-Numbers inside a line change every night (a count, a date), so "the same" compares the words with the digits taken
-out. Known limit, stated: a line whose ONLY change is a number is treated as unchanged until its repeat day; its full
-text is on the report page every night.
+"Needs you" lines (owner 2026-12-09; ``sgt.ops.needs``). Each line is shown under what it asks of the owner: "Action
+required", "Restriction active" or "Historical notice", in whole short sentences (what it is, its consequence, what
+is asked and by when); the statistics stay on the report page. An action and a restriction are texted every night
+while they stand. A historical notice is texted once: on a later night, unchanged, it is named on one "earlier
+notices, unchanged" line. It comes back in full when its wording changes, every REPEAT_DAYS days while it stays, and
+ALWAYS when it is a failure that is not resolved (``ALWAYS``). Numbers inside a line change every night (a count, a
+date), so "the same" compares the words with the digits taken out. Known limit, stated: a notice whose ONLY change
+is a number is treated as unchanged until its repeat day; its full text is on the report page every night.
+No line is ever cut inside a sentence. A text that still does not fit one part is split at line ends by the sender
+(``sms_style.parts``); nothing is dropped.
 
 Nothing here decides, prices, sizes or changes a record.
 """
@@ -31,7 +34,7 @@ import logging
 import re
 from datetime import date, datetime
 
-from sgt.ops import summary
+from sgt.ops import needs as nd, summary
 from sgt.ops.digest import NOT_COUNTED, TOM, TRADING, clean, group, holdings, name, usd
 from sgt.ops.sms_style import UNITS_MAX, bold, units
 from sgt.ops.store import OpsStore
@@ -41,7 +44,7 @@ log = logging.getLogger(__name__)
 SEEN_FLAG = "needs_seen"                # {key: {"first": "YYYY-MM-DD", "fp": words-hash}} of last night's lines
 SEEN_MAX = 60                           # lines remembered at most
 REPEAT_DAYS = 7                         # an unchanged line is texted in full again this often
-NEED_CAPS = (170, 120, 80)              # characters of one line in the text: shortened in steps until one part fits
+NEED_CAPS = (170, 120, 80)              # characters of a line of no known shape: fewer whole sentences in steps
 LABEL = 70                              # characters of an unchanged line's name
 ALWAYS = re.compile(r"FAILED|(?i:not delivered)|PAUSED|NOT closed|: blocked|NO opening print|could not be read|DOWN\b|"
                     r"^pending |^approval #|unavailable|unreadable")
@@ -55,11 +58,7 @@ def _words(text: str) -> str:
     return _SPACE.sub(" ", _DIGITS.sub("", text)).strip().lower()
 
 
-def need_label(text: str) -> str:
-    """The name of a line: its words before the first colon (or its first LABEL characters)."""
-    head = text.split(":", 1)[0] if ":" in text[:LABEL + 20] else text
-    head = head.strip()
-    return head if len(head) <= LABEL else head[:LABEL - 1].rstrip() + "…"
+need_label = nd.label                   # the name of a line: its words before the first colon
 
 
 def need_key(text: str) -> str:
@@ -71,57 +70,14 @@ def _fp(text: str) -> str:
 
 
 def _cut(text: str, cap: int) -> str:
-    """``text`` within ``cap`` characters, ended at a sentence where one ends in time. A cut is always said."""
+    """``text`` within ``cap`` characters: unchanged when it fits, else its leading WHOLE sentences (owner
+    2026-12-09: never a cut inside a sentence, never a trailing "more in the full report" on every line)."""
     text = _SPACE.sub(" ", text).strip()
-    if len(text) <= cap:
-        return text
-    room = text[:cap]
-    end = max(room.rfind(". "), room.rfind("; "))
-    return (room[:end + 1] if end >= cap // 3 else room.rstrip() + "…") + " (more in the full report)"
+    return text if len(text) <= cap else nd.sentences(text, cap)
 
 
-_ETF = re.compile(r"^ETF price check failing since (?:at least )?(\S+) \(\d+\+? night\(s\)\): (.+?)\.(?: |$)")
-_DUE = re.compile(r"due the night of (\d\d-\d\d)")
-_DRIFT = re.compile(r"^DRIFT (.+?): (\d+) (?:\w+ )?trades\b.*?\bwin (\d+)%; tested [^,;]*, win (\d+)%")
-_CUT_TO = re.compile(r"size for new trades(?: of (.+?))? cut to (\d+)% \(was (\d+)%\)")
-
-
-def plain_need(text: str) -> str | None:
-    """A standing "needs you" line in plain words: what failed, its effect, what the system did, what is asked. Only
-    for the three shapes that have stood in the report for nights (the ETF price check, a drift alarm, its size
-    response); every part comes from the line itself, read as text. None = not one of those shapes, or a part is
-    missing: the line is then shortened and never reworded. The line in full is on the report page either way."""
-    m = _ETF.match(text)
-    if m:
-        out = f"ETF price check has failed since {m.group(1)}: {m.group(2)[:90]}."
-        if "sleeves keep their weights" in text:
-            out += " Effect: no new ETF signal is written and the ETF books keep their weights."
-        due = _DUE.search(text)
-        return out + (f" To settle before {due.group(1)}, when next month's weights are due." if due else "")
-    m = _DRIFT.match(text)
-    if m:
-        return (f"Drift alarm, {m.group(1)[:60]}: {m.group(3)}% of {m.group(2)} live trades won, against {m.group(4)}% "
-                "in its test." + (" It has not tripped again since." if "not tripped since" in text else ""))
-    m = _CUT_TO.search(text)
-    if m:
-        whose = m.group(1) or text.split(":", 1)[0]
-        verb = "stay" if m.group(2) == m.group(3) else "are now"
-        return (f"Size response to the drift alarm: new {whose[:60]} trades {verb} at {m.group(2)}% of full size. It "
-                "never restores itself; full size returns only on your word.")
-    return None
-
-
-def short_name(text: str) -> str:
-    """The few words that name a standing line where it is listed as unchanged: a plain name for the three shapes
-    ``plain_need`` knows, the line's own label for any other."""
-    if _ETF.match(text):
-        return "ETF price check"
-    m = _DRIFT.match(text)
-    if m:
-        return f"drift alarm, {m.group(1)[:50]}"
-    if _CUT_TO.search(text):
-        return "size cut after the drift alarm"
-    return need_label(text)
+plain_need = nd.plain                   # a standing line in whole plain sentences (None = not a known shape)
+short_name = nd.short_name              # the few words that name a line where it is listed as unchanged
 
 
 def load_seen(db: OpsStore) -> dict:
@@ -140,7 +96,7 @@ def store_seen(db: OpsStore, seen: dict) -> None:
 
 
 def sort_needs(needs: list[str], seen: dict, day: date) -> tuple[list[str], list[tuple[str, str]], dict]:
-    """(lines to text in full, [(name, first seen)] of unchanged lines, what to remember tonight)."""
+    """(lines to text, [(name, first seen)] of unchanged historical notices, what to remember tonight)."""
     full, same, keep = [], [], {}
     for n in needs:
         k, fp = need_key(n), _fp(n)
@@ -151,7 +107,10 @@ def sort_needs(needs: list[str], seen: dict, day: date) -> tuple[list[str], list
             first, was = day, None
         nights = (day - first).days
         keep[k] = {"first": first.isoformat(), "fp": fp}
-        if was is None or was.get("fp") != fp or nights <= 0 or nights % REPEAT_DAYS == 0 or ALWAYS.search(n):
+        # owner 2026-12-09: only a historical notice is ever folded into the "unchanged" line; an action that is
+        # still required and a restriction that is still in force are said every night, in their short wording
+        if (nd.classify(n) != nd.NOTICE or was is None or was.get("fp") != fp or nights <= 0
+                or nights % REPEAT_DAYS == 0 or ALWAYS.search(n)):
             full.append(n)
         else:
             same.append((short_name(n), f"{first:%m-%d}"))
@@ -256,12 +215,16 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
     text = ""
     for cap in NEED_CAPS:
         block = [""]
-        if full:
-            block.append(f"🚨 {bold('Needs you')} ({len(full)}):")
-            block += [f"• {plain_need(n) or _cut(n, cap)}" for n in full]
+        grouped = nd.by_class(full)
+        if needs and not grouped[nd.ACTION]:
+            block.append("✅ No action is required tonight.")
+        for kind in nd.ORDER:                        # action required, restriction active, historical notice
+            if grouped[kind]:
+                block.append(f"{nd.MARK[kind]} {kind} ({len(grouped[kind])}):")     # plain: styled letters cost double
+                block += [f"• {nd.short(n, cap)}" for n in grouped[kind]]
         if same:
             # named once, without its numbers; the wording in full is on the report page every night
-            block.append(f"Still open, unchanged since last texted ({len(same)}): " + "; ".join(lb for lb, _ in same) + ".")
+            block.append(f"Earlier notices, unchanged ({len(same)}): " + "; ".join(lb for lb, _ in same) + ".")
         if not needs:
             block.append("✅ Nothing needs you. Jobs OK (24h).")
         text = clean("\n".join(lines + block + tail))
@@ -294,6 +257,16 @@ def night_basic(full: str, *, link: str = "", report_ok: bool = True, cap: int =
     return text
 
 
+def recorder_words(line: str) -> str:
+    """The feed recorder's line for the midnight text. While its OFF file is present that is a restriction in force
+    (the owner's own instruction), said in one whole sentence; any other line keeps its words, whole sentences only."""
+    if "[OFF file present" in line:
+        return (f"{nd.MARK[nd.RESTRICTION]} {nd.RESTRICTION}: the feed recorder is off (its OFF file is present) and "
+                "stays off until you say otherwise." + (" Nothing was measured for this session."
+                                                         if "not measured" in line else ""))
+    return _cut(line, 170)
+
+
 def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True, notes: list[str] | None = None) -> str:
     """The midnight text: the day's figures by book (``sgt.ops.summary``'s own figures and total). ``notes``: lines
     that must be read tonight (a text the carrier did not deliver); they lead the text."""
@@ -305,7 +278,7 @@ def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True,
     # "final" only when every alert trade of the day is settled: an estimate in the total is said in the headline
     word = "final" if not waiting else f"not final ({waiting} trade{'s' if waiting != 1 else ''} not settled, estimated)"
     lines = [f"[SGT] 🌙 {bold(f'{day:%a %b} {day.day}')}, {word}: {bold(usd(total))}"]
-    lines += [f"🚨 {_cut(str(n), 260)}" for n in (notes or []) if n]
+    lines += [f"{nd.MARK[nd.classify(str(n))]} {nd.short(str(n), 260)}" for n in (notes or []) if n]
     lines += ["Paper result; separate simulated books, dollars added up (not one account's return)."]
     for label, d in (("Shorts on alerts", f), ("Longs on alerts", lg)):
         if d["n"]:
@@ -341,7 +314,7 @@ def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True,
         log.exception("recorder line unavailable")
         rl = "📡 feed recorder: not measured: the check could not be read"
     if rl:
-        lines.append(_cut(rl, 170))
+        lines.append(recorder_words(rl))
     lines.append(f"Full report: {link}report" if link and report_ok else
                  "Full report: the page was not rebuilt tonight (see the job log)." if link else
                  "Full report: site link not configured.")

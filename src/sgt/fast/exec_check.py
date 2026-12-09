@@ -52,6 +52,13 @@ EVENT_YES, EVENT_NO = "registered event: ", "not a registered event: "
 EVENT_NOTE = ("shorted on an alert posted after the stock's registered event of the day (NEWS alert, row #{id}): outside "
               "the tested population; taken before first-event-v1 or without live knowledge of that event. Status, "
               "result and review membership unchanged")
+# Owner 2026-12-09 (first-event-v2): an alert the short book refused for borrow at its entry is the stock's event of
+# the day as well. Such a row gets the same official stamp, but only when a short WAS taken on a later alert of that
+# stock-day (the one thing the stamp is for: JZ 2026-12-08, fade 839 after row 829); the live rule prevents new ones.
+EVENT_NOTE_BORROW = ("shorted on an alert posted after the stock's registered event of the day (an alert refused for "
+                     "borrow, row #{id}): outside the tested population; taken before first-event-v2 or without live "
+                     "knowledge of that event. Status, result and review membership unchanged")
+BORROW_SINCE, BORROW_PER_RUN = "2026-11-16", 5          # the borrow rule began 2026-11-16
 NEWS_SINCE, NEWS_PER_RUN, NEWS_GIVE_UP_DAYS = "2026-11-09", 15, 5    # F6 began 2026-11-09; a few rows a night
 REREAD = 50                                             # settled shorts with both figures at which the pair is reread
 
@@ -132,6 +139,12 @@ def run(db: OpsStore, bars: RthBars, cost_fn: Cost, now: datetime | None = None)
             "n.status='filtered' AND n.reason=? AND n.event_official IS NULL AND n.session>=? ORDER BY EXISTS(SELECT 1 "
             "FROM fade_trades t WHERE t.symbol=n.symbol AND t.session=n.session AND t.posted_at>n.posted_at AND "
             "t.est_entry IS NOT NULL) DESC, n.id DESC LIMIT ?", (fade.NEWS_REASON, NEWS_SINCE, NEWS_PER_RUN))]
+        marks = ",".join("?" * len(fade.BORROW_REASONS))
+        news += [dict(r) | {"borrow": True} for r in c.execute(
+            "SELECT n.id, n.symbol, n.session, n.posted_at, n.edited, n.event_q FROM fade_trades n WHERE "
+            f"n.status='filtered' AND n.reason IN ({marks}) AND n.event_official IS NULL AND n.session>=? AND EXISTS("  # noqa: S608
+            "SELECT 1 FROM fade_trades t WHERE t.symbol=n.symbol AND t.session=n.session AND t.posted_at>n.posted_at "
+            "AND t.est_entry IS NOT NULL) ORDER BY n.id DESC LIMIT ?", (*fade.BORROW_REASONS, BORROW_SINCE, BORROW_PER_RUN))]
     for r in sorted(news, key=lambda x: (x["posted_at"], x["id"])):
         try:
             line = _news_event(db, r, bars, now)
@@ -181,16 +194,19 @@ def _news_event(db: OpsStore, r: dict, bars: RthBars, now: datetime) -> str | No
             later = [x[0] for x in c.execute(
                 "SELECT id FROM fade_trades WHERE symbol=? AND session=? AND posted_at>? AND est_entry IS NOT NULL AND "
                 "event_note IS NULL ORDER BY id", (r["symbol"], r["session"], r["posted_at"]))]
-            # the stock-day's event is its EARLIEST registered NEWS alert (this one, unless an earlier one is stamped)
-            first = c.execute("SELECT id FROM fade_trades WHERE symbol=? AND session=? AND alert_type='news' AND "
+            # the stock-day's event is its EARLIEST stamped registered event (this one, unless an earlier one is
+            # stamped): a headline NEWS alert, or since first-event-v2 an alert refused for borrow
+            first = c.execute("SELECT id, alert_type FROM fade_trades WHERE symbol=? AND session=? AND "
                               "event_official LIKE ? ORDER BY posted_at, id LIMIT 1",
-                              (r["symbol"], r["session"], EVENT_YES + "%")).fetchone()[0]
+                              (r["symbol"], r["session"], EVENT_YES + "%")).fetchone()
+            note = (EVENT_NOTE if first["alert_type"] == "news" else EVENT_NOTE_BORROW).format(id=first["id"])
             for i in later:
                 c.execute("UPDATE fade_trades SET event_note=?, event_ref=COALESCE(event_ref, ?) WHERE id=? AND "
-                          "event_note IS NULL", (EVENT_NOTE.format(id=first), first, i))
+                          "event_note IS NULL", (note, first["id"], i))
     at = posted.tz_convert(ET).strftime("%H:%M:%S")
     live = f" (live record: {r['event_q']})" if r.get("event_q") else ""       # both kept; neither replaces the other
-    return (f"{r['symbol']} NEWS alert {r['session']} {at} ET: {what}{live}"
+    kind = "alert refused for borrow" if r.get("borrow") else "NEWS alert"
+    return (f"{r['symbol']} {kind} {r['session']} {at} ET: {what}{live}"
             + (f"; {len(later)} short(s) taken after it marked outside the tested population (#"
                + ", #".join(str(i) for i in later) + ")" if later else ""))
 

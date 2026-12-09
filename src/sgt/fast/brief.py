@@ -176,10 +176,23 @@ def short_entry(symbol: str, alert_type: str, price: float | None, usd: float, o
 REF_GAP = 0.01
 
 
-def long_warnings(ref: dict | None) -> list[str]:
+def long_warnings(ref: dict | None, priced: dict | None = None) -> list[str]:
     """Material data / execution warnings for a long's entry text, from its recorded entry reference
-    (``long_book.entry_reference``). Each is a recorded fact; none of them decided anything."""
+    (``long_book.entry_reference``). Each is a recorded fact; none of them decided anything. ``priced`` (owner
+    2026-12-09): the long was priced from the offer (``long_book.price_entry``); the warnings are then about that
+    price: how far above the signal it was, and shares the offer did not show."""
     out: list[str] = []
+    if priced:
+        try:
+            gap = float(priced["px"]) / float(priced["reference"]) - 1
+            if gap >= REF_GAP:
+                out.append(f"The offer was {gap:.1%} above the signal price, so there is less room to the target.")
+            if priced.get("partial"):
+                out.append(f"The offer showed {float(priced['size']):,.0f} shares; the size rule wanted "
+                           f"{float(priced['intended_shares']):,.0f}. Only the shares shown are priced.")
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            out.append("The pricing record could not be read in full.")
+        return out
     if not ref:
         return ["The entry reference was not recorded: we do not know how old the reference price was."]
     try:
@@ -199,16 +212,29 @@ def long_warnings(ref: dict | None) -> list[str]:
 
 
 def long_entry(symbol: str, setup: str, price: float, usd: float, stop: float, target: float, out_at: datetime, *,
-               test_size: bool = False, warnings=(), link: str = "", basis: str = "") -> str:
+               test_size: bool = False, warnings=(), link: str = "", basis: str = "", priced: dict | None = None,
+               signal: float | None = None) -> str:
     """The long's entry text, with its "[SGT] " prefix (the long book sends it as is). ``basis``: what the booked
-    price is, in the recorded reference's own words ("the break candle's close")."""
+    price is, in the recorded reference's own words ("the break candle's close"). ``priced`` (owner 2026-12-09):
+    ``price`` is the offer the paper long was priced from; the text says so, with the quote's displayed size and
+    age, names the ``signal`` price apart, and gives the distances to the stop and the target from the priced entry."""
     risk = (price - stop) / price
+    if priced:
+        said = (f"Priced at the offer we can see: {px(price)}, {float(priced['size']):,.0f} shares shown, quote "
+                f"{float(priced['age_s']):.0f} s old (one exchange; not a fill)."
+                + (f" Signal price {px(signal)}" + (f": {basis}." if basis else ".") if signal else ""))
+        plan = (f"Plan: stop {px(stop)} ({risk:.1%} below), target {px(target)} ({(target - price) / price:.1%} above), "
+                f"otherwise out by {out_at.astimezone(ET):%H:%M} ET. A stop is a trigger, not a limit: the loss can be "
+                "larger.")
+    else:
+        said = f"Reference price {px(price)}" + (f": {basis}; not a fill." if basis else ".")
+        plan = (f"Plan: stop {px(stop)} ({risk:.1%} below), target {px(target)}, otherwise out by "
+                f"{out_at.astimezone(ET):%H:%M} ET. A stop is a trigger, not a limit: the loss can be larger.")
     lines = [f"[SGT] 🔺 {bold(f'Buy {symbol}')}, about {dollars(usd)} (paper" + (", test size)" if test_size else ")"),
-             f"Reference price {px(price)}" + (f": {basis}; not a fill." if basis else "."),
+             said,
              f"Why: the stock formed our \"{setup}\" setup after its alert. This is a standard rule; there is no reason "
              "specific to this stock.",
-             f"Plan: stop {px(stop)} ({risk:.1%} below), target {px(target)}, otherwise out by "
-             f"{out_at.astimezone(ET):%H:%M} ET. A stop is a trigger, not a limit: the loss can be larger."]
+             plan]
     return "\n".join(_tail(lines, warnings, link))
 
 

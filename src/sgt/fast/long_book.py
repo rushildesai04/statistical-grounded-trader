@@ -61,7 +61,11 @@ LIVE_KINDS = ("L8", "L5v2")
 # a setup, the entry moment, a gate, the stop, the target or the hold changes.
 RULE_VERSION = ("long 2026-11-20: base break L8 + bull flag L5v2, bought at the break candle's close, cost cap 1%, no long "
                 "while our short is open, 2R, 30 min | restart rule 2026-11-22: a fill on a candle that began before the "
-                "listener was back is missed")      # live rule unchanged since 2026-11-20; see fade.RULE_VERSION's note
+                "listener was back is missed | entry price 2026-12-09 (long-offer-entry-v1): the LIVE paper long is "
+                "priced from the offer one exchange shows at the booking (shares shown there only), the signal price "
+                "kept apart; no usable offer = recorded unpriceable, never the candle close")
+# 2026-12-09: the setups, gates, stop, target, hold and the registered replay are unchanged since 2026-11-20; what
+# changed is the price (and so the size) the LIVE paper estimate books. See fade.RULE_VERSION's note.
 RULES_BASE = "B1"                    # long_trades.rules of a base-break long: stop under the base, 2R, HOLD; no red-candle
                                      # exit (that exit belongs to the one-minute setups it was tested on)
 LIVE_WATCH = max(pt.WATCH, pt.BASE_WATCH)   # how long after its start bar an alert can still produce a setup
@@ -147,20 +151,22 @@ def probe_usd(db: OpsStore) -> float | None:
     return v
 
 
-def full_weight(db: OpsStore, s: pt.Setup, t: pt.Trade, v: float) -> float:
-    """What the fill would get at full size: the SIZE setting x the risk weight x the drift scale (live_monitor)."""
+def full_weight(db: OpsStore, s: pt.Setup, t: pt.Trade, v: float, entry: float | None = None) -> float:
+    """What the fill would get at full size: the SIZE setting x the risk weight x the drift scale (live_monitor).
+    ``entry``: the price the long is priced at when that is not the signal price (``price_entry``)."""
     from sgt.learning import live_monitor
-    return fade.trade_weight(db, v) * risk_weight(t.entry, s.stop) * live_monitor.scale(db, BOOK)
+    return fade.trade_weight(db, v) * risk_weight(entry or t.entry, s.stop) * live_monitor.scale(db, BOOK)
 
 
-def weight(db: OpsStore, s: pt.Setup, t: pt.Trade, v: float) -> float:
+def weight(db: OpsStore, s: pt.Setup, t: pt.Trade, v: float, entry: float | None = None) -> float:
     """Share of the long book for this fill: the full-size weight, with the SIZE setting capped at the test size
-    while the book is unproven (``probe_usd``)."""
+    while the book is unproven (``probe_usd``). ``entry`` (owner 2026-12-09): the price the long is priced at; the
+    same risk budget, with the stop distance measured from that price instead of the signal price."""
     from sgt.learning import live_monitor
     base, cap = fade.trade_weight(db, v), probe_usd(db)
     if cap is not None:
         base = min(base, cap / v) if v > 0 else 0.0
-    return base * risk_weight(t.entry, s.stop) * live_monitor.scale(db, BOOK)
+    return base * risk_weight(entry or t.entry, s.stop) * live_monitor.scale(db, BOOK)
 LiveBars = Callable[[str, datetime], pd.DataFrame]          # (symbol, now) -> today's 1-minute bars (ts = start, UTC)
 
 
@@ -305,6 +311,53 @@ def at_close_line(s: pt.Setup, now: datetime) -> str:
     return f"\n⏱ Break candle closed {s.ready.tz_convert(ET):%H:%M:%S} ET ({ago}s ago): buy at market now"
 
 
+# what of the pricing record is repeated on ``entry_ref`` (the reference's own record), under names of its own
+PRICED_REF = {"rule": "price_rule", "px": "priced", "size": "priced_size", "at": "priced_at", "age_s": "priced_age_s",
+              "source": "price_source", "intended_shares": "intended_shares", "priced_shares": "priced_shares",
+              "partial": "partial", "risk": "risk", "reward": "reward", "rr": "rr"}
+
+
+def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: datetime) -> dict:
+    """Price a live paper long from the offer standing at its booking (owner 2026-12-09, ``long_quote.PRICE_RULE``).
+
+    Returns the pricing record. With ``px``: the long is opened at that offer; ``weight`` is the existing risk budget
+    (SIZE or the test size x the risk weight x the drift scale) with the stop distance measured from the offer, then
+    cut to the shares the exchange SHOWED (``priced_shares`` of ``intended_shares``; nothing beyond the displayed
+    size is assumed to fill, and those shares are simply not in the paper long); ``risk`` / ``reward`` are the
+    distances from the offer to the setup's own stop and target (the target stays 2R from the SIGNAL price).
+    With ``class``: not opened. UNPRICEABLE when no usable offer could be read (``long_quote.offer`` names the
+    criteria), INVALIDATED when the offer is at or under the stop, EXPIRED when it is at or above the target. No
+    minimum reward-to-risk is applied: that would be a new rule, and none was decided.
+    Never raises: anything unexpected is UNPRICEABLE with its reason. Never falls back to the candle's price."""
+    out = {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now)}
+    try:
+        q = long_quote.offer(read, symbol, now)
+        out.update({k: q[k] for k in ("source", "px", "size", "ask", "ask_size", "bid", "bid_size", "at", "age_s")
+                    if q.get(k) is not None})
+        if q.get("why") or not _usable(q.get("px")):
+            return {**out, "class": UNPRICEABLE,
+                    "cause": f"no usable offer at the booking: {q.get('why') or 'no price in the quote'}"[:WHY_MAX]}
+        px, stop, tgt = float(q["px"]), float(s.stop), target(s, t)
+        if px <= stop:
+            return {**out, "class": INVALIDATED, "cause": f"the offer at the booking (${px:,.2f}) was at or under the "
+                                                          f"stop (${stop:,.2f})"}
+        if px >= tgt:
+            return {**out, "class": EXPIRED, "cause": f"the offer at the booking (${px:,.2f}) was at or above the "
+                                                      f"target (${tgt:,.2f})"}
+        v = nav(db)
+        full = weight(db, s, t, v, entry=px)
+        want = full * v / px
+        got = min(want, float(q["size"]))
+        risk, reward = (px - stop) / px, (tgt - px) / px
+        return {**out, "weight": full * got / want if want > 0 else full, "weight_before_size": full,
+                "intended_shares": round(want, 2), "priced_shares": round(got, 2), "partial": bool(got < want - 1e-9),
+                "risk": round(risk, 5), "reward": round(reward, 5), "rr": round(reward / risk, 3)}
+    except Exception as exc:  # noqa: BLE001 - fail closed: a long that cannot be priced is not opened
+        log.exception("pricing of the long for %s failed", symbol)
+        return {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now), "class": UNPRICEABLE,
+                "cause": f"no usable offer at the booking: the pricing failed ({type(exc).__name__})"}
+
+
 def entry_reference(s: pt.Setup, t: pt.Trade, now: datetime, at_close: bool, last=None, symbol: str | None = None,
                     venue=None, shares: float | None = None) -> dict:
     """What the booked price of a long IS (owner 2026-11-25): a reference, not a fill. Its basis (the break candle's
@@ -360,6 +413,13 @@ def reference_line(ref: dict) -> str:
     """The LONG IN card's line that says the price in the headline is a reference (it starts with a newline)."""
     age = (f"{ref['age_s']:.0f} s old when booked" if ref.get("age_from") == "the candle's close" else
            f"that candle began {ref['age_s']:.0f} s before the booking")
+    if ref.get("priced"):     # owner 2026-12-09: priced from the offer; the offer's own facts lead the card
+        line = (f"\n    Signal price ${ref['booked']:.2f}: {ref['basis']}, {age}. The paper long is priced at the offer "
+                f"(${ref['priced']:.2f}), not at this price")
+        if ref.get("last_px"):
+            at = pd.Timestamp(ref["last_at"]).tz_convert(ET)
+            line += f"; free feed last trade ${ref['last_px']:.2f} at {at:%H:%M:%S} (a past trade, not a price on offer)"
+        return line + "."
     line = f"\n    Booked at ${ref['booked']:.2f}: {ref['basis']}, {age}. A reference price, not a fill"
     if ref.get("last_px"):
         at = pd.Timestamp(ref["last_at"]).tz_convert(ET)
@@ -438,7 +498,14 @@ ENTRY_RULE = ("long-live-entry-v2 2026-11-25: a live paper long is opened only w
 # buy at the break candle's close keeps its 90 s window (``AT_CLOSE``, unchanged) and meets the same evidence
 # requirement inside it: no exemption.
 EXPIRED, INVALIDATED, NO_DATA = "expired", "invalidated", "insufficient data"
-CLASSES = (EXPIRED, INVALIDATED, NO_DATA)
+# Owner 2026-12-09 (long-offer-entry-v1): "Missing, stale, or unusable quotes need an explicit unpriceable status. Do
+# not substitute the old candle close. Reject an entry already outside its valid stop/target conditions."
+#   UNPRICEABLE  everything above allowed the long, and no usable offer could be read at the booking (no quote, a
+#                failed read, no offer or no shares on it, a crossed quote, a quote older than the bound): recorded
+#                with that reason (status ``over``), never opened at the candle's price, decided once, never retried
+# An offer at or under the stop is INVALIDATED and one at or above the target is EXPIRED, with the offer in the cause.
+UNPRICEABLE = "unpriceable"
+CLASSES = (EXPIRED, INVALIDATED, NO_DATA, UNPRICEABLE)
 CLASS_OF = {"stop": INVALIDATED, "red": INVALIDATED, "target": EXPIRED, "time": EXPIRED}
 WHY_MAX = 200                       # characters of a recorded cause (bounded: one cause can name an exception type)
 WATCHED = (SEEN, COSTLY, SHORT_OPEN, OVER)   # never a trade, never in a total; scored nightly on the official tape
@@ -494,7 +561,8 @@ SWEEP_EVERY = 15.0      # seconds: while candidates are being read, open longs a
 
 
 def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=None, rule=None,
-         up_since: datetime | None = None, on_sweep=None, last_trade=None, venue_quote=None, stop_print=None) -> int:
+         up_since: datetime | None = None, on_sweep=None, last_trade=None, venue_quote=None, stop_print=None,
+         price_from_offer: bool = False) -> int:
     """One pass: advance the open longs FIRST, then look for new ones, then advance again when one was opened (its
     first exit check, in the pass that opened it, as before). Open longs first (operational risk review 2026-11-23):
     each candidate costs a bar request (up to MAX_LOOKS a pass, 5 s timeout each) and the exit check of the open
@@ -510,7 +578,10 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
     raw last print (``stop_print(symbol)`` -> ``{"px", "at"}`` or ``{"why"}``), read for OPEN longs at each exit check
     (``between_candles``, at most TICK_LOOKS a check): a print at or under a long's stop closes the live paper long
     before its candle closes. None = closed candles only. ``venue_quote`` (2026-11-25): a quote reader
-    (``sgt.fast.long_quote``), read at the same point, for what one exchange was offering. It decides nothing."""
+    (``sgt.fast.long_quote``), read at the same point, for what one exchange was offering. It decides nothing.
+    ``price_from_offer`` (owner 2026-12-09; the live listener sets it): the long is PRICED from that quote, read once
+    BEFORE the booking (``price_entry``); no usable offer = recorded unpriceable, not opened. False (replays of the
+    tick loop, as before this version): booked at the signal price, and the quote stays a label."""
     fixed, now = now, now or utcnow()
 
     def sweep(when: datetime) -> float:
@@ -597,7 +668,24 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                 if _insert(db, row, s, t, SEEN, now):
                     send(seen_text(db, row["symbol"], s, t) + now_line + matrix_line(raw, now))
                 continue
-            if _insert(db, row, s, t, "open", now, entry_rule=ENTRY_RULE):
+            # owner 2026-12-09 (long-offer-entry-v1): every check above allowed the long. It is priced now, from the
+            # offer one exchange shows, read ONCE (the same quote is the one its record shows). No usable offer, or
+            # an offer already outside the stop / target: recorded with its class and reason, not opened, no text.
+            quote_once, priced = long_quote.once(venue_quote), None
+            if price_from_offer:
+                # the quote is read NOW, which can be many seconds after this pass began (every candidate before
+                # this one cost a bar request; SWEEP_EVERY exists for that reason). Its age is measured at the read:
+                # against the pass's start a fresh quote would look like one from the future and be refused.
+                priced = price_entry(db, s, t, quote_once, row["symbol"], fixed or utcnow())
+                if priced.get("class"):
+                    _insert(db, row, s, t, OVER, now, reason=priced["cause"], priced=priced, entry_rule=ENTRY_RULE,
+                            not_opened={"class": priced["class"], "cause": priced["cause"],
+                                        "version": long_quote.PRICE_RULE.split()[0]},
+                            seen_after_s=round((pd.Timestamp(now) - t.entry_ts).total_seconds(), 1))
+                    log.info("long %s %s: recorded, not opened (%s: %s)", row["symbol"], s.kind, priced["class"],
+                             priced["cause"])
+                    continue
+            if _insert(db, row, s, t, "open", now, entry_rule=ENTRY_RULE, priced=priced):
                 opened += 1
                 # owner 2026-11-25: the booked price is a reference. Read AFTER the long is booked, so the read can
                 # delay the text by its timeout at most and never the booking; kept on the row and said in the text.
@@ -605,8 +693,10 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                 # here (a malformed time from the feed, a write that fails) the entry text must still go out.
                 ref, ref_line = None, ""
                 try:
-                    ref = entry_reference(s, t, now, bool(now_line), last_trade, row["symbol"], venue_quote,
-                                          _shares(db, row["id"], t.entry))
+                    ref = entry_reference(s, t, now, bool(now_line), last_trade, row["symbol"], quote_once,
+                                          priced["intended_shares"] if priced else _shares(db, row["id"], t.entry))
+                    if priced:                         # the pricing record, beside the reference it did not replace
+                        ref.update({name: priced[k] for k, name in PRICED_REF.items() if k in priced})
                     ref_line = reference_line(ref)
                     with db.tx() as c:
                         c.execute("UPDATE long_trades SET entry_ref=? WHERE fade_id=? AND entry_ref IS NULL",
@@ -616,15 +706,17 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                     ref, ref_line = None, ""           # 2026-12-08: not on the row, so the text says "not recorded"
                 # 2026-12-08 (owner: a text read in ten seconds): the full card is kept for the site's report page,
                 # the short one is texted. Keeping the card is inside its own guard; the text goes out either way.
-                def card(row=row, s=s, t=t, extra=now_line + ref_line) -> str:
+                def card(row=row, s=s, t=t, extra=now_line + ref_line, priced=priced) -> str:
                     return entry_text(db, row["symbol"], s, t, extra + matrix_line(raw, now)
-                                      + context_line(db, row["id"]))
+                                      + context_line(db, row["id"]), priced=priced)
 
                 report_page.keep_card(db, "long", row["id"], row["symbol"], card)
-                send(brief.safe(lambda: entry_brief(db, row["symbol"], s, t, ref), card,  # noqa: B023 - called here
+                facts = ([("priced at the offer", priced["px"]), ("signal price", t.entry)] if priced else
+                         [("reference price", t.entry)])
+                send(brief.safe(lambda: entry_brief(db, row["symbol"], s, t, ref, priced), card,  # noqa: B023 - called here
                                 f"long entry {row['symbol']}", note=fade._fell_back(db),
                                 compact=lambda: brief.basic(f"Buy {row['symbol']} (paper)", [  # noqa: B023
-                                    ("reference price", t.entry), ("stop", s.stop), ("setup", NAMES.get(s.kind, s.kind)),
+                                    *facts, ("stop", s.stop), ("setup", NAMES.get(s.kind, s.kind)),  # noqa: B023
                                     ("a stop is", "a trigger, not a limit")], chartserver.link())))
         except Exception:  # noqa: BLE001 - one alert failing never stops the book; logged with its id
             log.exception("long candidate %s failed", row["id"])
@@ -686,13 +778,18 @@ def _why_json(why: dict | None) -> str | None:
     determined when there is one. None for a row that is not a recorded setup."""
     if not why or why.get("class") not in CLASSES:
         return None
-    out = {"version": ENTRY_RULE.split()[0], "class": why["class"], "cause": str(why.get("cause") or "")[:WHY_MAX]}
+    out = {"version": str(why.get("version") or ENTRY_RULE.split()[0])[:40], "class": why["class"],
+           "cause": str(why.get("cause") or "")[:WHY_MAX]}
     out.update({k: why[k] for k in ("exit", "exit_px", "exit_candle") if why.get(k) is not None})
     return json.dumps(out)
 
 
 def _insert(db: OpsStore, row: dict, s: pt.Setup | None, t: pt.Trade | None, status: str, now: datetime,
-            reason: str | None = None, not_opened: dict | None = None, **facts) -> bool:
+            reason: str | None = None, not_opened: dict | None = None, priced: dict | None = None, **facts) -> bool:
+    """``priced`` (owner 2026-12-09, ``price_entry``): the pricing record of a long priced from the offer. With a
+    price in it the row's ``est_entry`` and weight are the priced ones and the signal price goes to ``ref_entry``;
+    with a class in it (no usable offer, or an offer outside the stop / target) the row is a recorded setup and only
+    the record is kept. Stop and target are the setup's own either way. None = booked at the signal price."""
     v = nav(db)
     # review 2026-11-26: a setup whose own levels are not usable prices is recorded (insufficient data) and must not
     # fail here on the way to its row: no weight and no target are computed from a level that is not a price, and
@@ -705,14 +802,21 @@ def _insert(db: OpsStore, row: dict, s: pt.Setup | None, t: pt.Trade | None, sta
     seen, why = setup_seen(s), _why_json(not_opened)
     if why is not None:
         facts["not_opened"] = why
+    at_offer = bool(priced) and levels and status == "open" and _usable(priced.get("px")) and priced.get("weight") is not None
+    est = float(priced["px"]) if at_offer else (t.entry if t else None)
+    if at_offer:
+        w = float(priced["weight"])
+    record = json.dumps(priced, default=str) if priced else None
+    if priced:
+        facts["priced"] = priced
     with db.tx() as c:
         cur = c.execute(
             "INSERT OR IGNORE INTO long_trades(fade_id, symbol, session, kind, status, trigger, stop, target, weight, "
-            "entry_ts, est_entry, est_last, created_at, rules, setup_info, reason, not_opened) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "entry_ts, est_entry, est_last, created_at, rules, setup_info, reason, not_opened, priced, ref_entry) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (row["id"], row["symbol"], row["session"], s.kind if s else None, status, s.trigger if s else None,
              stop, tgt, w, iso(t.entry_ts.to_pydatetime()) if t else None,
-             t.entry if t else None, t.entry if t else None, iso(now), rules, seen, reason, why))
+             est, est, iso(now), rules, seen, reason, why, record, float(t.entry) if at_offer else None))
         done, rid = cur.rowcount == 1, cur.lastrowid
     if done:       # audit 2026-11-22: the decision record (what the book did with this alert, and on what facts)
         db.decide("long", rid, row["symbol"], None, status, reason, f"{RULE_VERSION}; rules {rules}", fade_id=row["id"],
@@ -759,13 +863,21 @@ TICK_LOOKS = 10         # between-candle looks per exit check (one request each)
 _stop_looked: dict[int, float] = {}
 
 
+def _signal_px(r: dict) -> float:
+    """The signal / reference price of a long: ``ref_entry`` on a row priced from the offer (owner 2026-12-09), else
+    its ``est_entry`` (every earlier row, where the two are one number). The exit RULES read this one: pricing the
+    entry from the offer changes what the paper long cost, never when its rule says out."""
+    ref = r.get("ref_entry")
+    return float(ref) if _usable(ref) else float(r["est_entry"])
+
+
 def _red_pending(f: pd.DataFrame, r: dict, entry_ts: pd.Timestamp) -> bool:
     """Has the fill candle closed red under the red-candle exit (rules A2)? Then the exit is already determined: out
     at the next candle's open. ``_exit`` books it once that candle has closed; until then nothing may pre-empt it."""
     if r.get("rules") != RULES:
         return False
     path = f[f.ts >= entry_ts]
-    return bool(len(path)) and float(path.iloc[0].close) < float(r["est_entry"])
+    return bool(len(path)) and float(path.iloc[0].close) < _signal_px(r)
 
 
 def _turns(ids: list[int]) -> set[int]:
@@ -881,6 +993,7 @@ def _exit(f: pd.DataFrame, r: dict, entry_ts: pd.Timestamp) -> pt.Trade | None:
     """Exit of an open long on closed bars: stop first, then the 2R target (on the fill bar too: 2026-11-11), else a
     time exit at the last bar within HOLD (final only once the window has closed)."""
     entry, stop, tgt = float(r["est_entry"]), float(r["stop"]), float(r["target"])
+    signal = _signal_px(r)                  # the red-candle rule compares with the signal price, as it always has
     stop_entry = r["trigger"] is not None
     path = f[(f.ts >= entry_ts) & (f.ts < entry_ts + pt.HOLD)]
     for k, b in enumerate(path.itertuples()):
@@ -891,7 +1004,7 @@ def _exit(f: pd.DataFrame, r: dict, entry_ts: pd.Timestamp) -> pt.Trade | None:
         if b.high >= tgt:                    # fill bar reaching the target: filled there (patterns module doc)
             px = tgt if first else max(tgt, b.open)
             return pt.Trade(r["kind"], "long", entry_ts, entry, b.ts, px, "target", px / entry - 1)
-        if first and r.get("rules") == RULES and b.close < entry:   # red fill candle (prereg_long_risk E): next open
+        if first and r.get("rules") == RULES and b.close < signal:  # red fill candle (prereg_long_risk E): next open
             nxt = f[f.ts > b.ts]
             if nxt.empty:
                 return None                  # the next bar has not closed yet (last entry 15:45: one always follows)
@@ -1200,21 +1313,31 @@ def _usd(x: float) -> str:
     return f"{'+' if x >= 0 else '-'}${abs(x):,.0f}"
 
 
-def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str = "") -> str:
+def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str = "", priced: dict | None = None) -> str:
     """The LONG IN card, laid out like the fade's entry card (owner 2026-11-20: "why are the texts different"): the
     trade in plain words, its tested record, the setup, the money and the levels, the live record, then ``extra``
-    (the caller's trend-check and at-the-alert lines, each starting with a newline) and the chart link last."""
+    (the caller's trend-check and at-the-alert lines, each starting with a newline) and the chart link last.
+    ``priced`` (owner 2026-12-09): the pricing record of a long priced from the offer; the card then shows that
+    price, the size it priced and the distances from it, with the signal price named apart."""
     v = nav(db)
-    usd = weight(db, s, t, v) * v                                      # the size actually booked (_insert)
-    sized = " (sized to the stop)" if risk_weight(t.entry, s.stop) < 1 else ""
-    full = full_weight(db, s, t, v) * v
-    paper = f"(paper, test size; full size ${full:,.0f})" if full - usd > 0.5 else "(paper)"
-    risk = (t.entry - s.stop) / t.entry
+    at = float(priced["px"]) if priced else t.entry                    # the price the paper long is booked at
+    usd = (float(priced["weight"]) if priced else weight(db, s, t, v)) * v      # the size actually booked (_insert)
+    sized = " (sized to the stop)" if risk_weight(at, s.stop) < 1 else ""
+    full = full_weight(db, s, t, v, entry=at) * v
+    paper = f"(paper, test size; full size ${full:,.0f})" if full - usd > 0.5 and not (priced or {}).get("partial") else "(paper)"
+    risk = (at - s.stop) / at
+    reward = (target(s, t) - at) / at
     out = min(t.entry_ts + pt.HOLD, pd.Timestamp(default_close(t.entry_ts.tz_convert(ET).date().isoformat())))
     name, win = NAMES.get(s.kind, s.kind), TESTED_WIN.get(s.kind)
-    cost = est_costs.cost("long", symbol, t.entry_ts.to_pydatetime(), t.entry) or 0.0
-    lines = [f"[SGT] ✅ {bold('LONG IN')} · {bold(f'BUY {symbol}')} @ {bold(f'${t.entry:.2f}')}",
-             f"💬 Paper buy reference ${t.entry:.2f}: ${usd:,.0f} of {symbol}; we make money if it rises",
+    cost = est_costs.cost("long", symbol, t.entry_ts.to_pydatetime(), at) or 0.0
+    said = (f"💬 Paper buy priced at the offer ${at:.2f} ({priced['size']:,.0f} shares shown on one exchange, quote "
+            f"{priced['age_s']:.0f} s old; not a fill): ${usd:,.0f} of {symbol}"
+            + (f", {priced['priced_shares']:,.0f} of the {priced['intended_shares']:,.0f} shares the size rule wanted "
+               "(the rest is not priced)" if priced.get("partial") else "")
+            + f". Signal price ${t.entry:.2f}; we make money if it rises" if priced else
+            f"💬 Paper buy reference ${t.entry:.2f}: ${usd:,.0f} of {symbol}; we make money if it rises")
+    lines = [f"[SGT] ✅ {bold('LONG IN')} · {bold(f'BUY {symbol}')} @ {bold(f'${at:.2f}')}",
+             said,
              "🎲 " + (f"Past win rate {bold(f'{win:.0%}')} · " if win is not None else "") + f"{name}: "
              + italic(f"avg {long_shadow.TESTED.get(s.kind, 0):+.1%}/trade over {TESTED_N.get(s.kind, 0):,} past trades")
              + " (live paper test)",
@@ -1223,7 +1346,7 @@ def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str =
              f"💵 ${usd:,.0f} {paper}{sized}",
              f"🛑 stop ${s.stop:.2f} ({-risk:.1%}; a trigger, not a cap) ≈ {_usd(-usd * (risk + cost))} · "
              f"🎯 target ${target(s, t):.2f} "
-             f"(+{pt.RR * risk:.1%}) · ⏰ out {out.tz_convert(ET):%H:%M} ET"]
+             f"(+{reward:.1%}) · ⏰ out {out.tz_convert(ET):%H:%M} ET"]
     with db.tx() as c:
         n, m = c.execute("SELECT COUNT(*), AVG(net) FROM long_trades WHERE status='settled'").fetchone()
     if n and m is not None:
@@ -1233,15 +1356,18 @@ def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str =
     return "\n".join(lines) + extra + (f"\n🔗 {chart}" if chart else "")
 
 
-def entry_brief(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, ref: dict | None) -> str:
+def entry_brief(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, ref: dict | None,
+                priced: dict | None = None) -> str:
     """The long's entry as it is TEXTED since 2026-12-08 (``sgt.fast.brief``); the same size, levels and exit time as
-    ``entry_text``, which stays the stored card."""
+    ``entry_text``, which stays the stored card. ``priced``: as there."""
     v = nav(db)
-    usd = weight(db, s, t, v) * v
+    at = float(priced["px"]) if priced else t.entry
+    usd = (float(priced["weight"]) if priced else weight(db, s, t, v)) * v
     out = min(t.entry_ts + pt.HOLD, pd.Timestamp(default_close(t.entry_ts.tz_convert(ET).date().isoformat())))
-    return brief.long_entry(symbol, NAMES.get(s.kind, s.kind), t.entry, usd, s.stop, target(s, t), out.to_pydatetime(),
-                            test_size=full_weight(db, s, t, v) * v - usd > 0.5, warnings=brief.long_warnings(ref),
-                            link=chartserver.link(), basis=str((ref or {}).get("basis") or ""))
+    return brief.long_entry(symbol, NAMES.get(s.kind, s.kind), at, usd, s.stop, target(s, t), out.to_pydatetime(),
+                            test_size=full_weight(db, s, t, v, entry=at) * v - usd > 0.5 and not (priced or {}).get("partial"),
+                            warnings=brief.long_warnings(ref, priced), link=chartserver.link(),
+                            basis=str((ref or {}).get("basis") or ""), priced=priced, signal=t.entry)
 
 
 def exit_brief(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late: dict | None = None) -> str:

@@ -129,8 +129,10 @@ def check_trade_book(db: OpsStore, b: TradeBook) -> dict:
 def check_forward(db: OpsStore, b: ForwardBook = FORWARD) -> dict:
     """No file yet -> n 0 (no line). A file that is too large or unreadable -> ``error`` (a NEEDS YOU line, no size
     cut: a broken file is not evidence about the edge). Non-finite values are dropped."""
+    # owner 2026-12-09: "Label the 179-event drift population accurately: every-alert forward replay, not executed
+    # live trades." The unit says what is counted; ``line`` then writes "/alert" and "tripped at alert".
     out = {"book": b.name, "n": 0, "expected": b.expectancy, "alarms": [], "scales": b.scales,
-           "unit": "forward trades"}
+           "unit": REPLAY_UNIT}
     p = forward_path(db, b)
     if not p.exists():
         return out
@@ -174,6 +176,13 @@ def check_all(db: OpsStore) -> list[dict]:
             + [check_model_book(db, s) for s in MODEL_BOOKS])
 
 
+REPLAY_UNIT = "alerts replayed (every-alert forward replay, not executed live trades)"
+
+
+def _per(r: dict) -> str:
+    return "alert" if r.get("unit") == REPLAY_UNIT else "trade"
+
+
 def line(r: dict) -> str | None:
     """One digest line for a book with data (or an unreadable record), '!' first when a monitor tripped."""
     if r.get("error"):
@@ -181,7 +190,7 @@ def line(r: dict) -> str | None:
     if not r["n"]:
         return None
     if "expected" in r:
-        body = (f"{r['book']}: {r['n']} {r.get('unit', 'live trades')}, {r['mean']:+.2%}/trade"
+        body = (f"{r['book']}: {r['n']} {r.get('unit', 'live trades')}, {r['mean']:+.2%}/{_per(r)}"
                 + (f" (±{r['half_width']:.1%})" if not math.isnan(r["half_width"]) else "")
                 + f", win {r['win']:.0%}; tested {r['expected']:+.2%}"
                 + (f", win {r['tested_win']:.0%}" if r.get("tested_win") is not None else ""))
@@ -203,7 +212,7 @@ def _when(r: dict) -> str:
     k = r.get("tripped_at")
     if k is None:
         return ""
-    return f" [tripped at trade {k} of {r['n']}" + ("]" if k == r["n"] else "; not tripped since]")
+    return f" [tripped at {_per(r)} {k} of {r['n']}" + ("]" if k == r["n"] else "; not tripped since]")
 
 
 def lines(results: list[dict]) -> list[str]:

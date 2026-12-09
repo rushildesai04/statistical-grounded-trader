@@ -51,6 +51,7 @@ OUTSIDE = "outside the entry hours"
 FEED = (FEED_MINUTE, FEED_LATER)
 GATES = {fade.REPEAT_REASON: "repeat", fade.NEWS_REASON: "news", fade.BETA_REASON: "beta",
          first_event.LATER_REASON: "after the day's news event",          # first-event rule 2026-12-07
+         first_event.LATER_BORROW: "after the day's event (refused for borrow)",   # first-event-v2 2026-12-09
          fade.BETA_UNKNOWN: "beta unknown", fade.BORROW_NONE: "no shares", fade.BORROW_FEW: "too few shares",
          fade.BORROW_UNKNOWN: "borrow unknown", fade.OFF_REASON: "book off"}
 PRINT_SKIPS = (fade.NO_PRINT_REASON, "no quote within 5 min", fade.SUBSTITUTE_REASON)

@@ -87,9 +87,45 @@ def _list(found: list[dict], note: Callable[[dict], str]) -> str:
     return "; ".join(bits) + (f" and {len(found) - SHOWN} more" if len(found) > SHOWN else "")
 
 
-def line(statuses: Callable[[datetime], object], since: datetime, now: datetime | None = None) -> str | None:
-    """The report line, or None when the carrier confirmed every text since ``since`` that is old enough to judge (or
-    none was sent). ``statuses``: ``Sms.statuses``. Never raises: a read that fails is itself the line."""
+def later_delivered(rows, after: datetime) -> int:
+    """How many outbound texts sent AFTER ``after`` the carrier confirmed (status in DONE)."""
+    if not isinstance(rows, list):
+        return 0
+    return sum(1 for at, m in _outbound(rows, after) if at > after and m.get("status") in DONE)
+
+
+# Owner 2026-12-09: "Keep the old carrier failure visible in the report until resolved, but do not repeatedly present
+# it as a new failure." A failure is RESOLVED when a text sent after it was confirmed delivered: the carrier is
+# delivering again. Until that is seen it is carried from night to night (``OPEN_FLAG``) and said as what it is, an
+# earlier failure with the night it was first reported; the night it is seen resolved says so once, and it is gone.
+OPEN_FLAG = "delivery_open"             # {"first": "Tue 12-08", "which": words} of a failure not yet seen resolved
+CLOSED = "Texts sent after that were delivered"        # sgt.ops.needs reads these three (pinned by a test)
+BAD_HEAD = "texts NOT delivered by the carrier"
+OLD_HEAD = "carrier failure first reported"
+
+
+def load_open(db) -> dict | None:
+    """The carried failure, or None (also when the flag cannot be read: then nothing is carried, and a failure still
+    inside tonight's window is reported from the carrier's list as usual)."""
+    import json
+
+    try:
+        d = json.loads(db.flag(OPEN_FLAG) or "null")
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("first"), str) and isinstance(d.get("which"), str) else None
+
+
+def store_open(db, state: dict | None) -> None:
+    import json
+
+    db.set_flag(OPEN_FLAG, json.dumps(state) if state else "")
+
+
+def report(statuses: Callable[[datetime], object], since: datetime, now: datetime | None = None,
+           carried: dict | None = None) -> tuple[str | None, dict | None]:
+    """(the report line or None, the failure to carry to the next night or None). ``carried``: ``load_open``.
+    Never raises: a read that fails is itself the line, and whatever was carried stays carried."""
     now = now or datetime.now(timezone.utc)
     try:
         rows = statuses(since)
@@ -98,20 +134,38 @@ def line(statuses: Callable[[datetime], object], since: datetime, now: datetime 
         cut = isinstance(rows, list) and len(rows) >= ROWS_MAX
     except Exception:  # noqa: BLE001 - said on the line; a status read never stops a report
         got = None
-    if got is None:
-        return UNREADABLE
+    old = (f"{OLD_HEAD} {carried['first'][:12]} ({plain(carried['which'])[:120]})" if carried else "")
+    if got is None:                 # the unreadable list leads: it is tonight's failure; the earlier one follows it
+        return (f"{UNREADABLE}. Earlier: {old}: not yet shown resolved" if old else UNREADABLE), carried
     bad, seen = got
     when = f"{since.astimezone(ET):%a %H:%M} ET"
-    out = []
+    out, keep, earlier = [], None, None
     if bad:
-        # 2026-12-08 (first real nightly text): the count comes first and ends a sentence, so the short text can cut
-        # the line there and still say how many and since when (it had cut it mid-quote)
-        out.append(f"texts NOT delivered by the carrier: {len(bad)} of {seen} sent since {when}. Which: "
-                   + _list(bad, lambda b: f" (carrier error {b['code']})" if b["code"] else "")
+        which = _list(bad, lambda b: f" (carrier error {b['code']})" if b["code"] else "")
+        closed = later_delivered(rows, bad[-1]["at"]) > 0
+        # 2026-12-08 (first real nightly text): the count comes first and ends a sentence
+        out.append(f"{BAD_HEAD}: {len(bad)} of {seen} sent since {when}. Which: {which}. "
+                   + (f"{CLOSED}, so this is closed" if closed else "No later text is confirmed delivered yet")
                    + ". The trades and the latest full report are on the site")
+        if not closed:
+            keep = {"first": (carried or {}).get("first") or f"{now.astimezone(ET):%a %m-%d}", "which": which[:160]}
+    elif carried:
+        if later_delivered(rows, since) > 0 and not wait:
+            earlier = f"{old}: resolved, the texts sent since {when} were delivered"
+        else:
+            earlier = f"{old}: not yet shown resolved, no later text is confirmed delivered"
+            keep = carried
     if wait:
         out.append(f"texts with NO delivery receipt from the carrier: {len(wait)} of {seen} sent since {when}; whether "
                    "they arrived is not known. Which: " + _list(wait, lambda b: f" (status {b['status']})"))
     if cut:
         out.append(f"the text status list was cut at {ROWS_MAX} messages: older texts since {when} were not checked")
-    return ". ".join(out) or None
+    if earlier:                     # alone it is a notice of its own; beside tonight's findings it follows them
+        out.append(f"Earlier: {earlier}" if out else earlier)
+    return ". ".join(out) or None, keep
+
+
+def line(statuses: Callable[[datetime], object], since: datetime, now: datetime | None = None) -> str | None:
+    """The report line alone (the midnight text: was tonight's report delivered?), or None when the carrier confirmed
+    every text since ``since`` that is old enough to judge (or none was sent). Never raises."""
+    return report(statuses, since, now)[0]
