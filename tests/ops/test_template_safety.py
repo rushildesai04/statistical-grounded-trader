@@ -44,3 +44,12 @@ def test_notes_links_on_the_fade_tab_are_routed_from_page_load():
     assert 'addEventListener("hashchange"' not in jn
     assert js.count('addEventListener("hashchange"') == 1
     assert 'n.href = "#notes/" + t.key' in js
+
+
+def test_the_model_written_review_says_it_was_written_afterwards_and_selected_nothing():
+    # owner 2026-12-09: "A persuasive retrospective explanation must not be presented as the reasoning that selected
+    # the trade." The review box and its copied Markdown both carry the label, set as text (never as markup).
+    js = TEMPLATE.read_text()
+    assert 'const JN_HINDSIGHT = "Written after the trade closed, knowing the outcome. It selected nothing' in js
+    assert 'b.append(el("p", "small", JN_HINDSIGHT));' in js                     # in the box, via textContent
+    assert '"_" + JN_HINDSIGHT + "_"' in js                                      # and in the copied review
