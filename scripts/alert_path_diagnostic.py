@@ -47,7 +47,11 @@ def measure(b: pd.DataFrame, posted: pd.Timestamp, t0: pd.Timestamp, entry: floa
         out[f"runup_{k}"] = p_t / float(old.close.iloc[-1]) - 1 if len(old) and p_t == p_t else np.nan
     out["delay"] = entry / p_t - 1 if p_t == p_t and p_t > 0 else np.nan
     rth = b[b.segment == "rth"]
-    last = float(rth.close.iloc[-1]) if len(rth) else np.nan
+    # Correction 2026-12-09, after the run (found while explaining 190 forward events against 184 scored): an entry
+    # bar AFTER the session's regular close has no regular-hours price after it (six events of the half day
+    # 2026-11-27, which closed at 13:00 ET). The first version fell through to "the last close", a price from BEFORE
+    # the entry, and reported it as the horizon result. Such an event has no horizon figure, as it has no rule result.
+    last = float(rth.close.iloc[-1]) if len(rth) and bool((rth.ts >= t0).any()) else np.nan
     for h in HORIZONS:
         j = int(rth.ts.searchsorted(t0 + pd.Timedelta(minutes=h), side="left"))
         px = float(rth.open.iloc[j]) if j < len(rth) else last

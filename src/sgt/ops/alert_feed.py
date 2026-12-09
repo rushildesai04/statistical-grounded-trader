@@ -44,6 +44,11 @@ WHY = {
     # first-event-v2 (owner 2026-12-09): the stock's event of the day was an earlier alert refused for borrow
     first_event.LATER_BORROW: ("an earlier alert was this stock's event today (it was refused for borrow): recorded, "
                                "not shorted"),
+    # first-event-v3 (owner 2026-12-09, decision D3): the same after an unknown-beta or a book-off refusal
+    first_event.LATER_BETA: ("an earlier alert was this stock's event today (it was refused for unknown beta): "
+                             "recorded, not shorted"),
+    first_event.LATER_OFF: ("an earlier alert was this stock's event today (it was refused while the book was off): "
+                            "recorded, not shorted"),
 }
 _CODE = re.compile(r"\s*\((?:[^()]*(?:amendment|owner|prereg)[^()]*)\)")
 _WINDOW = re.compile(r"^outside 09:30-(\d\d:\d\d)$")

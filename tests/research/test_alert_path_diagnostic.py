@@ -66,7 +66,24 @@ def test_missing_bars_give_no_number_and_an_alert_before_any_bar_has_no_run_up()
     m = d.measure(b, pd.Timestamp("2026-03-02 14:30:05", tz="UTC"), pd.Timestamp("2026-03-02 14:31", tz="UTC"), 10.0)
     assert np.isnan(m["runup_5"]) and np.isnan(m["delay"])                       # no bar had completed at the posting
     late = d.measure(b, pd.Timestamp("2026-03-02 15:30", tz="UTC"), pd.Timestamp("2026-03-02 15:31", tz="UTC"), 10.0)
-    assert np.isnan(late["rule_gross"]) and late["long_60"] == 0.0               # no window: the last close stands in
+    # Correction 2026-12-09: an entry after the last regular-hours bar has NO horizon figure. The first version let
+    # the last close (a price from before the entry) stand in; on flat bars that looked like a harmless 0.0.
+    assert np.isnan(late["rule_gross"]) and all(np.isnan(late[f"long_{h}"]) for h in d.HORIZONS)
+    assert np.isnan(late["long_close"])
+
+
+def test_an_entry_after_the_regular_close_is_never_compared_with_a_price_from_before_it():
+    """The half day 2026-11-27: the session closed at 13:00 ET at 2.00, the alert's entry bar is after hours at 3.00.
+    The first version reported (2.00 / 3.00 - 1) = -33% as the long's result at every horizon."""
+    b = bars(flat(2.0, 30), start="2026-03-02 14:30")
+    after = pd.concat([b, bars(flat(3.0, 10), start="2026-03-02 15:20", segment="post")], ignore_index=True)
+    m = d.measure(after, pd.Timestamp("2026-03-02 15:20:40", tz="UTC"), pd.Timestamp("2026-03-02 15:21", tz="UTC"), 3.0)
+    assert all(np.isnan(m[f"long_{h}"]) for h in d.HORIZONS) and np.isnan(m["long_close"]) and np.isnan(m["rule_gross"])
+    t = d.add_nets(pd.DataFrame([{**m, "cost_rt": 0.01}]))
+    assert t[[f"short_net_{h}" for h in d.HORIZONS]].isna().all(axis=None)       # no net figure either
+    # an entry inside the session keeps "the last close when the session ends first"
+    inside = d.measure(b, pd.Timestamp("2026-03-02 14:50:40", tz="UTC"), pd.Timestamp("2026-03-02 14:51", tz="UTC"), 2.0)
+    assert inside["long_60"] == 0.0 and inside["long_close"] == 0.0
 
 
 def test_summaries_say_too_few_and_the_interval_is_by_session():
