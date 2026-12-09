@@ -1114,8 +1114,13 @@ const JN_REV = [["what_happened", "What happened"], ["went_right", "What went ri
 const JN_IDEA = { "tested: lost": "lost", "tested: kept": "kept", "untested": "untested", "live/forward": "live" };
 const jnRevMeta = rv => [rv.verdict, rv.confidence ? rv.confidence + " confidence" : null, rv.model, rv.at ? "reviewed " + jnEt(rv.at) : null].filter(Boolean).join(" · ");
 
+// Owner 2026-12-09: "A persuasive retrospective explanation must not be presented as the reasoning that selected the
+// trade." The review is written by a language model AFTER the trade closed, with the outcome in front of it. The
+// trade itself was opened and closed by fixed rules; what those rules saw is the "What the agent knew" block.
+const JN_HINDSIGHT = "Written after the trade closed, knowing the outcome. It selected nothing: the trade was opened and closed by fixed rules (see What the agent knew). A reading, not the decision.";
+
 function jnReviewMd(rv) {
-  const L = ["**Luna review** (" + jnRevMeta(rv) + ")"];
+  const L = ["**Luna review** (" + jnRevMeta(rv) + ")", "_" + JN_HINDSIGHT + "_"];
   JN_REV.forEach(([k, label]) => { if (rv[k]) L.push("- **" + label + ":** " + rv[k]); });
   (rv.issues || []).forEach(i => L.push("- **" + jnCap(i.kind) + " issue:** " + i.text));
   const ideas = rv.idea_checks || [];
@@ -1133,6 +1138,7 @@ function jnReviewBox(rv, e) {
   top.append(el("span", "jn-verdict " + String(rv.verdict || "unclear").replace(/[^a-z]+/g, "-"), rv.verdict || "unclear"),
     el("span", "small", [rv.confidence ? rv.confidence + " confidence" : null, rv.model, rv.at ? "reviewed " + jnEt(rv.at) : null].filter(Boolean).join(" · ")));
   b.append(top);
+  b.append(el("p", "small", JN_HINDSIGHT));
   const body = el("div", "jn-rev");
   JN_REV.forEach(([k, label]) => { if (!rv[k]) return; const p = el("p"); p.append(el("b", null, label + ": "), document.createTextNode(String(rv[k]))); body.append(p); });
   (rv.issues || []).forEach(i => { const p = el("p"); p.append(el("span", "jn-chip warn", String(i.kind) + " issue"), document.createTextNode(" " + String(i.text))); body.append(p); });
