@@ -310,8 +310,11 @@ def _last_seen(late: dict) -> str:
 def exit_text(side: str, symbol: str, *, usd: float, pct: float, cost: float, entry: float, exit_px: float, why: str,
               stop: float | None = None, target: float | None = None, age_s: float | None = None,
               observed: bool | None = None, source: str = "a market print", late: dict | None = None,
-              day: str = "", link: str = "", carried: bool = False) -> str:
+              day: str = "", link: str = "", carried: bool = False, final: str | None = None) -> str:
     """One exit text for either book.
+
+    ``final``: what tonight's figure IS, when it is not simply this estimate made final (2026-12-09: a long priced
+    from the offer settles as the rule replay from the signal price, a different record). It replaces the last line.
 
     ``late``: the exit was booked afterwards from the official tape (``{"at": crossing time, "found_at": when the
     check booked it, "last": our feed's last print, "last_at": its time, "open_through": bool}``). It is worded as a
@@ -349,7 +352,7 @@ def exit_text(side: str, symbol: str, *, usd: float, pct: float, cost: float, en
             lines += _estimate(side, entry, exit_px, why, stop, age_s, observed, source, carried)
     if day:
         lines.append(day)
-    lines.append("Final figures come in tonight's report.")
+    lines.append(final or "Final figures come in tonight's report.")
     if link:
         lines.append(f"Details: {link}")
     return "\n".join(lines)

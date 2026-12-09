@@ -325,3 +325,43 @@ def test_midnight_says_not_final_while_a_trade_is_an_estimate_and_leads_with_an_
     with db.tx() as c:
         c.execute("DELETE FROM fade_trades WHERE symbol='LATE'")
     assert ", final: " in day_brief.midnight(db, DAY, link=LINK).split("\n")[0]
+
+
+def long_row(db, sym, status, net=None, ref=None, rule=None, est_exit=5.15, i=[0]):
+    i[0] += 1
+    with db.tx() as c:
+        c.execute("INSERT INTO long_trades(fade_id, symbol, session, kind, status, weight, entry_ts, est_entry, est_exit, "
+                  "net, ref_entry, cost_rule, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (9000 + i[0], sym, DAY.isoformat(), "base", status, 0.005,
+                   iso(NOW.astimezone(timezone.utc) - timedelta(hours=6)), 5.20, est_exit, net, ref, rule, "x"))
+
+
+def test_a_long_priced_from_the_offer_is_named_for_what_each_of_its_figures_is(db):
+    """Owner 2026-12-09: "Label replay headline dollars separately from offer-priced live estimates." A long whose
+    live estimate was priced at the offer has a settled figure that is the rule replay from the signal price; the
+    two are never shown under one unqualified name. A long booked at its signal price reads as it always did."""
+    from sgt.fast import est_costs
+
+    long_row(db, "OLDW", "settled", net=0.02)                               # booked at its signal price: no reference kept
+    plain_night, _ = day_brief.night(db, NOW, facts(groups={"fade": 0.0, "longs": 10.0}), link=LINK, seen={})
+    assert "• Longs on alerts: " in plain_night and "rule replay" not in plain_night
+    assert "rule replay" not in day_brief.midnight(db, DAY, link=LINK)
+    long_row(db, "NUSX", "settled", net=-0.012, ref=5.215, rule=est_costs.OFFER_RULE)
+    long_row(db, "WAIT", "est_closed", ref=5.215, rule=est_costs.OFFER_RULE)
+    night, _ = day_brief.night(db, NOW, facts(groups={"fade": 0.0, "longs": 4.0}), link=LINK, seen={})
+    assert "• Longs on alerts (settled = rule replay from the signal price): " in night
+    assert "WAIT (not settled)" in night and "1 not settled yet: not in the total" in night
+    mid = day_brief.midnight(db, DAY, link=LINK)
+    assert "• Longs on alerts (settled = rule replay from the signal price): " in mid
+    assert "(estimate priced at the offer)" in mid and mid.count("(estimate priced at the offer)") == 1
+    assert parts(night) == [night] and parts(mid) == [mid]
+
+
+def test_a_text_built_before_the_close_says_it_is_a_preview_in_its_second_line(db):
+    """Owner 2026-12-09: "explicitly label the preview". The label is ``digest.build``'s own (``facts["preview"]``);
+    a text built after the close has none."""
+    label = "PREVIEW at 11:00 ET, during the session of Mon 12-07: today's figures are not final."
+    text, _ = day_brief.night(db, NOW, facts(preview=label), link=LINK, seen={})
+    assert text.split("\n")[1] == f"⏳ {label}"
+    assert "PREVIEW" not in day_brief.night(db, NOW, facts(), link=LINK, seen={})[0]
+    assert "PREVIEW" not in day_brief.night(db, NOW, facts(preview=None), link=LINK, seen={})[0]

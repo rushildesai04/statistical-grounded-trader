@@ -84,7 +84,8 @@ def long_rows(db: OpsStore | None) -> list[dict]:
     with db.tx() as c:
         rows = [dict(r) for r in c.execute(
             "SELECT t.id, t.symbol, t.session, t.kind, t.status, t.reason, t.stop, t.target, t.weight, t.net, "
-            "t.est_entry, t.est_exit, t.est_exit_at, t.entry_ts AS est_entry_at, f.posted_at, f.alert_type, "
+            "t.est_entry, t.est_exit, t.est_exit_at, t.entry_ts AS est_entry_at, t.cost_rule, t.ref_entry, f.posted_at, "
+            "f.alert_type, "
             "t.entry, t.exit AS cover, t.fill_ts AS entry_ts, t.exit_ts, t.exit_reason FROM long_trades t JOIN fade_trades f "
             "ON f.id=t.fade_id WHERE t.status IN ('open','est_closed','settled') ORDER BY t.id DESC LIMIT ?",
             (MAX_TRADES,))]
@@ -99,7 +100,7 @@ def long_rows(db: OpsStore | None) -> list[dict]:
             r["live_exit_at"] = r["est_exit_at"]           # 2026-11-24: the live path's own exit time stays on the card
             r["est_exit_at"] = r["exit_ts"]                # the official exit time for the sell marker
         ret = r["net"] if r["net"] is not None else est_costs.net(     # live estimate: after estimated costs (2026-11-16)
-            "long", r["symbol"], r.get("est_entry_at"), r.get("est_entry"), r.get("est_exit"))
+            "long", r["symbol"], r.get("est_entry_at"), r.get("est_entry"), r.get("est_exit"), r.get("cost_rule"))
         base = long_book.nav(db, through=date.fromisoformat(r["session"]) - timedelta(days=1))   # value before its day
         out.append({**r, "setup": long_book.NAMES.get(r["kind"], r["kind"]), "size": (r["weight"] or fade.WEIGHT) * base,
                     "usd": None if ret is None else ret * (r["weight"] or fade.WEIGHT) * base})

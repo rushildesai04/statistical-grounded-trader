@@ -125,10 +125,19 @@ def _trades(d: dict, estimates: bool = True) -> str:
     """The day's trades by name with their dollars. ``estimates`` False (the nightly text, whose book dollars count
     settled trades only): a trade that is not settled is named without dollars, so the names add up to the book."""
     bits = [f"{t['symbol']} {usd(t['usd'])}" if t["official"] else
-            f"{t['symbol']} {usd(t['usd'])} (estimate)" if estimates else f"{t['symbol']} (not settled)"
+            f"{t['symbol']} {usd(t['usd'])} ({'estimate priced at the offer' if t.get('offer') else 'estimate'})"
+            if estimates else f"{t['symbol']} (not settled)"
             for t in d["trades"][:8]]
     more = len(d["trades"]) - 8
     return ", ".join(bits) + (f" and {more} more" if more > 0 else "")
+
+
+def _long_words(d: dict, label: str = "Longs on alerts") -> str:
+    """The longs' label for a daily text (owner 2026-12-09: "Label replay headline dollars separately from
+    offer-priced live estimates"). When a long of the day was priced from the offer, its settled dollars are named
+    for what they are: the rule replay, which enters at the signal price. A trade not settled yet is marked by
+    ``_trades`` as an estimate priced at the offer."""
+    return f"{label} (settled = rule replay from the signal price)" if any(t.get("offer") for t in d["trades"]) else label
 
 
 def _open(db: OpsStore, day: date) -> tuple[list[str], int]:
@@ -171,13 +180,16 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
     lines = [f"[SGT] 📊 {bold(f'{now_et:%a %m-%d}')}: {closed}{bold(usd(total))} today",
              "Paper result (settled on official prices, not broker fills). Each book is its own simulated account; "
              "the dollars are added up and are not one account's return."]
+    if facts.get("preview"):                         # 2026-12-09: a text built before the close says it is a preview
+        lines.insert(1, f"\u23F3 {facts['preview']}")
     fd, lg = _alert_books(db, day)
     lines.append("")
     for key, d in (("fade", fd), ("longs", lg)):
         v = float(groups.pop(key, 0.0))
         if d["n"]:
             wait = sum(not t["official"] for t in d["trades"])
-            lines.append(f"• {BOOK_WORDS[key]}: {usd(v)}, {d['n']} trade{'s' if d['n'] != 1 else ''}: "
+            lines.append(f"• {_long_words(d) if key == 'longs' else BOOK_WORDS[key]}: {usd(v)}, "
+                         f"{d['n']} trade{'s' if d['n'] != 1 else ''}: "
                          f"{_trades(d, estimates=False)}" + (f". {wait} not settled yet: not in the total" if wait else ""))
         else:
             lines.append(f"• {BOOK_WORDS[key]}: no trades")
@@ -286,7 +298,8 @@ def midnight(db: OpsStore, day: date, *, link: str = "", report_ok: bool = True,
     lines += ["Paper result; separate simulated books, dollars added up (not one account's return)."]
     for label, d in (("Shorts on alerts", f), ("Longs on alerts", lg)):
         if d["n"]:
-            lines.append(f"• {label}: {usd(d['usd'])}, {d['n']} trade{'s' if d['n'] != 1 else ''} "
+            lines.append(f"• {_long_words(d, label) if label.startswith('Longs') else label}: {usd(d['usd'])}, "
+                         f"{d['n']} trade{'s' if d['n'] != 1 else ''} "
                          f"({d['wins']} won): {_trades(d)}")
         else:
             lines.append(f"• {label}: no trades")

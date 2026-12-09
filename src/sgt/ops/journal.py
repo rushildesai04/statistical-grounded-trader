@@ -26,7 +26,7 @@ BOOK_COLS = ("strategy", "symbol", "fill_session", "target", "status", "fill_pri
 # and the Notes tab never saw them). Official entry/exit (the live order replayed on SIP, long_book.settle, 2026-11-11)
 # only once settled; ``cover`` = the sell.
 LONG_SQL = ("SELECT t.id, t.symbol, t.session, t.kind, t.status, t.reason, t.trigger, t.stop, t.target, t.est_entry, "
-            "t.entry_ts AS est_entry_at, t.est_exit, t.est_exit_at, t.net, f.posted_at, f.alert_type, "
+            "t.entry_ts AS est_entry_at, t.est_exit, t.est_exit_at, t.net, t.cost_rule, t.ref_entry, f.posted_at, f.alert_type, "
             # 2026-11-11: what the agent knew about the alert (news, filings, social) for the long's Notes page and Luna
             "f.news_own, f.news_head, f.filing_dilution, f.filing_form, f.st_n60, f.x_n60, f.x_cat24, f.x_cat_posts, "
             "f.rd_rank, f.rd_mentions, "
@@ -60,7 +60,8 @@ def entries(db: OpsStore, limit: int = 500) -> list[dict]:
             row = dict(r)
             # est_cost (2026-11-16): the page subtracts it from a live estimate, as every text and card does
             out.append({"key": f"long:{row.pop('id')}", "book": "long book", "side": "long", **row,
-                        "est_cost": est_costs.cost("long", row["symbol"], row["est_entry_at"], row["est_entry"])})
+                        "est_cost": est_costs.cost("long", row["symbol"], row["est_entry_at"], row["est_entry"],
+                                                   row.get("cost_rule"))})
         for r in c.execute("SELECT id, " + ", ".join(BOOK_COLS) + " FROM book_orders WHERE status IN "  # noqa: S608
                            "('filled','scheduled') AND source != 'void' "
                            "ORDER BY id DESC LIMIT ?", (limit,)):

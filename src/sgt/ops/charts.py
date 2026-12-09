@@ -246,19 +246,32 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
                       (_num(t.get("est_entry")), _num(t.get("est_exit"))))
     # 2026-11-16: a live estimate is shown after its estimated costs (est_costs), like the official net it becomes
     ret = official if official is not None else est_costs.net(
-        "long" if long else "short", t.get("symbol"), t.get("est_entry_at"), entry, exit_px)
+        "long" if long else "short", t.get("symbol"), t.get("est_entry_at"), entry, exit_px, t.get("cost_rule"))
     # 2026-11-24 (GLXG: texted +4.7%, settled -21.2%): a settled card kept the live path's exit REASON but not its
     # prices or result, so the estimate that was texted was nowhere on the page. Both records are shown; ``revised``
     # is the nightly report's own rule (5 points, or the sign). Neither is a broker fill.
     live = None
     if settled:
         le, lx = _num(t.get("est_entry")), _num(t.get("est_exit"))
-        lret = est_costs.net("long" if long else "short", t.get("symbol"), t.get("est_entry_at"), le, lx)
+        lret = est_costs.net("long" if long else "short", t.get("symbol"), t.get("est_entry_at"), le, lx,
+                             t.get("cost_rule"))
         when = t.get("live_exit_at") or (None if long else t.get("est_exit_at"))
         live = {"entry": le, "exit": lx, "ret": lret, "revised": revisions.large(lret, official),
                 "stop": _num(t.get("stop")) if long else (le * (1 + STOP) if le else None),
                 "entry_at": et_epoch(t["est_entry_at"]) if t.get("est_entry_at") else None,
                 "exit_at": et_epoch(when) if when else None}
+    # owner 2026-12-09: "Label replay headline dollars separately from offer-priced live estimates." A long priced
+    # from the offer says so on its card, with the signal price the settled replay enters at and which costs its
+    # estimate carries. Text for the page; it changes no figure.
+    offer_note = None
+    if long and _num(t.get("ref_entry")) is not None:
+        offer_note = (f"priced at the offer ${_num(t.get('est_entry')):.2f} (one exchange's displayed quote, not a "
+                      f"fill); signal price ${_num(t.get('ref_entry')):.2f}. "
+                      + ("The estimate takes off the exit half of the modeled spread only: the entry spread is in "
+                         "the offer price." if est_costs.entry_paid(t.get("cost_rule")) else
+                         "This estimate also takes off the modeled entry spread (booked before the correction of "
+                         "2026-12-09): the entry cost is counted twice in it.")
+                      + " The settled figure is the rule replay from the signal price on official bars.")
     markers = _marks(t, times, alert=alert, entered=entered, exited=exited, entry=entry, exit_px=exit_px,
                      settled=bool(settled), long=long)
     return {
@@ -274,7 +287,7 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
         "entry": entry, "exit": exit_px, "side": side, "setup": t.get("setup"),
         "stop": _num(t.get("stop")) if long else (entry * (1 + STOP) if entry else None),
         "target": _num(t.get("target")) if long else None,
-        "ret": ret, "official": official is not None, "usd": usd, "live": live,
+        "ret": ret, "official": official is not None, "usd": usd, "live": live, "offer_note": offer_note,
         # owner note on CISS 2026-11-10: the candles stopped before the exit. Intraday the page only has bars to
         # about 16 minutes ago (SIP delay); the Notes page says so when the exit is past the last candle.
         "exit_at": et_epoch(exited) if exited is not None else None, "bars_end": times[-1] if times else None,
