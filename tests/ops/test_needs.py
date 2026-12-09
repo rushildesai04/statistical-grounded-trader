@@ -195,6 +195,70 @@ def test_the_night_text_shows_the_classes_once_each_and_splits_only_at_line_ends
     assert [ln for ln in text.split("\n") if ln] == [ln for ln in whole if ln]    # every line whole, in order, once
 
 
+NEXT = ("the 09:20 ET recovery job closes what is not renewed at the next session's official open (paper assumption); "
+        "the overnight move is carried in full")
+
+
+def held(book, pos, long_usd, short_usd, why="no live decision 12-09", nxt=NEXT):
+    """A line exactly as ``model_books.open_problems`` writes it (its own test pins that the shape is read here)."""
+    return (f"{book} holds {pos} after the 12-09 close: {why}. Unintended exposure ${long_usd:,.0f} long, "
+            f"${short_usd:,.0f} short (paper); {nxt}; its return is not a model call")
+
+
+HELD = [held("megacap", "NVDA short 10%, META short 25%", 0, 36742),
+        held("megacap_ext", "RDDT long 19%, AVGO long 16%, JPM long 25%", 62015, 0),
+        held("megacap_long", "RDDT long 5%, AVGO long 5%, JPM long 5%", 14190, 0)]
+
+
+def test_model_books_holding_without_a_decision_for_one_reason_are_one_item_in_whole_sentences():
+    """Observed on the runner 2026-12-09 (a read-only render with the deployed code): three near-identical bullets,
+    each reduced to "...: the detail is in the full report", one of them cut with an ellipsis."""
+    got = needs.together(["channel quiet: 0 alerts today", *HELD, GUARD], digest.name)
+    assert len(got) == 3 and got[0].startswith("channel quiet") and got[2] == GUARD      # the others: untouched, in order
+    one = got[1]
+    assert one == (f"3 model books hold positions that no applied decision backs after the 12-09 close "
+                   f"({digest.name('megacap')}, {digest.name('megacap_ext')}, {digest.name('megacap_long')}): no live "
+                   "decision 12-09. Unintended exposure $76,205 long, $36,742 short (paper) in total. The 09:20 ET "
+                   "recovery job closes what is not renewed at the next session's open (a paper assumption); the "
+                   "overnight move is carried in full.")
+    assert needs.classify(one) == needs.ACTION and needs.short(one, 80) == one           # never shortened, never named
+    # one book alone keeps its own item: its positions, its dollars, what happens next
+    (alone,) = needs.together([HELD[0]], digest.name)
+    assert alone == (f"{digest.name('megacap')} holds NVDA short 10%, META short 25% after the 12-09 close: no live "
+                     "decision 12-09. Unintended exposure $0 long, $36,742 short (paper). The 09:20 ET recovery job "
+                     "closes what is not renewed at the next session's open (a paper assumption); the overnight move "
+                     "is carried in full.")
+    assert needs.short(alone, 80) == alone and needs.short(HELD[0], 80).startswith("megacap holds NVDA short 10%")
+    # a different reason, or recovery switched off, is a different item: nothing is merged across causes
+    off = "nothing closes it before the book's next closing run (next-open recovery is switched off)"
+    mixed = needs.together([HELD[0], held("megacap_ext", "JPM long 25%", 25000, 0, why="the 12-09 decision was valid but "
+                            "was not applied to the book (book step did not run)"), held("megacap_long", "JPM long 5%",
+                            5000, 0, nxt=off)], digest.name)
+    assert len(mixed) == 3 and "Nothing closes them before the book's next closing run" in mixed[2]
+    assert all("model books hold" not in m for m in mixed)
+
+
+def test_a_text_that_needs_two_parts_anyway_keeps_its_fullest_wording(db):
+    """The lines are worded with less room in steps until the text fits one part. When no step fits, the smallest
+    room must not be what is sent: it named lines instead of saying them and the text was two parts all the same."""
+    lines = [f"check {i} is failing on the nightly comparison of its two sources, which are both kept. Its job stays "
+             f"red until the comparison passes." for i in range(12)]              # two sentences, 150 characters
+    facts = {"total": 0.0, "groups": {}, "aside": {}, "setup": None, "revised": [], "open_day": True,
+             "closed_words": "", "broker": None, "needs": [*HELD, *lines]}
+    text, _ = day_brief.night(db, NOW, facts, link="", seen={})
+    assert len(parts(text)) == 2 and "the detail is in the full report" not in text and "…" not in text
+    assert text.count("model books hold positions") == 1 and "megacap_ext holds" not in text
+    assert all(120 < len(ln) <= 170 and f"• {ln}" in text for ln in lines)               # each said in full, both sentences
+
+
+def test_a_first_sentence_longer_than_the_room_is_kept_whole():
+    line = ("megacap_ext holds RDDT long 19%, AVGO long 16%, JPM long 25% in a shape this module does not know: no live "
+            "decision 12-09. A second sentence that does not fit.")
+    assert needs.sentences(line, 80) == line.split(". ")[0] + "."
+    long_first = "x" * 300 + ". Second."
+    assert needs.sentences("job: " + long_first, 80) == "job: the detail is in the full report."
+
+
 def test_the_midnight_text_says_the_recorder_is_off_as_a_restriction_in_one_sentence():
     off = ("📡 feed recorder 2026-12-08: not measured: its nightly job has written no line [OFF file present: the "
            "recorder is off until a person removes it]")

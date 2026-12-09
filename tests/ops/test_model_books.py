@@ -100,6 +100,8 @@ def test_2026_12_01_as_it_happened_the_15_name_and_long_call_books_are_named(db)
                                                     "next session's official open (paper assumption); the overnight "
                                                     "move is carried in full")
     assert all(x.endswith("its return is not a model call") for x in lines)
+    from sgt.ops import needs                                                  # 2026-12-09: the text's wording reads this shape
+    assert all(needs._HELD.match(x) for x in lines) and "model books hold positions" in needs.together(lines)[0]
     # the return of the NEXT session is the one made on those calls
     assert mb.carried(db, "megacap_ext", WED) == "no live decision 12-01" and mb.carried(db, "megacap", WED) is None
     assert mb.carried(db, "megacap_ext", TUE) is None                          # 12-01 itself: the 11-30 calls' own day
