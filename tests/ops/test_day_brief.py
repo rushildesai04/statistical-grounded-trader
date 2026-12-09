@@ -25,9 +25,11 @@ ETF = ("ETF price check failing since at least 12-02 (4+ night(s)): cross-check 
        "and the primary source has not; without that day the two agree (0.9998). A publication lag at the primary "
        "source, not a market halt. No new signal is written, the evaluation is not reported, the sleeves keep their "
        "weights. Next month's weights are due the night of 01-04 (18 sessions).")
-DRIFT = ("DRIFT fade forward record (every alert): 172 forward trades, -0.00%/trade (±2.8%), win 49%; tested +1.12%, "
-         "win 57% -> win rate 0.479 vs validated 0.573, binomial p=0.0088 < 0.01 [tripped at trade 169 of 172; not "
-         "tripped since]")
+DRIFT = ("DRIFT fade forward record (every alert): 172 alerts replayed (every-alert forward replay, not executed live "
+         "trades), -0.00%/alert (±2.8%), win 49%; tested +1.12%, win 57% -> win rate 0.479 vs validated 0.573, binomial "
+         "p=0.0088 < 0.01 [tripped at alert 169 of 172; not tripped since]")
+GUARD = ("alert fade (no-news): drift guard holds new trades at 25% of size (it never restores itself and no result "
+         "restores it: full size returns only on the owner's explicit word)")
 
 
 @pytest.fixture()
@@ -70,7 +72,7 @@ def busy(db):
 
 def test_a_busy_night_is_one_message_that_leads_with_the_result_and_what_kind_of_record_it_is(db):
     busy(db)
-    f = facts(needs=[ETF, DRIFT], setup="Setup waiting on you: 5 (not alerts; nothing is failing). List and steps: site, Books page.",
+    f = facts(needs=[ETF, DRIFT, GUARD], setup="Setup waiting on you: 5 (not alerts; nothing is failing). List and steps: site, Books page.",
               revised=["✏️ revised at the settle (live estimate → settled result; ...):",
                        "• ICCM short: live estimate -21.8% → settled +1.5%. Live paper path (free feed): short 09:51:08 "
                        "$1.205, stop $1.446, out 10:01:00 $1.446."])
@@ -85,12 +87,23 @@ def test_a_busy_night_is_one_message_that_leads_with_the_result_and_what_kind_of
     assert "Not in the total: model tests +$391, yardsticks -$2,532." in text
     # what is open: the trading book's position by name; measurement and yardstick books are counted, not listed
     assert "Open now: megacap long calls: long RDDT 5%. The 2 measurement books hold positions too (site, Books page)." in text
-    # first night: both lines are new. The two standing shapes are said in plain words, from the line's own parts
-    assert f"🚨 {bold('Needs you')} (2):" in text and "unchanged" not in text
-    assert ("• ETF price check has failed since 12-02: cross-check halted on SHY. Effect: no new ETF signal is written "
-            "and the ETF books keep their weights. To settle before 01-04, when next month's weights are due.") in text
-    assert ("• Drift alarm, fade forward record (every alert): 49% of 172 live trades won, against 57% in its test. It "
-            "has not tripped again since.") in text
+    # owner 2026-12-09: each line under what it asks (action required / restriction active / historical notice), in
+    # whole sentences from the line's own parts: what it is, its consequence, the deadline
+    i_act, i_res, i_not = (lines.index(f"{mark} {kind} (1):") for mark, kind in (
+        ("🚨", "Action required"), ("🔒", "Restriction active"), ("ℹ️", "Historical notice")))
+    assert i_act < i_res < i_not and "unchanged" not in text and "Needs you" not in text
+    assert lines[i_act + 1] == (
+        "• ETF price check has failed since 12-02: cross-check halted on SHY. Consequence: no new ETF signal is written "
+        "and the ETF books keep their weights. Deadline: it has to be settled before 01-04, when next month's weights "
+        "are due.")
+    assert lines[i_res + 1] == ("• Shorts on alerts: new trades stay at 25% of full size (drift guard). Full size "
+                                "returns only on your word.")
+    # the drift population is named for what it is: the every-alert forward replay, not trades we took
+    assert lines[i_not + 1] == (
+        "• Drift alarm on the every-alert forward replay of the short rule: 49% of 172 replayed alerts won, against 57% "
+        "in its test. This counts every alert, not the trades we took. It tripped at alert 169 and has not tripped since.")
+    assert "live trades" not in text and "(more in the full report)" not in text
+    assert all(ln.endswith((".", ":")) for ln in lines[i_act:i_not + 2])   # whole sentences, none cut
     assert "binomial" not in text and "bp)" not in text and "±" not in text
     assert "✏️ Changed at the settle: ICCM short: live estimate -21.8% → settled +1.5%." in text
     assert "🏦 Alpaca paper: $97,062 (-0.57% today) IEF 431, SPY 78" in text
@@ -98,7 +111,7 @@ def test_a_busy_night_is_one_message_that_leads_with_the_result_and_what_kind_of
     assert units(text) <= UNITS_MAX and parts(text) == [text]            # one part; the full report was seven
     for gone in ("RECORD", "RESEARCH", "tested +", "binomial", "avg ", "win 49%", "month +"):
         assert gone not in text, gone
-    assert set(keep) == {day_brief.need_key(ETF), day_brief.need_key(DRIFT)}
+    assert set(keep) == {day_brief.need_key(ETF), day_brief.need_key(DRIFT), day_brief.need_key(GUARD)}
 
 
 def test_an_unchanged_line_is_named_once_not_repeated_and_comes_back_when_it_changes_or_after_a_week(db):
@@ -107,18 +120,24 @@ def test_an_unchanged_line_is_named_once_not_repeated_and_comes_back_when_it_cha
     etf2 = ETF.replace("4+ night(s)", "5+ night(s)").replace("18 sessions", "17 sessions")
     drift2 = DRIFT.replace("172", "175").replace("0.479", "0.481")
     text, keep2 = day_brief.night(db, NOW + timedelta(days=1), facts(needs=[etf2, drift2]), link=LINK, seen=keep)
-    assert "Needs you" not in text and "cross-check halted" not in text
-    assert ("Still open, unchanged since last texted (2): ETF price check; drift alarm, fade forward record (every "
-            "alert).") in text
+    # an action that is still required is said every night; a historical notice is named once, not repeated
+    assert f"🚨 Action required (1):" in text and "cross-check halted" in text
+    assert "Historical notice" not in text and "replayed alerts won" not in text
+    assert "Earlier notices, unchanged (1): drift alarm on the every-alert forward replay." in text
     assert "Nothing needs you" not in text                                # folded is not the same as resolved
     assert {k: v["first"] for k, v in keep2.items()} == {k: "2026-12-07" for k in keep}
     # its wording changes: it is new again, in full
-    changed = drift2.replace("not tripped since", "tripped again at trade 175")
+    # the alarm trips again: no longer "not tripped since", so it is an action, in full
+    changed = drift2.replace("of 175; not tripped since]", "of 175]").replace("alert 169", "alert 175")
     text, _ = day_brief.night(db, NOW + timedelta(days=2), facts(needs=[etf2, changed]), link=LINK, seen=keep2)
-    assert f"🚨 {bold('Needs you')} (1):" in text and "• Drift alarm, fade forward record" in text and "Still open, unchanged since last texted (1): ETF price check." in text
-    # a week on, still there: said in full again
+    assert f"🚨 Action required (2):" in text and "It tripped at alert 175, the latest one." in text
+    assert "unchanged" not in text
+    # a week on, still there: the notice is said in full again
     text, _ = day_brief.night(db, NOW + timedelta(days=7), facts(needs=[etf2, drift2]), link=LINK, seen=keep2)
-    assert f"🚨 {bold('Needs you')} (2):" in text and "unchanged" not in text
+    assert f"ℹ️ Historical notice (1):" in text and "unchanged" not in text
+    # only notices and restrictions: no action is required, and that is said
+    text, _ = day_brief.night(db, NOW, facts(needs=[DRIFT, GUARD]), link=LINK, seen={})
+    assert "✅ No action is required tonight." in text and "Action required" not in text
     # gone and back: new again (what is remembered is only what was in the last report)
     _, none = day_brief.night(db, NOW + timedelta(days=1), facts(needs=[]), link=LINK, seen=keep)
     assert none == {}
@@ -164,7 +183,9 @@ def test_many_long_lines_still_fit_one_part_and_what_was_remembered_survives_a_b
     needs = [f"check {chr(65 + i)} is failing since yesterday: " + "the detail of this line goes on and on. " * 12
              for i in range(8)]
     text, keep = day_brief.night(db, NOW, facts(needs=needs), link=LINK, seen={})
-    assert units(text) <= UNITS_MAX and text.count("(more in the full report)") == 8 and len(keep) == 8
+    assert units(text) <= UNITS_MAX and "(more in the full report)" not in text and len(keep) == 8
+    bullets = [ln for ln in text.split("\n") if ln.startswith("• check ")]
+    assert len(bullets) == 8 and all(ln.endswith("goes on and on.") for ln in bullets)      # whole sentences only
     assert day_brief.load_seen(db) == {}
     day_brief.store_seen(db, keep)
     assert day_brief.load_seen(db) == keep
@@ -261,8 +282,10 @@ def test_a_standing_line_is_reworded_only_from_its_own_parts_and_anything_else_i
     assert day_brief.plain_need(ETF.split(" No new signal")[0]) == "ETF price check has failed since 12-02: cross-check halted on SHY."
     for other in ("jobs FAILED: charts", "ETF price check failing", "DRIFT something else entirely", "", "pending megacap: OK 1 by 09:25 ET"):
         assert day_brief.plain_need(other) is None                        # not a known shape: never reworded
-    assert day_brief._cut("One sentence here. " * 20, 60) == "One sentence here. One sentence here. One sentence here. (more in the full report)"
-    assert day_brief._cut("word " * 100, 30).endswith("… (more in the full report)") and day_brief._cut("short", 30) == "short"
+    assert day_brief._cut("One sentence here. " * 20, 60) == "One sentence here. One sentence here. One sentence here."
+    # not even one sentence fits: the line is named and the report page is pointed to; never a cut inside a sentence
+    assert day_brief._cut("check X: " + "word " * 100, 30) == "check X: the detail is in the full report."
+    assert day_brief._cut("short", 30) == "short"
     # the name and the key of a line ignore the numbers in it, and nothing else
     assert day_brief.need_key(ETF) == day_brief.need_key(ETF.replace("12-02 (4+", "12-03 (9+"))
     assert day_brief.need_key(ETF) != day_brief.need_key(DRIFT)
@@ -280,7 +303,7 @@ def test_the_compact_stand_in_is_the_head_of_the_full_report_in_one_part_with_ev
     lines = t.split("\n")
     assert lines[0].startswith("[SGT] 📊") and "+$13 today" in lines[0] and lines[1] == "fade +$113, long calls -$100"
     assert "• jobs FAILED: digest (exit 1)" in lines                       # a failure line is never dropped
-    assert any(ln.startswith("• ETF price check failing since") and ln.endswith("(more in the full report)") for ln in lines)
+    assert "• ETF price check failing since at least 12-02 (4+ night(s)): cross-check halted on SHY." in lines
     assert lines[-2] == ("⚠️ Tonight's short report could not be built (fault logged). This is the head of the full "
                          "report.") and lines[-1] == f"Full report: {LINK}report"
     assert "page was not rebuilt" in day_brief.night_basic(full, link=LINK, report_ok=False)
@@ -291,10 +314,14 @@ def test_the_compact_stand_in_is_the_head_of_the_full_report_in_one_part_with_ev
 def test_midnight_says_not_final_while_a_trade_is_an_estimate_and_leads_with_an_undelivered_text(db):
     fade_row(db, "AAA", 0.02)
     fade_row(db, "LATE", None, status="est_closed")
-    t = day_brief.midnight(db, DAY, link=LINK, notes=["texts NOT delivered by the carrier since Mon 20:30 ET: 1 of 1 sent"])
+    t = day_brief.midnight(db, DAY, link=LINK, notes=[
+        'texts NOT delivered by the carrier: 1 of 1 sent since Mon 20:30 ET. Which: Mon 20:50 "[SGT] report. Mon…" '
+        "(carrier error 30007). No later text is confirmed delivered yet. The trades and the latest full report are on "
+        "the site"])
     lines = t.split("\n")
     assert ", not final (1 trade not settled, estimated): " in lines[0] and ", final:" not in lines[0]
-    assert lines[1] == "🚨 texts NOT delivered by the carrier since Mon 20:30 ET: 1 of 1 sent"
+    assert lines[1] == ("🚨 1 text did not reach your phone: Mon 20:50 (carrier error 30007). No later text is confirmed "
+                        "delivered yet. The full report is on the site.")
     with db.tx() as c:
         c.execute("DELETE FROM fade_trades WHERE symbol='LATE'")
     assert ", final: " in day_brief.midnight(db, DAY, link=LINK).split("\n")[0]

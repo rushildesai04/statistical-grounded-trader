@@ -67,6 +67,47 @@ def job_failures(now_et: datetime, logs: dict[str, Path] = LOGS, hours: int = 24
     return out
 
 
+ETF_HALT = ("DATA CHECK FAILED", "HALT:")     # what scripts/forward_paper.py prints when its price check refuses a night
+ETF_CHECK = "ETF price check failing"
+
+
+def etf_job_halted(now_et: datetime, log: Path | None, hours: int = 24) -> bool:
+    """Did EVERY failed run of the nightly ETF job in the last ``hours`` end on its own price check (one of ETF_HALT
+    in the failed block)? Then the failed job and the standing price-check line are one issue (owner 2026-12-09:
+    "Combine SHY's data failure and its failed ETF job into one actionable item"). A failed run without that mark
+    is a different failure and stays its own line; a log that cannot be read is never read as "the same issue"."""
+    if log is None:
+        return False
+    try:
+        with Path(log).open(errors="replace") as fh:
+            lines = fh.readlines()[-TAIL:]
+    except OSError:
+        return False
+    since = now_et.replace(tzinfo=None) - timedelta(hours=hours)
+    start, block, verdicts = None, [], []
+    for ln in lines + ["=== 9999-01-01 00:00:00"]:                 # a closing header ends the last block
+        if m := _RUN.match(ln):
+            if start is not None and start >= since and any(x.startswith("!!! exit") for x in block):
+                verdicts.append(any(mark in x for x in block for mark in ETF_HALT))
+            start, block = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"), []
+        else:
+            block.append(ln)
+    return bool(verdicts) and all(verdicts)
+
+
+def one_etf_item(etf: list[str], fails: list[str], now_et: datetime, logs: dict[str, Path]) -> tuple[list[str], list[str]]:
+    """(the ETF lines, the failed jobs) with the ETF job's failure folded into the standing price-check line when
+    both are there and the job failed on that check. Otherwise both lists come back as they were."""
+    from sgt.ops import needs as nd
+
+    mine = [f for f in fails if f.split(" ", 1)[0] == "etf"]
+    if not mine or not any(ln.startswith(ETF_CHECK) for ln in etf) or not etf_job_halted(now_et, logs.get("etf")):
+        return etf, fails
+    said = f" {nd.ETF_JOB} ({mine[0]}): one issue, not two."
+    return ([ln.rstrip() + said if ln.startswith(ETF_CHECK) else ln for ln in etf],
+            [f for f in fails if f not in mine])
+
+
 def megacap_research(root: Path = Path("reports/megacap_forward")) -> str | None:
     p = root / "marks.csv"
     if not p.exists():
@@ -617,14 +658,16 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     recovered = recovery_notes(db, day)
     needs += [r for r in recovered if "NOT closed" in r or ": blocked" in r or "could not be read" in r
               or "NO opening print" in r]
-    needs += etf_needs(day)
+    logs = every_log()
+    # owner 2026-12-09: the price check that refuses the night and the ETF job that fails on it are ONE item
+    etf, fails = one_etf_item(etf_needs(day), job_failures(now_et, logs), now_et, logs)
+    needs += etf
     needs += options_needs(day, now_et)
     needs += trial_needs(day)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")
     stuck = approvals.attention(db, now_et - timedelta(hours=24))
     needs += [f"approval #{r['id']} {r['strategy']} {r['status']}" for r in stuck]
-    fails = job_failures(now_et, every_log())
     if fails:
         needs.append("jobs FAILED: " + ", ".join(fails))
     needs += list(problems)
@@ -677,8 +720,17 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     # their dollars added, and no combined account or combined percentage exists (site, Books page: capital table)
     lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper; separate trading books, summed)')}"
              + (f"\n{split}" if split else "") + (f"\n{italic('not in the total:')} {not_counted}" if not_counted else "")]
-    lines += ((["", f"\U0001F6A8 {bold('NEEDS YOU')}"] + [f"\u2022 {n}" for n in needs]) if needs else
-              ["\u2705 Nothing needs you. Jobs OK (24h)."])
+    # owner 2026-12-09: "Distinguish 'action required' from 'restriction active' and 'historical notice'." The same
+    # lines, in full, under what each asks of the owner (sgt.ops.needs; a line of no known shape is an action).
+    if needs:
+        from sgt.ops import needs as nd
+
+        lines += ["", f"\U0001F6A8 {bold('NEEDS YOU')}"]
+        for kind, got in nd.by_class(needs).items():
+            if got:
+                lines += [f"{nd.MARK[kind]} {kind} ({len(got)})"] + [f"\u2022 {n}" for n in got]
+    else:
+        lines.append("\u2705 Nothing needs you. Jobs OK (24h).")
     # Owner 2026-12-05: "separate operational alerts from owner setup actions". The block above is for what is
     # failing or due. What only the owner can do to open a new capability (a broker sign-in, a vendor message) is
     # counted on its own line, so "nothing needs you" is never read as "nothing is waiting on you".

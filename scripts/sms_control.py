@@ -508,24 +508,30 @@ def trial_line(day: date) -> str | None:
         return None
 
 
-def delivery_line(since: datetime) -> str | None:
-    """The carrier's verdict on our texts since ``since`` (``sgt.ops.delivery``): a line when one was not delivered or
-    the status list could not be read, else None. Never raises; one bounded read."""
+def delivery_report(since: datetime, carried: dict | None = None) -> tuple[str | None, dict | None]:
+    """The carrier's verdict on our texts since ``since`` (``sgt.ops.delivery.report``): (a line when one was not
+    delivered, an earlier failure is still carried or the status list could not be read, else None; the failure to
+    carry to the next night). Never raises; one bounded read. Whatever was carried stays carried when nothing is read."""
     from sgt.ops import delivery
 
     try:
         sms = Sms()
     except Exception:  # noqa: BLE001 - not configured (a dry run): nothing to read, nothing claimed
         log.warning("delivery status not read: the SMS client is not configured")
-        return None
+        return None, carried
     try:
         read = getattr(sms, "statuses", None)
-        return delivery.line(read, since) if callable(read) else None
+        return delivery.report(read, since, carried=carried) if callable(read) else (None, carried)
     except Exception:  # noqa: BLE001 - never read as "all delivered"
         log.exception("delivery status read failed")
-        return delivery.UNREADABLE
+        return delivery.UNREADABLE, carried
     finally:
         sms.close()
+
+
+def delivery_line(since: datetime) -> str | None:
+    """The line alone, with nothing carried (the midnight text: was tonight's report delivered?)."""
+    return delivery_report(since)[0]
 
 
 def _fell_back(db: OpsStore, what: str, exc: BaseException) -> None:
@@ -545,7 +551,16 @@ def cmd_digest(db: OpsStore) -> int:
     facts: dict = {}
     # 2026-12-08: what the carrier did with the texts of the last 24 hours (last night's report and midnight summary,
     # today's trade texts). An undelivered one is a "needs you" line; so is a status list that could not be read.
-    problems = list(problems) + [ln for ln in [delivery_line(now - timedelta(hours=24, minutes=10))] if ln]
+    # 2026-12-09: a failure not yet seen resolved is carried to the next night and said as an earlier one.
+    from sgt.ops import delivery
+
+    try:
+        was_open = delivery.load_open(db)
+    except Exception:  # noqa: BLE001 - nothing carried; tonight's list is still read
+        log.exception("carried delivery failure not read")
+        was_open = None
+    said, still_open = delivery_report(now - timedelta(hours=24, minutes=10), was_open)
+    problems = list(problems) + [ln for ln in [said] if ln]
     text = digest.build(db, now, fills=fills, problems=problems, broker=broker_line(), marks=marks, facts=facts,
                         research=[digest.megacap_research(), digest.challenger_research(),
                                   digest.challenger_research(Path("reports/fade_exits")),
@@ -586,6 +601,10 @@ def cmd_digest(db: OpsStore) -> int:
     revisions.mark(db, now.date(), marks.get(revisions.WATERMARK))
     if seen is not None:                            # likewise: which "needs you" lines the owner has now been sent
         day_brief.store_seen(db, seen)
+    try:                                            # likewise: what is carried is what this report has said
+        delivery.store_open(db, still_open)
+    except Exception:  # noqa: BLE001 - the report went out; the next one reads the carrier's list again
+        log.exception("carried delivery failure not stored")
     print(text)
     if short is not text:
         print("--- texted (short form) ---")
