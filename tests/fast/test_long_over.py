@@ -133,10 +133,10 @@ def test_the_nightly_settle_replays_the_recorded_order_on_official_candles_and_k
     assert lb.over_line(db, "2026-11-09") == (
         "long setups recorded, not opened (1; no position, not in the total; a figure is the order's replay on official "
         "candles): expired 0; invalidated 1: ABCD red-candle break (fill candle closed under the entry) +5.6%; "
-        "insufficient data 0")
+        "insufficient data 0; unpriceable 0")
     assert lb.over_check_line(db) == (
         "long entry check since 11-09 (long-live-entry-v2): 1 opened, 1 recorded only (0 expired, 1 invalidated, "
-        "0 insufficient data); the 1 replayed on official candles average +5.6% (hypothetical). The recorded ones are "
+        "0 insufficient data, 0 unpriceable); the 1 replayed on official candles average +5.6% (hypothetical). The recorded ones are "
         "in no total and do not join the registered sample")
     # the ledger and the registered sample read settled trades only: the recorded one is not among them
     with db.read() as c:
@@ -213,7 +213,7 @@ NAN = float("nan")
 
 
 def test_the_class_names_on_the_site_are_the_books_own():
-    assert alert_feed.NOT_OPENED == lb.CLASSES == ("expired", "invalidated", "insufficient data")
+    assert alert_feed.NOT_OPENED == lb.CLASSES == ("expired", "invalidated", "insufficient data", "unpriceable")
     assert lb.CLASS_OF == {"stop": "invalidated", "red": "invalidated", "target": "expired", "time": "expired"}
 
 
@@ -260,10 +260,10 @@ def test_a_fill_past_the_books_five_minute_window_is_expired_and_says_which_wind
     assert alert_feed.long_words("missed", None) == "long setup filled before the book was on"
     assert lb.over_line(db, "2026-11-09") == (
         "long setups recorded, not opened (1; no position, not in the total; a figure is the order's replay on official "
-        "candles): expired 1: ABCD red-candle break (fill older than 5 min when seen); invalidated 0; insufficient data 0")
+        "candles): expired 1: ABCD red-candle break (fill older than 5 min when seen); invalidated 0; insufficient data 0; unpriceable 0")
     assert lb.over_check_line(db) == (
         "long entry check since 11-09 (long-live-entry-v2): 0 opened, 1 recorded only (1 expired, 0 invalidated, "
-        "0 insufficient data). The recorded ones are in no total and do not join the registered sample")
+        "0 insufficient data, 0 unpriceable). The recorded ones are in no total and do not join the registered sample")
     assert lb.settle(db, sip({"ABCD": CALM}), cost, now=NIGHT) == []           # a missed fill is not replayed, as before
 
 
@@ -282,7 +282,7 @@ def test_an_unknown_case_is_recorded_with_its_reason_and_never_opened(db):
     assert (t["status"], t["reason"], t["est_exit"]) == ("over", words, None) and sent == []
     why = json.loads(t["not_opened"])
     assert (why["class"], why["cause"]) == ("insufficient data", words) and "exit" not in why
-    assert lb.over_line(db, "2026-11-09").endswith(f"expired 0; invalidated 0; insufficient data 1: ABCD red-candle break ({words})")
+    assert lb.over_line(db, "2026-11-09").endswith(f"expired 0; invalidated 0; insufficient data 1: ABCD red-candle break ({words}); unpriceable 0")
     assert alert_feed.long_words("over", None, t["not_opened"]) == f"long not opened (insufficient data): {words}"
     assert lb.nav(db) == 100_000.0
 
@@ -359,7 +359,7 @@ def test_a_setup_with_no_usable_stop_still_gets_its_row_and_its_reason(db, monke
     assert lb.settle(db, sip({"ABCD": CALM}), cost, now=NIGHT) == [] and trades(db)[0]["net"] is None
     assert lb.over_check_line(db) == (
         "long entry check since 11-09 (long-live-entry-v2): 0 opened, 1 recorded only (0 expired, 0 invalidated, "
-        "1 insufficient data). The recorded ones are in no total and do not join the registered sample")
+        "1 insufficient data, 0 unpriceable). The recorded ones are in no total and do not join the registered sample")
 
 
 # ---- owner 2026-11-26, corrected 2026-11-27: a minute with no candle is never taken as quiet ----
@@ -446,7 +446,7 @@ def test_coverage_never_established_inside_the_window_is_recorded_as_insufficien
     assert json.loads(d["facts"])["missed_why"] == "fill older than 5 min when seen"       # the old counted key stays
     assert lb.over_check_line(db) == (
         "long entry check since 11-09 (long-live-entry-v2): 0 opened, 1 recorded only (0 expired, 0 invalidated, "
-        "1 insufficient data). The recorded ones are in no total and do not join the registered sample")
+        "1 insufficient data, 0 unpriceable). The recorded ones are in no total and do not join the registered sample")
     assert lb.settle(db, sip({"ABCD": CALM}), cost, now=NIGHT) == [] and lb.nav(db) == 100_000.0
 
 

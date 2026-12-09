@@ -596,5 +596,5 @@ def test_the_nightly_review_line_names_a_counted_short_taken_outside_the_tested_
          "model": {"status": "ok", "net": x}}) + "\n" for i, x in ((jz, 0.218), (glxg, -0.205))))
     text = digest.build(db, datetime(2026, 11, 25, 20, 50, tzinfo=ET), fills=[], problems=[], broker=None, research=[])
     assert "shorts 2 of 50 with no exclusion flag" in text
-    assert f"1 of the counted (#{jz}) was taken on an alert posted after the stock's registered news event" in text
+    assert f"1 of the counted (#{jz}) was taken on an alert posted after the stock's registered event of the day (a news alert, or an alert refused for borrow)" in text
     assert "without it 1 trade (a diagnostic, never the review)" in text and "review: collecting" in text

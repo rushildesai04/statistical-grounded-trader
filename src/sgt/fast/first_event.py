@@ -24,6 +24,20 @@ A qualified NEWS event holds the stock's slot for the day. An alert posted after
 id and the reason, and is not shorted. Unknown is never read as yes or as no: while an earlier NEWS alert's
 qualification is undecided or unknown, a later alert is not shorted and its record says exactly that.
 
+Owner 2026-12-09 (``RULE_BORROW``, first-event-v2): "A first qualifying event refused for borrow holds the daily
+slot. Use the registered event-builder definition to determine qualification. Separate event qualification from
+permission to trade. Later alerts must not substitute for the first event merely because borrow becomes available."
+The borrow check (owner 2026-11-16) is a PERMISSION: it runs at the short's own entry, after the entry bar's print
+has been read inside the five minutes and found inside $1-50, which is the registered builder's definition of an
+event. So an alert refused there is the stock's event of the day by the same evidence as any short the book takes,
+and ``refused`` writes that on its row in the same update that refuses it. "Too few shares", "none" and "borrow
+unknown" (no fresh list) are the same refusal: the missing permission never makes the alert less of an event. A
+later alert of that stock-day is recorded with the event's row id and is not shorted, whatever the list shows by
+then (JZ 2026-12-08: no shares at 10:53 ET, 2,000 listed at 14:23, short taken on the 14:41 alert, which the tested
+population never held). Rows refused for borrow before this version carry no qualification and hold nothing.
+NOT covered, by the owner's wording (borrow only), and said so in the playbook: a first event refused because the
+beta was unknown, because the book was switched off, or recorded-only for its entry minute.
+
 Never retroactive: a decision is made with what the book had on record at that moment. A NEWS alert that reaches the
 book after another alert of the stock was already decided is recorded as "not evaluated" and changes nothing.
 What the official bars show is written afterwards, beside the live record (``exec_check``, ``event_official``).
@@ -42,13 +56,18 @@ ET = fade.ET
 RULE = ("first-event-v1 2026-12-07: a headline NEWS alert that qualifies as an event (entry bar inside the hours, a "
         "print within 5 min, $1-50; the short book's own entry evidence) is the stock's event of the day; an alert "
         "posted after it is recorded with its row id, not shorted; unknown qualification = not shorted, said so")
-# fade_trades.event_q of a headline NEWS row. Every value starts with exactly one of these.
+RULE_BORROW = ("first-event-v2 2026-12-09: an alert that reached its entry with a print inside $1-50 (the short book's "
+               "own entry evidence) and was refused for borrow is the stock's event of the day as well; an alert posted "
+               "after it is recorded with its row id, not shorted. Qualification is not permission to trade")
+# fade_trades.event_q of a headline NEWS row, or (v2) of a row refused for borrow. Every value starts with exactly one of these.
 PENDING, QUALIFIED = "pending", "qualified"
 NOT_QUALIFIED, UNKNOWN, NOT_EVALUATED = "not qualified: ", "unknown: ", "not evaluated: "
 # Reasons of a LATER alert (constant texts, so they can be counted; the event's row id is in ``event_ref``).
 LATER_REASON = "not the stock's event today: an earlier NEWS alert is (first-event rule; recorded, not shorted)"
 LATER_UNKNOWN = ("an earlier NEWS alert may be the stock's event today: its qualification is unknown "
                  "(first-event rule; recorded, not shorted)")
+LATER_BORROW = ("not the stock's event today: an earlier alert, refused for borrow, is (first-event rule; recorded, "
+                "not shorted)")
 # A row in one of these states has been DECIDED by the book (a later-arriving alert cannot have been known to it).
 _UNDECIDED = ("filtered", "pending", "ask")
 
@@ -78,16 +97,44 @@ def mark(c, rid: int, symbol: str, session: str, posted_at: datetime, now: datet
     return q
 
 
+def by_borrow(n) -> bool:
+    """Is this event row one the short book refused for borrow (v2), as against a headline NEWS alert (v1)?"""
+    return dict(n).get("reason") in fade.BORROW_REASONS
+
+
+def later_reason(n) -> str:
+    """The constant reason of an alert posted after event row ``n``."""
+    return LATER_BORROW if by_borrow(n) else LATER_REASON
+
+
+def rule_of(n) -> str:
+    return RULE_BORROW if by_borrow(n) else RULE
+
+
+def refused_cols(r, px: float, print_at: str | None, now: datetime) -> dict:
+    """The qualification columns of an alert that is being refused for borrow at its entry, for the SAME row update
+    that refuses it (one write: the refusal and the event record can never disagree). ``px``: the entry print the
+    short book read, already inside $1-50 (the borrow check runs after the price band). An alert the channel edited
+    is left out by the registered builder, so it is recorded as not qualified and holds nothing."""
+    q = (f"{NOT_QUALIFIED}the channel edited the message before its entry bar was read (edited alerts are excluded)"
+         if dict(r).get("edited") else QUALIFIED)
+    return {"event_q": q, "event_q_at": iso(now), "event_q_px": float(px), "event_q_print_at": print_at,
+            "event_rule": RULE_BORROW}
+
+
 def holder(c, symbol: str, session: str, posted_at: str, rid: int | None = None) -> tuple[str, dict] | None:
-    """The earlier headline NEWS alert that decides whether an alert posted at ``posted_at`` can be the stock's event:
-    ``(QUALIFIED, row)`` for the earliest qualified one; else ``(PENDING, row)`` / ``(UNKNOWN, row)`` while one posted
-    earlier is undecided / unknown (pending wins: it can still become qualified); else None. Rows are compared by the
-    channel's own posting time, then by row id: never by the order of arrival."""
+    """The earlier event row that decides whether an alert posted at ``posted_at`` can be the stock's event (a
+    headline NEWS alert, or since first-event-v2 an alert refused for borrow at its entry): ``(QUALIFIED, row)`` for
+    the earliest qualified one; else ``(PENDING, row)`` / ``(UNKNOWN, row)`` while one posted earlier is undecided /
+    unknown (pending wins: it can still become qualified); else None. Rows are compared by the channel's own posting
+    time, then by row id: never by the order of arrival."""
+    marks = ",".join("?" * len(fade.BORROW_REASONS))
     rows = [dict(r) for r in c.execute(
-        "SELECT id, posted_at, event_q, event_q_at, event_q_px FROM fade_trades WHERE symbol=? AND session=? AND "
-        "alert_type='news' AND status='filtered' AND reason=? AND event_q IS NOT NULL AND id!=? AND "
-        "(posted_at<? OR (posted_at=? AND id<?)) ORDER BY posted_at, id",
-        (symbol, session, fade.NEWS_REASON, rid or -1, posted_at, posted_at, rid if rid is not None else 1 << 62))]
+        "SELECT id, posted_at, alert_type, reason, event_q, event_q_at, event_q_px FROM fade_trades WHERE symbol=? AND "
+        "session=? AND status='filtered' AND event_q IS NOT NULL AND ((alert_type='news' AND reason=?) OR "
+        f"reason IN ({marks})) AND id!=? AND (posted_at<? OR (posted_at=? AND id<?)) ORDER BY posted_at, id",  # noqa: S608
+        (symbol, session, fade.NEWS_REASON, *fade.BORROW_REASONS, rid or -1, posted_at, posted_at,
+         rid if rid is not None else 1 << 62))]
     for state in (QUALIFIED, PENDING):
         hit = next((r for r in rows if r["event_q"] == state), None)
         if hit is not None:
@@ -99,7 +146,8 @@ def holder(c, symbol: str, session: str, posted_at: str, rid: int | None = None)
 def said(n: dict) -> str:
     """The earlier event in words, for a later alert's record."""
     at = datetime.fromisoformat(n["posted_at"]).astimezone(ET)
-    return f"NEWS alert of {at:%H:%M:%S} ET, row #{n['id']} ({n['event_q']})"[:200]
+    kind = "alert refused for borrow" if by_borrow(n) else "NEWS alert"
+    return f"{kind} of {at:%H:%M:%S} ET, row #{n['id']} ({n['event_q']})"[:200]
 
 
 def _write(db: OpsStore, r, now: datetime, q: str, px: float | None = None, print_at: str | None = None) -> bool:

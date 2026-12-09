@@ -41,6 +41,9 @@ WHY = {
     first_event.LATER_REASON: "an earlier NEWS alert was this stock's event today: recorded, not shorted",
     first_event.LATER_UNKNOWN: ("an earlier NEWS alert may have been this stock's event today (it could not be "
                                 "decided): recorded, not shorted"),
+    # first-event-v2 (owner 2026-12-09): the stock's event of the day was an earlier alert refused for borrow
+    first_event.LATER_BORROW: ("an earlier alert was this stock's event today (it was refused for borrow): recorded, "
+                               "not shorted"),
 }
 _CODE = re.compile(r"\s*\((?:[^()]*(?:amendment|owner|prereg)[^()]*)\)")
 _WINDOW = re.compile(r"^outside 09:30-(\d\d:\d\d)$")
@@ -52,7 +55,7 @@ COSTLY = "long not bought: trading cost above 1%"   # owner 2026-11-20: listed w
 SHORT_OPEN = "long not bought: our short on it was open"   # owner 2026-11-20 (one account, one side)
 OVER = "long not opened: already over when the book saw it"   # owner 2026-11-25: record-only, replayed nightly
 # owner 2026-11-26: the reason stays on the site, by class. The names are long_book.CLASSES (a test pins them equal).
-NOT_OPENED = ("expired", "invalidated", "insufficient data")
+NOT_OPENED = ("expired", "invalidated", "insufficient data", "unpriceable")   # the last: owner 2026-12-09
 MAX_WHY = 220
 # owner 2026-11-19 ("yes"): a channel alert that never became a row is listed too, so nothing is unknown. These come
 # from the channel's own history (the caller reads it); they are never written to ``fade_trades``, so no rule, count

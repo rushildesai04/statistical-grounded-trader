@@ -831,7 +831,9 @@ async def run() -> int:
         long_venue = iex_book(lc)                # 2026-11-25: one exchange's standing quote, read at the same point
 
         def long_tick(*a):                       # the book's pass, with those readers handed over by name
-            return long_book.tick(*a, last_trade=long_last, venue_quote=long_venue, stop_print=long_print)
+            # owner 2026-12-09: the live paper long is priced from that quote (long_quote.PRICE_RULE)
+            return long_book.tick(*a, last_trade=long_last, venue_quote=long_venue, stop_print=long_print,
+                                  price_from_offer=True)
 
         # 2026-11-27 (owner: the no-cost Stage 0 recorder): with SGT_FEED_SHADOW=1 every frame this reader returns is
         # also offered to a recorder with its own thread and its own database (sgt.fast.feed_shadow). The frame is
