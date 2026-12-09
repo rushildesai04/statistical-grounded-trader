@@ -290,19 +290,22 @@ def reconcile_dev(t: pd.DataFrame) -> dict:
     d = (t.rule_net - t.published_net).abs()
     bad = int((d > 1e-9).sum() + t.rule_net.isna().sum())
     return {"events": len(t), "not_equal": bad, "max_abs_diff": float(d.max()), "mean_rule_net": float(t.rule_net.mean()),
-            "published_mean": float(t.published_net.mean()), "ok": bad == 0}
+            "published_mean": float(t.published_net.mean()), "ok": bool(bad == 0)}
 
 
 def reconcile_fwd(t: pd.DataFrame, path: Path = Path("reports/alert_fade/forward.csv")) -> dict:
     f = pd.read_csv(path)
     m = t.assign(session=t.session.astype(str)).merge(f, on=["symbol", "session"], how="outer", suffixes=("", "_pub"),
                                                       indicator=True)
-    both = m[m._merge == "both"]
+    both, here = m[m._merge == "both"], m[m._merge == "left_only"]
     dg, dn = (both.rule_gross - both.gross).abs(), (both.rule_net - both.net).abs()
-    bad = int((dg > 1e-9).sum() + (dn > 1e-9).sum())
-    return {"events": len(t), "published": len(f), "only_here": int((m._merge == "left_only").sum()),
+    bad = int((dg > 1e-9).sum() + (dn > 1e-9).sum() + both.rule_gross.isna().sum())
+    # The published record leaves out an event with no regular-hours bar in its 60 minutes ("without bars"). Such an
+    # event has no rule result here either; one that HAS a result here and is not published is a mismatch.
+    unscored = int(here.rule_gross.isna().sum())
+    return {"events": len(t), "published": len(f), "only_here": len(here), "only_here_without_a_window": unscored,
             "only_published": int((m._merge == "right_only").sum()), "not_equal": bad,
-            "ok": bad == 0 and (m._merge == "both").all()}
+            "ok": bool(bad == 0 and unscored == len(here) and not (m._merge == "right_only").any())}
 
 
 def funnel(period: str, end: date | None = None) -> dict:
