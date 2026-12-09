@@ -705,6 +705,8 @@ function card(t, i) {
     if (t.live && t.live.ret != null) fact("live estimate", (t.live.entry != null ? lp(t.live.entry) : "–") + " → "
       + (t.live.exit != null ? lp(t.live.exit) : "no exit") + ", " + pct(t.live.ret)
       + (t.live.stop != null ? ", stop " + lp(t.live.stop) : ""));
+    // 2026-12-09: a long priced from the offer names its two records apart (text only: fact() sets textContent)
+    if (t.offer_note) fact("live estimate basis", t.offer_note);
     if (isLong(t)) { if (t.target) fact("target", "$" + t.target.toFixed(2)); }
     else fact("news", t.news ? "yes" : "none found");
     c.append(top, facts);

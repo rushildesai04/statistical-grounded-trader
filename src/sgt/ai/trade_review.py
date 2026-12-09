@@ -164,7 +164,7 @@ def result_line(e: dict) -> str:
         return ""
     if a <= 0:
         return ""
-    live = est_costs.net("long" if long else "short", e.get("symbol"), e.get("est_entry_at"), a, b)
+    live = est_costs.net("long" if long else "short", e.get("symbol"), e.get("est_entry_at"), a, b, e.get("cost_rule"))
     if settled and e.get("net") is not None:
         ret = float(e["net"])
     elif live is not None:

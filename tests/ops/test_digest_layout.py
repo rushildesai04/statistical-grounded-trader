@@ -16,7 +16,7 @@ from sgt.fast import fade  # noqa: E402
 from sgt.ops import approvals as ap  # noqa: E402
 from sgt.ops import digest  # noqa: E402
 SMS_MAX = 1500      # a part with its (i/n) mark stays under this; Twilio refuses a body over 1,600 units
-from sgt.ops.sms_style import bold, italic  # noqa: E402
+from sgt.ops.sms_style import bold, italic, plain  # noqa: E402
 from sgt.ops.store import OpsStore  # noqa: E402
 
 ET = ZoneInfo("America/New_York")
@@ -598,3 +598,94 @@ def test_the_nightly_review_line_names_a_counted_short_taken_outside_the_tested_
     assert "shorts 2 of 50 with no exclusion flag" in text
     assert f"1 of the counted (#{jz}) was taken on an alert posted after the stock's registered event of the day (a news alert, or an alert refused for borrow)" in text
     assert "without it 1 trade (a diagnostic, never the review)" in text and "review: collecting" in text
+
+
+# ---- owner 2026-12-09: no date-based warning before its session is complete; a report built early is a preview ----
+def at(day, hh, mm=0):
+    return datetime(*day, hh, mm, tzinfo=ET)
+
+
+def test_the_session_phase_comes_from_the_exchange_calendar():
+    wed, last = (2026, 12, 9), date(2026, 12, 8)
+    assert digest.session_phase(at(wed, 2, 17)) == (digest.BEFORE_OPEN, last)          # the render that showed the fault
+    assert digest.session_phase(at(wed, 9, 29)) == (digest.BEFORE_OPEN, last)
+    assert digest.session_phase(at(wed, 9, 30)) == (digest.DURING, last)
+    assert digest.session_phase(at(wed, 15, 59)) == (digest.DURING, last)
+    assert digest.session_phase(at(wed, 16, 0)) == (digest.AFTER_CLOSE, date(2026, 12, 9))
+    assert digest.session_phase(at(wed, 20, 50)) == (digest.AFTER_CLOSE, date(2026, 12, 9))   # the scheduled report
+    # the early close of 2026-11-27 (13:00 ET) is the calendar's own close
+    assert digest.session_phase(at((2026, 11, 27), 12, 59))[0] == digest.DURING
+    assert digest.session_phase(at((2026, 11, 27), 13, 0)) == (digest.AFTER_CLOSE, date(2026, 11, 27))
+    # a weekend and a holiday: no session; the last completed one is named
+    assert digest.session_phase(at((2026, 12, 12), 12)) == (digest.CLOSED_DAY, date(2026, 12, 11))      # Saturday
+    assert digest.session_phase(at((2026, 12, 13), 20, 50)) == (digest.CLOSED_DAY, date(2026, 12, 11))  # Sunday
+    assert digest.session_phase(at((2026, 11, 26), 20, 50)) == (digest.CLOSED_DAY, date(2026, 11, 25))  # Thanksgiving
+
+
+UNBACKED = "megacap holds NVDA short 10% after the 11-27 close: no live decision 11-27. Unintended exposure"
+
+
+@pytest.mark.parametrize("when, phase", [((8, 0), "before the open"), ((2, 17), "before the open"),
+                                          ((11, 0), "during the session"), ((12, 59), "during the session")])
+def test_a_report_built_before_the_close_is_a_labelled_preview_without_the_two_close_checks(db, monkeypatch, when, phase):
+    """Read-only render of production data at 02:17 ET on 2026-12-09: "megacap holds ... after the 12-09 close" and
+    "channel quiet: 0 alerts today vs usual 38", seven hours before that session opened."""
+    from sgt.fast import fade
+    from sgt.ops import day_brief, model_books
+
+    busy_channel(db)
+    monkeypatch.setattr(model_books, "open_problems", lambda *a, **k: [UNBACKED])
+    now, facts = at((2026, 11, 27), *when), {}
+    text = digest.build(db, now, fills=[], problems=[], broker=None, research=[], facts=facts)
+    assert "channel quiet" not in text and "after the 11-27 close" not in text
+    label = (f"PREVIEW at {now:%H:%M} ET, {phase} of Fri 11-27: today's figures are not final. Two checks need the "
+             "close and are not made in a preview: what the model books hold after today's close, and the channel's "
+             "alert count for the day. The last completed session is Wed 11-25.")
+    assert text.splitlines()[1] == f"\u23F3 {label}" and facts["preview"] == label
+    assert facts["needs"] == []
+    short, _ = day_brief.night(db, now, facts, link="", seen={})
+    assert short.splitlines()[1] == f"\u23F3 {label}"                       # the short text says it too
+    # what does not depend on the close is said at any hour: a listener that stopped, a failed job, a problem
+    db.set_flag("fade_heartbeat", (now - timedelta(hours=3)).astimezone(timezone.utc).isoformat())
+    loud = digest.build(db, now, fills=[], problems=["megacap: no decision file"], broker=None, research=[])
+    assert "fade listener DOWN" in loud and "megacap: no decision file" in loud and "channel quiet" not in loud
+    assert fade.channel_health(db, "2026-11-27") != []                      # the condition itself was met: not asked
+
+
+@pytest.mark.parametrize("day, when", [((2026, 11, 27), (13, 0)), ((2026, 11, 27), (20, 50)), ((2026, 11, 25), (16, 0)),
+                                        ((2026, 11, 25), (20, 50))])
+def test_after_the_close_both_checks_are_made_and_nothing_is_called_a_preview(db, monkeypatch, day, when):
+    from sgt.ops import model_books
+
+    busy_channel(db)
+    with db.tx() as c:
+        c.execute("DELETE FROM fade_trades WHERE session=?", (f"{day[0]}-{day[1]:02d}-{day[2]:02d}",))
+    monkeypatch.setattr(model_books, "open_problems", lambda *a, **k: [UNBACKED])
+    facts = {}
+    text = digest.build(db, at(day, *when), fills=[], problems=[], broker=None, research=[], facts=facts)
+    assert "channel quiet: 0 alerts today" in text and UNBACKED in text and "PREVIEW" not in text
+    assert facts["preview"] is None
+
+
+@pytest.mark.parametrize("day", [(2026, 11, 26), (2026, 11, 28), (2026, 11, 29)])        # holiday, Saturday, Sunday
+def test_a_day_without_a_session_makes_neither_check_and_is_not_a_preview(db, monkeypatch, day):
+    from sgt.ops import model_books
+
+    busy_channel(db)
+    monkeypatch.setattr(model_books, "open_problems", lambda *a, **k: [UNBACKED])
+    for hh in (2, 11, 20):
+        facts = {}
+        text = digest.build(db, at(day, hh, 50), fills=[], problems=[], broker=None, research=[], facts=facts)
+        assert "market closed" in plain(text.splitlines()[0]) and "channel quiet" not in text and UNBACKED not in text
+        assert "PREVIEW" not in text and facts["preview"] is None
+
+
+def test_a_calendar_that_cannot_be_read_keeps_both_checks(db, monkeypatch):
+    from sgt.intraday import calendar
+    from sgt.ops import model_books
+
+    busy_channel(db)
+    monkeypatch.setattr(model_books, "open_problems", lambda *a, **k: [UNBACKED])
+    monkeypatch.setattr(calendar, "default_calendar", lambda: (_ for _ in ()).throw(RuntimeError("no calendar")))
+    text = digest.build(db, at((2026, 11, 27), 11), fills=[], problems=[], broker=None, research=[])
+    assert "channel quiet" in text and UNBACKED in text and "PREVIEW" not in text

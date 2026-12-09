@@ -233,6 +233,52 @@ def _carried(db: OpsStore, strategy: str, day: date) -> str | None:
         return None
 
 
+# Owner 2026-12-09: "A production-data render before today's session must not claim positions are unbacked 'after
+# today's close.' Select the applicable completed session or explicitly label the preview. Apply channel-quiet
+# warnings only after their valid observation window." A read-only render of the report at 02:17 ET on a session day
+# said both (three model books "after the 12-09 close", "0 alerts today vs usual 38") seven hours before that
+# session opened. The scheduled report runs at 20:50 ET, after the close; any other moment is a preview.
+BEFORE_OPEN, DURING, AFTER_CLOSE, CLOSED_DAY, PHASE_UNKNOWN = (
+    "before the open", "during the session", "after the close", "no session", "unknown")
+
+
+def session_phase(now_et: datetime) -> tuple[str, date | None]:
+    """(where ``now_et`` stands against the exchange's session of its own date, the last COMPLETED session).
+
+    BEFORE_OPEN / DURING: the date is a session whose regular close has not passed (an early close is the calendar's
+    own). AFTER_CLOSE: its close has passed; the completed session is today. CLOSED_DAY: no session on this date.
+    PHASE_UNKNOWN, None: the calendar could not be read; the caller then reports as after the close, so every
+    warning of a session day is kept (a calendar failure never hides a problem)."""
+    try:
+        from sgt.intraday.calendar import default_calendar
+
+        cal, day = default_calendar(), now_et.date()
+        last = day - timedelta(days=1)               # the session before this date, by the calendar's own days
+        for _ in range(10):                          # the longest closure on the calendar is far shorter
+            if cal.is_session(last):
+                break
+            last -= timedelta(days=1)
+        else:
+            last = None
+        if cal.is_session(day):
+            b = cal.bounds(day)
+            if now_et >= b.rth_close:
+                return AFTER_CLOSE, day
+            return (BEFORE_OPEN if now_et < b.rth_open else DURING), last
+        return CLOSED_DAY, last
+    except Exception:  # noqa: BLE001 - said by the caller's own calendar line; never a reason to drop a warning
+        logging.getLogger(__name__).exception("exchange calendar unavailable for the report's session phase")
+        return PHASE_UNKNOWN, None
+
+
+def preview_words(now_et: datetime, phase: str, complete: date | None) -> str:
+    """The label of a report built before today's close: what it is, and which checks it does not make."""
+    last = f" The last completed session is {complete:%a %m-%d}." if complete else ""
+    return (f"PREVIEW at {now_et:%H:%M} ET, {phase} of {now_et:%a %m-%d}: today's figures are not final. Two checks "
+            "need the close and are not made in a preview: what the model books hold after today's close, and the "
+            f"channel's alert count for the day.{last}")
+
+
 def lifecycle_needs(db: OpsStore, day: date, open_day: bool | None) -> list[str]:
     """Lines for the "needs you" block: a model book that still holds expired calls after today's close."""
     if open_day is False:
@@ -653,8 +699,13 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     open_day, closed_words = market_day(day)
     if open_day is None:
         needs.append("exchange calendar unavailable: this report cannot say whether today was a session")
-    needs += [w.removeprefix("! ") for w in fade.digest_warnings(db, day, now_et, open_day is not False)]
-    needs += lifecycle_needs(db, day, open_day)
+    # owner 2026-12-09: the two checks that describe the COMPLETED session are made only once it is complete. Before
+    # the close the report is a preview, labelled as one (first lines, and ``facts`` for the short text); the
+    # listener line, failed jobs and every other line are said at any hour.
+    phase, complete = session_phase(now_et) if open_day else (CLOSED_DAY, None)
+    preview = preview_words(now_et, phase, complete) if phase in (BEFORE_OPEN, DURING) else None
+    needs += [w.removeprefix("! ") for w in fade.digest_warnings(db, day, now_et, open_day is not False and not preview)]
+    needs += [] if preview else lifecycle_needs(db, day, open_day)
     recovered = recovery_notes(db, day)
     needs += [r for r in recovered if "NOT closed" in r or ": blocked" in r or "could not be read" in r
               or "NO opening print" in r]
@@ -720,6 +771,8 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     # their dollars added, and no combined account or combined percentage exists (site, Books page: capital table)
     lines = [f"[SGT] \U0001F4CA {bold(f'{now_et:%a %m-%d}')}: {said}{bold(usd(total))} today {italic('(paper; separate trading books, summed)')}"
              + (f"\n{split}" if split else "") + (f"\n{italic('not in the total:')} {not_counted}" if not_counted else "")]
+    if preview:
+        lines.append(f"\u23F3 {preview}")
     # owner 2026-12-09: "Distinguish 'action required' from 'restriction active' and 'historical notice'." The same
     # lines, in full, under what each asks of the owner (sgt.ops.needs; a line of no known shape is an action).
     if needs:
@@ -750,7 +803,8 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         revised = ["revisions (live estimate against settled): unavailable"]
     if facts is not None:
         facts.update(total=total, groups=dict(groups), aside=dict(aside), needs=list(needs), setup=setup,
-                     revised=list(revised), open_day=open_day, closed_words=closed_words, broker=broker)
+                     revised=list(revised), open_day=open_day, closed_words=closed_words, broker=broker,
+                     preview=preview)
     lines += ["", f"\U0001F4B5 {bold('TODAY')}"] + longs + fl + revised + sc + books + recovered
     lines += ["", f"\U0001F4C8 {bold('RECORD')}"]
     try:

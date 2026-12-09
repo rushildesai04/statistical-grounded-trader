@@ -222,7 +222,8 @@ def _long(r: dict, decisions: list[dict]) -> tuple[Leg, Leg | None, str | None, 
     elif reason.startswith(long_book.NO_FILL):
         reason = reason.partition("; live exit ")[2]
     live = Leg(r.get("entry_ts"), r.get("est_entry"), r.get("stop"), r.get("est_exit_at"), r.get("est_exit"),
-               reason or None, est_costs.net("long", r.get("symbol"), r.get("entry_ts"), r.get("est_entry"), r.get("est_exit")))
+               reason or None, est_costs.net("long", r.get("symbol"), r.get("entry_ts"), r.get("est_entry"), r.get("est_exit"),
+                                             r.get("cost_rule")))
     if r.get("status") != "settled" or r.get("net") is None:
         return live, None, (str(r.get("reason")) if r.get("status") == "void" else note), hist
     settled = Leg(r.get("fill_ts"), r.get("entry"), r.get("stop"), r.get("exit_ts"), r.get("exit"), r.get("exit_reason"),

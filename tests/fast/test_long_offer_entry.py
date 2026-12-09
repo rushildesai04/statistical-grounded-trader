@@ -120,7 +120,7 @@ def test_an_offer_far_above_the_signal_is_said_and_no_minimum_reward_to_risk_is_
     (quote(size=0), "the offer shows no shares"),
     (quote(size=None), "the offer shows no shares"),
     (quote(bid=10.7), "crossed quote (bid above the offer)"),
-    (quote(age=91), "the quote was 91 s old (limit 90 s)"),
+    (quote(age=91), "the quote was 91 s old (interim allowance 90 s)"),
     (quote(age=-30), "the quote's time is 30 s after the booking (clock disagreement)"),
     (quote(at="yesterday-ish"), "the quote carries no time"),
     (quote(at="2026-11-09T15:14:02"), "the quote carries no time"),
@@ -243,3 +243,18 @@ def test_the_site_says_why_an_unpriceable_long_was_not_opened(db):
     (t,) = tb.trades(db)
     assert alert_feed.long_words(t["status"], t["net"], t["not_opened"]).startswith(
         "long not opened (unpriceable): no usable offer at the booking: the offer shows no shares")
+
+
+def test_the_nightly_count_names_what_the_offer_check_recorded_so_the_funnel_keeps_every_setup(db):
+    """Owner 2026-12-09: "An event that never opened may legitimately be outside a taken-trade cohort; it must still
+    remain in the opportunity funnel." A setup the offer check did not open is counted apart from one that was
+    already over when found, every night."""
+    run(db, quote(ask=11.40, bid=11.30))                    # the offer is already above the target
+    (t,) = tb.trades(db)
+    assert t["status"] == lb.OVER and json.loads(t["not_opened"])["version"] == "long-offer-entry-v1"
+    line = lb.over_check_line(db)
+    assert "0 opened, 1 recorded only (1 expired, 0 invalidated, 0 insufficient data, 0 unpriceable)" in line
+    assert ("Of the recorded, 1 by the offer check (long-offer-entry-v1): 0 with no usable offer, 1 with the offer "
+            "already at or beyond the stop or the target. Each stays in this count and is replayed nightly; the "
+            "registered sample is made of trades that were opened") in line
+    assert lb.candidates(db, NOW) == []                      # decided once: the alert is not offered to the book again

@@ -314,7 +314,7 @@ def at_close_line(s: pt.Setup, now: datetime) -> str:
 # what of the pricing record is repeated on ``entry_ref`` (the reference's own record), under names of its own
 PRICED_REF = {"rule": "price_rule", "px": "priced", "size": "priced_size", "at": "priced_at", "age_s": "priced_age_s",
               "source": "price_source", "intended_shares": "intended_shares", "priced_shares": "priced_shares",
-              "partial": "partial", "risk": "risk", "reward": "reward", "rr": "rr"}
+              "partial": "partial", "risk": "risk", "reward": "reward", "rr": "rr", "cost_rule": "cost_rule"}
 
 
 def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: datetime) -> dict:
@@ -349,9 +349,12 @@ def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: 
         want = full * v / px
         got = min(want, float(q["size"]))
         risk, reward = (px - stop) / px, (tgt - px) / px
+        # owner 2026-12-09 (correction): the entry spread is IN this price, so the live estimate of a long opened
+        # from this record is charged the exit half of the modeled spread only (``est_costs.OFFER_RULE``)
         return {**out, "weight": full * got / want if want > 0 else full, "weight_before_size": full,
                 "intended_shares": round(want, 2), "priced_shares": round(got, 2), "partial": bool(got < want - 1e-9),
-                "risk": round(risk, 5), "reward": round(reward, 5), "rr": round(reward / risk, 3)}
+                "risk": round(risk, 5), "reward": round(reward, 5), "rr": round(reward / risk, 3),
+                "cost_rule": est_costs.OFFER_RULE}
     except Exception as exc:  # noqa: BLE001 - fail closed: a long that cannot be priced is not opened
         log.exception("pricing of the long for %s failed", symbol)
         return {"rule": long_quote.PRICE_RULE, "reference": float(t.entry), "booked_at": iso(now), "class": UNPRICEABLE,
@@ -812,11 +815,12 @@ def _insert(db: OpsStore, row: dict, s: pt.Setup | None, t: pt.Trade | None, sta
     with db.tx() as c:
         cur = c.execute(
             "INSERT OR IGNORE INTO long_trades(fade_id, symbol, session, kind, status, trigger, stop, target, weight, "
-            "entry_ts, est_entry, est_last, created_at, rules, setup_info, reason, not_opened, priced, ref_entry) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "entry_ts, est_entry, est_last, created_at, rules, setup_info, reason, not_opened, priced, ref_entry, "
+            "cost_rule) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (row["id"], row["symbol"], row["session"], s.kind if s else None, status, s.trigger if s else None,
              stop, tgt, w, iso(t.entry_ts.to_pydatetime()) if t else None,
-             est, est, iso(now), rules, seen, reason, why, record, float(t.entry) if at_offer else None))
+             est, est, iso(now), rules, seen, reason, why, record, float(t.entry) if at_offer else None,
+             priced.get("cost_rule") if at_offer else None))
         done, rid = cur.rowcount == 1, cur.lastrowid
     if done:       # audit 2026-11-22: the decision record (what the book did with this alert, and on what facts)
         db.decide("long", rid, row["symbol"], None, status, reason, f"{RULE_VERSION}; rules {rules}", fade_id=row["id"],
@@ -1329,7 +1333,7 @@ def entry_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, extra: str =
     reward = (target(s, t) - at) / at
     out = min(t.entry_ts + pt.HOLD, pd.Timestamp(default_close(t.entry_ts.tz_convert(ET).date().isoformat())))
     name, win = NAMES.get(s.kind, s.kind), TESTED_WIN.get(s.kind)
-    cost = est_costs.cost("long", symbol, t.entry_ts.to_pydatetime(), at) or 0.0
+    cost = est_costs.cost("long", symbol, t.entry_ts.to_pydatetime(), at, (priced or {}).get("cost_rule")) or 0.0
     said = (f"💬 Paper buy priced at the offer ${at:.2f} ({priced['size']:,.0f} shares shown on one exchange, quote "
             f"{priced['age_s']:.0f} s old; not a fill): ${usd:,.0f} of {symbol}"
             + (f", {priced['priced_shares']:,.0f} of the {priced['intended_shares']:,.0f} shares the size rule wanted "
@@ -1370,11 +1374,17 @@ def entry_brief(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade, ref: dict |
                             basis=str((ref or {}).get("basis") or ""), priced=priced, signal=t.entry)
 
 
+# Owner 2026-12-09: "Label replay headline dollars separately from offer-priced live estimates." The last line of the
+# exit text of a long priced from the offer: tonight's figure is not this estimate made final, it is another record.
+OFFER_FINAL = ("This estimate is priced at the offer. Tonight's settled figure is the rule replay from the signal "
+               "price, a separate record.")
+
+
 def exit_brief(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late: dict | None = None) -> str:
     """The long's exit as it is TEXTED since 2026-12-08: the same result as ``exit_text`` (same cost, weight and book
     value). ``late``: booked afterwards by the official-tape check (``brief.exit_text``)."""
     r = dict(r)
-    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), t.entry) or 0.0
+    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), t.entry, r.get("cost_rule")) or 0.0
     net = t.gross - cost
     usd = (r["weight"] or fade.WEIGHT) * nav(db) * net
     session = r.get("session")
@@ -1385,7 +1395,8 @@ def exit_brief(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, lat
         "long", r["symbol"], usd=usd, pct=net, cost=cost, entry=t.entry, exit_px=t.exit, why=t.reason,
         stop=float(r["stop"]) if r.get("stop") else None, target=float(r["target"]) if r.get("target") else None,
         observed=None, source="our live feed's candles", late=late,
-        day=brief.day_words("longs", n_day, day_usd) if n_day else "", link=chartserver.link())
+        day=brief.day_words("longs", n_day, day_usd) if n_day else "", link=chartserver.link(),
+        final=OFFER_FINAL if r.get("ref_entry") is not None else None)
 
 
 def seen_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade) -> str:
@@ -1407,12 +1418,12 @@ EXIT_WHY = {"stop": "🛑 stop triggered", "target": "🎯 target hit", "time": 
 def _day(db: OpsStore, session: str) -> tuple[int, float]:
     """(longs closed today, their estimated dollars after estimated costs): the LONG OUT card's day line."""
     with db.tx() as c:
-        rows = c.execute("SELECT symbol, entry_ts, est_entry, est_exit, net, weight FROM long_trades WHERE session=? "
-                         "AND status IN ('est_closed','settled')", (session,)).fetchall()
+        rows = c.execute("SELECT symbol, entry_ts, est_entry, est_exit, net, weight, cost_rule FROM long_trades WHERE "
+                         "session=? AND status IN ('est_closed','settled')", (session,)).fetchall()
     v, n, usd = nav(db), 0, 0.0
     for r in rows:
         g = r["net"] if r["net"] is not None else est_costs.net("long", r["symbol"], r["entry_ts"], r["est_entry"],
-                                                                r["est_exit"])
+                                                                r["est_exit"], r["cost_rule"])
         if g is not None:
             n, usd = n + 1, usd + (r["weight"] or fade.WEIGHT) * v * g
     return n, usd
@@ -1423,19 +1434,22 @@ def exit_text(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late
     what the price did, the day so far, the links. Quoted after the estimated round-trip spread (2026-11-16).
     ``late`` (owner 2026-12-07): the exit was booked afterwards by the official-tape check; its price is the rule's
     assumption (the stop, or that minute's open when it opened under the stop) and is not worded as a sale."""
-    cost = est_costs.cost("long", r["symbol"], dict(r).get("entry_ts"), t.entry) or 0.0
+    at_offer = dict(r).get("ref_entry") is not None      # priced from the offer (long-offer-entry-v1): said as such
+    paid = est_costs.entry_paid(dict(r).get("cost_rule"))
+    cost = est_costs.cost("long", r["symbol"], dict(r).get("entry_ts"), t.entry, dict(r).get("cost_rule")) or 0.0
     net = t.gross - cost
     usd = (r["weight"] or fade.WEIGHT) * nav(db) * net               # final pass F-2: the long book's own value
     mark = "🛑" if t.reason == "stop" else ("🟢" if net > 0 else "🔴")
     sym, both = r["symbol"], f"{_usd(usd)} ({net:+.1%})"
     lines = [f"[SGT] {mark} {bold('LONG OUT')} · {bold(sym)} · {'made' if net > 0 else 'lost'} {bold(both)}"]
+    bought = "Paper buy priced at the offer" if at_offer else "Paper buy reference"
     if late:
         level = dict(r).get("stop")
         how = "that minute's open, under the stop" if level and t.exit < float(level) - 1e-9 else "the stop level"
-        lines.append(f"Paper buy reference ${t.entry:.2f} → reconstructed exit by rule at ${t.exit:.2f} ({how}), not an "
+        lines.append(f"{bought} ${t.entry:.2f} → reconstructed exit by rule at ${t.exit:.2f} ({how}), not an "
                      f"observed fill · {EXIT_WHY.get(t.reason, t.reason)}")
     else:
-        lines.append(f"Paper buy reference ${t.entry:.2f} → estimated sale ${t.exit:.2f} · "
+        lines.append(f"{bought} ${t.entry:.2f} → estimated sale ${t.exit:.2f} · "
                      f"{EXIT_WHY.get(t.reason, t.reason)}")
     move = t.exit / t.entry - 1
     lines.append("💡 Why: " + (f"price rose {move:.1%} while we were long" if move > 0 else
@@ -1456,16 +1470,20 @@ def exit_text(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, late
     page = chartserver.link()
     if page:
         lines.append(f"🖼 All trades: {page}")
-    lines.append(italic(f"Paper, estimate after about {cost:.1%} costs (spread); official numbers in the midnight summary."
-                        if cost > 0 else "Paper, estimate before costs; official numbers in the midnight summary."))
+    lines.append(italic(
+        f"Paper, live estimate: the entry spread is in the offer price; about {cost:.1%} is taken off for the sale "
+        "(modeled spread). The settled figure tonight is the rule replay from the signal price, a separate record."
+        if paid and cost > 0 else
+        f"Paper, estimate after about {cost:.1%} costs (spread); official numbers in the midnight summary."
+        if cost > 0 else "Paper, estimate before costs; official numbers in the midnight summary."))
     return "\n".join(lines)
 
 
 def today_line(db: OpsStore, session: str) -> str | None:
     """Digest TODAY line for the long book (estimates until settled)."""
     with db.tx() as c:
-        rows = c.execute("SELECT symbol, kind, status, entry_ts, est_entry, est_exit, net, weight FROM long_trades WHERE "
-                         "session=? AND status IN ('open','est_closed','settled','void') ORDER BY id",
+        rows = c.execute("SELECT symbol, kind, status, entry_ts, est_entry, est_exit, net, weight, cost_rule, ref_entry "
+                         "FROM long_trades WHERE session=? AND status IN ('open','est_closed','settled','void') ORDER BY id",
                          (session,)).fetchall()
     # review F-2: a void long has no official result: say so instead of showing its estimate
     if not rows:
@@ -1473,8 +1491,14 @@ def today_line(db: OpsStore, session: str) -> str | None:
     bits = []
     for r in rows:
         g = r["net"] if r["net"] is not None else est_costs.net("long", r["symbol"], r["entry_ts"], r["est_entry"],
-                                                                r["est_exit"])       # estimate: after est. costs
+                                                                r["est_exit"], r["cost_rule"])   # estimate: after est. costs
         state = "void" if r["status"] == "void" else ("open" if g is None else f"{g:+.1%}")
+        if r["ref_entry"] is not None and r["status"] != "void" and g is not None:
+            # owner 2026-12-09: the replay's dollars and the offer-priced live estimate are two records, named apart
+            live = est_costs.net("long", r["symbol"], r["entry_ts"], r["est_entry"], r["est_exit"], r["cost_rule"])
+            state += (" (rule replay from the signal price" + ("" if live is None else
+                      f"; live estimate priced at the offer {live:+.1%}") + ")" if r["net"] is not None else
+                      " (live estimate priced at the offer)")
         bits.append(f"{r['symbol']} {NAMES.get(r['kind'], r['kind'])} {state}")
     return f"longs (paper) {len(rows)} trades: " + ", ".join(bits)
 
@@ -1580,8 +1604,19 @@ def over_check_line(db: OpsStore) -> str | None:
     nets = [float(r["net"]) for r, _ in rows if r["net"] is not None]
     scored = (f"; the {len(nets)} replayed on official candles average {sum(nets) / len(nets):+.1%} (hypothetical)"
               if nets else "")
+    # owner 2026-12-09 (the opportunity funnel): a setup the OFFER check did not open is counted apart from one that
+    # was already over when it was found, so "expired" never hides which check recorded it. Said only once one exists.
+    tag = long_quote.PRICE_RULE.split()[0]
+    at_offer = [w for _, w in rows if w.get("version") == tag]
+    funnel = ""
+    if at_offer:
+        no_quote = sum(w["class"] == UNPRICEABLE for w in at_offer)
+        funnel = (f" Of the recorded, {len(at_offer)} by the offer check ({tag}): {no_quote} with no usable offer, "
+                  f"{len(at_offer) - no_quote} with the offer already at or beyond the stop or the target.")
     return (f"long entry check since {since[5:]} ({ENTRY_RULE.split()[0]}): {opened} opened, {len(rows)} recorded only "
-            f"({by}){scored}. The recorded ones are in no total and do not join the registered sample")
+            f"({by}){scored}. The recorded ones are in no total and do not join the registered sample" + (
+                f".{funnel} Each stays in this count and is replayed nightly; the registered sample is made of trades "
+                "that were opened" if funnel else ""))
 
 
 def stop_seen_line(db: OpsStore) -> str | None:

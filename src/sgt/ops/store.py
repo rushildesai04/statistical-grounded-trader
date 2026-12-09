@@ -202,6 +202,10 @@ COLUMNS = {
         # existed), and the signal / reference price kept apart (``est_entry`` is the priced entry on such a row).
         # Both NULL on every row booked before that version: its ``est_entry`` IS the reference.
         "priced": "TEXT", "ref_entry": "REAL",
+        # 2026-12-09 (owner: "do not deduct the same modeled entry spread again"): which cost rule the row's LIVE
+        # estimate follows, written when the long is booked (``est_costs.OFFER_RULE`` on a long priced from the
+        # offer under that correction). NULL = the modeled round trip, as on every row booked before it.
+        "cost_rule": "TEXT",
         # 2026-11-25 (BNAI: booked 8.255, the break candle's close, 13.6 s after it closed, while the offer was
         # 8.39): what the booked price IS (JSON: its basis, the time it refers to, how old it was when booked, and
         # the free feed's last trade at that moment when it could be read). A label on the live estimate; the

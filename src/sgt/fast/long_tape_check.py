@@ -112,7 +112,7 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                         ("price used, by rule, not a fill", px)], chartserver.link())))
             else:
                 def short() -> str:
-                    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry) or 0.0
+                    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry, r.get("cost_rule")) or 0.0
                     g, was = px / entry - 1 - cost, float(r["est_exit"]) / entry - 1 - cost
                     return brief.correction(
                         "long", r["symbol"], usd=(r["weight"] or fade.WEIGHT) * long_book.nav(db) * g, pct=g,
@@ -132,7 +132,7 @@ def correction_text(db: OpsStore, r: dict, entry: float, px: float, at: datetime
     """The one text that replaces a long's result already texted from the free feed."""
     from sgt.fast import long_book
 
-    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry) or 0.0
+    cost = est_costs.cost("long", r["symbol"], r.get("entry_ts"), entry, r.get("cost_rule")) or 0.0
     was_px = float(r["est_exit"])
     g, was = px / entry - 1 - cost, was_px / entry - 1 - cost
     usd = (r["weight"] or fade.WEIGHT) * long_book.nav(db) * g

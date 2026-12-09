@@ -501,7 +501,8 @@ def _alert_book(db: OpsStore, key: str, table: str, side: str, order_by: str, ex
         w = r["weight"] or fade.WEIGHT
         settled = r["id"] in walk
         est_at = r.get("est_entry_at") or r.get("entry_ts")
-        est = None if settled else est_costs.net(side, r["symbol"], est_at, r.get("est_entry"), r.get("est_exit"))
+        est = None if settled else est_costs.net(side, r["symbol"], est_at, r.get("est_entry"), r.get("est_exit"),
+                                                 r.get("cost_rule"))
         usd = walk[r["id"]]["usd"] if settled else (v * w * est if est is not None else None)
         base = walk[r["id"]]["base"] if settled else v
         if settled:

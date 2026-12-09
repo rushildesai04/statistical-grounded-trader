@@ -79,7 +79,7 @@ def long_day(db: OpsStore, day: date) -> dict:
 
     base = long_book.nav(db, through=day - timedelta(days=1))
     with db.tx() as c:
-        rows = c.execute("SELECT id, symbol, status, weight, net, entry_ts, est_entry, est_exit FROM long_trades WHERE "
+        rows = c.execute("SELECT id, symbol, status, weight, net, entry_ts, est_entry, est_exit, cost_rule, ref_entry FROM long_trades WHERE "
                          "session=? AND status IN (?,?,?) ORDER BY id", (day.isoformat(), *ENTERED)).fetchall()
     trades, est = [], False
     for r in rows:
@@ -87,12 +87,14 @@ def long_day(db: OpsStore, day: date) -> dict:
         official = r["status"] == "settled" and r["net"] is not None
         if official:
             ret = r["net"]
-        elif (n := est_costs.net("long", r["symbol"], r["entry_ts"], r["est_entry"], r["est_exit"])) is not None:
+        elif (n := est_costs.net("long", r["symbol"], r["entry_ts"], r["est_entry"], r["est_exit"],
+                                 r["cost_rule"])) is not None:
             ret, est = n, True
         else:
             ret, est = 0.0, True                                   # still open: counted at zero, flagged
         trades.append({"symbol": r["symbol"], "ret": ret, "size": w * base, "weight": w, "official": official,
-                       "order": r["id"]})                              # long_book.nav: ORDER BY id
+                       "order": r["id"],                               # long_book.nav: ORDER BY id
+                       "offer": r["ref_entry"] is not None})           # 2026-12-09: its live estimate is offer-priced
     _along_the_book(base, trades)
     return _day(trades, est)
 
