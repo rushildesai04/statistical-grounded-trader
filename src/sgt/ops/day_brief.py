@@ -196,7 +196,8 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
     lines.append("Open now: " + ("; ".join(held) if held else "nothing in the trading books")
                  + (f". The {n_aside} measurement books hold positions too (site, Books page)." if n_aside else "."))
 
-    needs = [str(n) for n in (facts.get("needs") or [])]
+    # 2026-12-09: several model books holding without a decision for one reason are one item in the text
+    needs = nd.together([str(n) for n in (facts.get("needs") or [])], name)
     full, same, keep = sort_needs(needs, seen or {}, day)
     revised = [ln.removeprefix("• ").split(". ", 1)[0] for ln in (facts.get("revised") or []) if ln.startswith("• ")]
     other = [ln for ln in (facts.get("revised") or []) if not ln.startswith("• ") and not ln.startswith("✏️")]
@@ -212,8 +213,11 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
                 "Full report: the page was not rebuilt tonight (see the job log)." if link else
                 "Full report: site link not configured.")
 
+    # The lines are worded with less room in steps until the text fits one part. When no step fits, the text goes
+    # out in two parts anyway (the sender splits at line ends), so the fullest wording is the one sent
+    # (2026-12-09: the smallest room had named lines instead of saying them, and still needed two parts).
     text = ""
-    for cap in NEED_CAPS:
+    for cap in (*NEED_CAPS, NEED_CAPS[0]):
         block = [""]
         grouped = nd.by_class(full)
         if needs and not grouped[nd.ACTION]:
@@ -230,7 +234,7 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
         text = clean("\n".join(lines + block + tail))
         if units(text) <= UNITS_MAX:
             break
-    return text, keep
+    return text, keep                                # past the loop: the last pass was the fullest wording again
 
 
 def night_basic(full: str, *, link: str = "", report_ok: bool = True, cap: int = 190) -> str:

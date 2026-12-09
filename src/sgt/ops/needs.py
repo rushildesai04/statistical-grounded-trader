@@ -17,8 +17,13 @@ A line this module does not recognise is ACTION: an unknown line is never demote
 
 ``short`` is the wording for the TEXT: purpose-written whole sentences for the shapes that stand in the report night
 after night (each part read from the line itself, as text), and for any other line its leading whole sentences. A
-sentence is never cut in the middle; a line whose first sentence does not fit is named, and its detail is on the
-report page, where every line stands in full every night.
+sentence is never cut in the middle: a first sentence longer than the room asked for is kept whole (up to
+FIRST_MAX), and only a longer one is named with its detail left to the report page, where every line stands in full
+every night.
+
+A model book that holds positions no applied decision backs (``model_books.open_problems``) has a wording of its own,
+and several books in that state for one reason are ONE item (``together``): the books by name, the dollars in total,
+what happens next. Each book's own line stays in the full report.
 
 Text handling only: nothing here decides, prices, sizes or changes a record.
 """
@@ -30,6 +35,7 @@ ACTION, RESTRICTION, NOTICE = "Action required", "Restriction active", "Historic
 ORDER = (ACTION, RESTRICTION, NOTICE)
 MARK = {ACTION: "\U0001F6A8", RESTRICTION: "\U0001F512", NOTICE: "ℹ️"}
 LABEL = 70                              # characters of a line's name
+FIRST_MAX = 240                         # a first sentence up to this long is kept whole, whatever room was asked for
 # marks written by the modules that make the lines (pinned by tests on both sides)
 ETF_JOB = "Its nightly job ended in failure for this reason"         # digest: the ETF check and its failed job, one item
 CARRIER_BAD = "texts NOT delivered by the carrier"                   # delivery.BAD_HEAD
@@ -49,6 +55,13 @@ _CARRIER = re.compile(r"^" + CARRIER_BAD + r": (\d+) of \d+ sent since [^.]*\. W
 _ITEM = re.compile(r'(\w{3} \d\d:\d\d) "[^"]*"( \(carrier error \d+\))?')     # one text on delivery's list
 _MORE = re.compile(r" and (\d+) more")
 _CARRIED = re.compile(r"^" + CARRIER_OLD + r" (\S+ \S+) \((.+?)\): (resolved|not yet shown resolved)")
+# model_books.open_problems: a model book holding calls no applied live decision backs (pinned by a test on its side)
+_HELD = re.compile(r"^(?P<book>\S+) holds (?P<held>.+?) after the (?P<day>\d\d-\d\d) close: (?P<why>.+?)\. Unintended "
+                   r"exposure \$(?P<long>[\d,]+) long, \$(?P<short>[\d,]+) short \(paper\); (?P<next>.+); its return is "
+                   r"not a model call$")
+HELD_ALL = "model books hold positions that no applied decision backs"       # ``together``'s item for several books
+_HELD_SAID = re.compile(r"^.+? holds? .+ after the \d\d-\d\d close.*: .+\. Unintended exposure \$[\d,]+ long, \$[\d,]+ short "
+                        r"\(paper\)(?: in total)?\. (?:The 09:20 ET recovery job closes|Nothing closes them)")
 BOOKS = {"alert fade (no-news)": "Shorts on alerts", "long book (paper)": "Longs on alerts"}
 
 
@@ -85,6 +98,39 @@ def by_class(lines: list[str]) -> dict[str, list[str]]:
     return out
 
 
+def _held_next(nxt: str) -> str:
+    """What happens to a model book's unbacked holdings, as one whole sentence (from the line's own words)."""
+    return ("The 09:20 ET recovery job closes what is not renewed at the next session's open (a paper assumption); "
+            "the overnight move is carried in full." if "recovery job closes" in nxt else
+            "Nothing closes them before the book's next closing run: next-open recovery is switched off.")
+
+
+def together(lines: list[str], name=str) -> list[str]:
+    """``lines`` with the model books that hold unbacked positions for ONE reason (same session, same cause, same
+    next step) said as one item, at the place of the first: the books by ``name``, the dollars added up, what happens
+    next. A single such book keeps its own item, worded here with its display name. Every other line is untouched,
+    in its order. For the text only: the full report lists each book's line with its positions."""
+    groups: dict[tuple, list[tuple[int, re.Match]]] = {}
+    for i, ln in enumerate(lines):
+        m = _HELD.match(_ws(ln))
+        if m:
+            groups.setdefault((m["day"], m["why"], m["next"]), []).append((i, m))
+    out, drop = list(lines), set()
+    for (day, why, nxt), hits in groups.items():
+        if len(hits) < 2:
+            i, m = hits[0]
+            out[i] = (f"{name(m['book'])} holds {m['held']} after the {day} close: {why}. Unintended exposure "
+                      f"${m['long']} long, ${m['short']} short (paper). {_held_next(nxt)}")
+            continue
+        long_usd = sum(int(m["long"].replace(",", "")) for _, m in hits)
+        short_usd = sum(int(m["short"].replace(",", "")) for _, m in hits)
+        out[hits[0][0]] = (f"{len(hits)} {HELD_ALL} after the {day} close ({', '.join(name(m['book']) for _, m in hits)}): "
+                           f"{why}. Unintended exposure ${long_usd:,.0f} long, ${short_usd:,.0f} short (paper) in total. "
+                           f"{_held_next(nxt)}")
+        drop |= {i for i, _ in hits[1:]}
+    return [ln for i, ln in enumerate(out) if i not in drop]
+
+
 def replay(unit: str) -> bool:
     """Is a drift line's population the every-alert forward replay (as against trades a live book took)?"""
     return "replay" in unit
@@ -94,6 +140,12 @@ def plain(text: str) -> str | None:
     """A standing line in whole plain sentences: what it is, its consequence, what is asked and by when. None = not a
     shape this module knows (``short`` then uses the line's own leading sentences)."""
     t = _ws(text)
+    if _HELD_SAID.match(t):                             # ``together`` wrote it in whole sentences already
+        return t
+    m = _HELD.match(t)
+    if m:
+        return (f"{m['book']} holds {m['held']} after the {m['day']} close: {m['why']}. Unintended exposure "
+                f"${m['long']} long, ${m['short']} short (paper). {_held_next(m['next'])}")
     m = _ETF.match(t)
     if m:
         out = f"ETF price check has failed since {m.group(1)}: {m.group(2)[:90]}."
@@ -151,18 +203,23 @@ def plain(text: str) -> str | None:
 
 
 def sentences(text: str, cap: int) -> str:
-    """The leading whole sentences of ``text`` that fit in ``cap`` characters. Never a cut inside a sentence: when
-    not even the first one fits, the line is named and the report page (which holds it in full) is pointed to."""
+    """The leading whole sentences of ``text`` that fit in ``cap`` characters. Never a cut inside a sentence: a first
+    sentence longer than ``cap`` is kept whole while it is at most FIRST_MAX characters; only beyond that is the line
+    named and the report page (which holds it in full) pointed to."""
     t = _ws(text)
     if len(t) <= cap:
         return t if t.endswith((".", "!", "?")) else t + "."
+    parts = re.split(r"(?<=\.) ", t)
     out = ""
-    for s in re.split(r"(?<=\.) ", t):
+    for s in parts:
         if len(out) + len(s) + (1 if out else 0) > cap:
             break
         out = f"{out} {s}".strip()
     if out:
         return out
+    first = parts[0]
+    if len(first) <= FIRST_MAX:
+        return first if first.endswith((".", "!", "?")) else first + "."
     return f"{label(t)}: the detail is in the full report."
 
 
@@ -184,4 +241,6 @@ def short_name(text: str) -> str:
         return "size hold after the drift alarm"
     if t.startswith((CARRIER_BAD, CARRIER_OLD)):
         return "an earlier undelivered text"
+    if _HELD.match(t) or _HELD_SAID.match(t):
+        return "model books holding without a decision"
     return label(t)

@@ -1357,7 +1357,11 @@ refused because its beta was unknown, because the book was switched off, or reco
 (`sgt.ops.needs`). The SHY price check and the ETF job that fails on it are one item; the drift line of the forward
 record says "alerts replayed (every-alert forward replay, not executed live trades)"; a carrier failure is
 reported once, closed when a later text is delivered, and otherwise carried as an earlier failure until one is.
-No line is cut inside a sentence.
+No line is cut inside a sentence. Found the same night by rendering the runner's real lines with the deployed code,
+and fixed (#281): when the text needed two parts anyway the lines had been worded for the smallest room (three
+model-book lines each reduced to "the detail is in the full report"). A text of two parts now keeps its fullest
+wording, a first sentence is kept whole, and model books holding without an applied decision for one reason are one
+item.
 
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
