@@ -1246,6 +1246,78 @@ older than the sample, #800 carries the price-test flag and was never counted, #
 now names it every night and gives the count without it (12 of 13 on 2026-12-07) as a diagnostic; that subset's
 average appears only when the review itself is read. The cohort was not reset and no historical row changed.
 
+### 2026-12-08 (Tue): the day's five alert trades in three records, the first short texts, and two open proposals
+Owner briefs of 2026-12-08 (afternoon and evening). Every trade was read, the winners with the same care as the
+losers. The three records are kept apart: none is a broker fill, and the last column is the one the books are judged on.
+
+| trade | live paper estimate (free feed) | settled rule replay (official bars) | execution model (official quotes, 1 s after the decision) |
+|---|---|---|---|
+| TWG short #819 | 3.13 to 2.775, +9.6% | 3.17 to 2.82, +9.3% (+$111) | 3.15 to 2.83, +9.7%; +8.5% with a 5 s delay. MODELED; thin, borrow conflict |
+| CIGL short #825 | 4.96 to 5.10, -4.6% | 5.165 to 4.845, +4.9% (+$59) | 4.97 to 5.10, -3.1%; +2.1% with a 5 s delay (the sign changes). MODELED; thin, borrow conflict |
+| JZ short #839 | 1.33 to 1.29, +1.8% | 1.35 to 1.31, +1.7% (+$21) | 1.32 to 1.33, -1.3%; the same with a 5 s delay. MODELED; borrow conflict |
+| MYSE short #840 | 1.55 to 1.355, +11.3% | 1.52 to 1.34, +10.6% (+$127) | 1.53 to 1.34, +11.9%; +11.3% with a 5 s delay. UNRESOLVED (short-sale price test in force); thin, borrow conflict |
+| JZ long #157 | 1.11 to 1.07 (stop), -4.3% | 1.11 to 1.07 (stop), -4.3% (-$16) | 1.13 to 1.07 (stop), -5.3%. MODELED; thin |
+
+All figures are after estimated costs. Texted that night: +$302 (shorts +$317, longs -$16, megacap long calls +$2). On
+the execution model two of the four shorts lost, the largest winner is unresolved, and all four carry the borrow
+conflict (the IBKR public list showed the shares, Alpaca marked the stock not shortable), so none of them enters the
+registered review's "no exclusion flag" count. One day describes nothing about the rule; it is recorded, not read.
+
+**CIGL: three records, three answers, and none of them is wrong by its own definition.** The live exit at 11:15:24
+ET was priced from our feed's last round-lot print (10:15:52 ET, $5.10, 3,571 seconds old). That complies with the
+rule of 2026-11-06: a print older than 90 seconds is refused only after a 10% move in the five minutes before it on
+our feed; without one it is a thin stock on one exchange and the print is used; no age limit applies at an exit.
+The official tape traded in 60 of the 61 minutes. The 11:14 bar closed at 4.845, which is the replay's cover; the
+11:15 bar opened at 5.0999 and fell back to 4.85 inside the minute; the official offer one second after the
+decision was 5.10, which is the model's cover; five seconds later the model reads +2.1%. So the old print
+happened to sit at the offer of that second, and the result of this trade is decided by which second is
+assumed. Classification: known limitation of the free feed (one exchange), plus a text defect, fixed below.
+Lesson: when the three records disagree in sign, say so and quote the delay sensitivity; never call the settled
+figure "the" result. No rule follows from one trade.
+
+**JZ long: no enforcement defect; the plan was priced from a price that was not on offer.** Booked at the break
+candle's close, 1.11, stop 1.07, target 1.19: planned risk 3.6%, planned reward 7.2%, two to one. The official
+quote read 2.5 seconds before the booking was 1.11 bid for 1,400 shares, 1.13 offered for 700 (our own exchange
+showed 100 at 1.13); the order was about 335 shares ($372), so the offer covered it. Bought at the offer the same
+stop and target give risk 5.3% and reward 5.3%, one to one. The size rule (2.679% of the $500 test size at risk,
+measured from the reference) put on $372; measured from the offer it would be $252, about 223 shares. The cost
+the cost cap reads is the modelled 0.7% (cap 1%); the quoted width was 1.8%. The specification (owner 2026-11-20
+and 2026-11-25) books at the candle's close and records the quote beside it: "Nothing here decides anything."
+Nothing requires re-pricing or re-validation after the signal, and every existing check ran as written. The stop
+was crossed on the official tape at 11:32 and booked at 11:48 by the tape check; the model sold at the quote at
+11:32:22. Of the six longs with an offer on record the offer-priced reward-to-risk was 1.0 to 4.5 (JZ lowest);
+two offered fewer shares than the order on our exchange; six trades say nothing about outcomes.
+
+**The texts (first night of the short form).** (1) Twilio accepting a text is not delivery: part 7 of 8 of the
+12-07 report was refused by the carrier (error 30007) and nothing reported it. Since #278 the nightly report and
+the midnight text name every text the carrier did not deliver, and every text half an hour old with no receipt;
+a status list that cannot be read is said. Tonight's short report (1,432 characters, one message) was delivered.
+(2) A short text that cannot be built now falls back to a compact stand-in, is recorded, and is listed the next
+night; before, the long card went out and only the job log knew. Every historical trade row was run through the
+new builders on the runner: 812 texts, no fault, none over one part (stand-in sizes and link; not the live call
+path). (3) An exit priced from a print five minutes old or older now leads with "closed on a STALE price" and
+claims no price move. (4) Not built: a warning for "fewer shares listed than the order". The borrow rule of
+2026-11-16 already refuses that case; on the eight shorts of 12-07 and 12-08 the list was 11 to 23 minutes old
+and showed 2.2 to 690 times the shares needed. A list is not a locate and approves nothing.
+
+**JZ short #839 was taken on the stock's second tested alert of the day.** The first (#829, 10:53 ET, inside the
+hours and the price band) was refused because no shares were listed; the list showed 2,000 at 14:23 and the 14:41
+alert was shorted. The registered test holds the first event of a stock-day only, so it never held this trade.
+Of the 55 shorts taken so far, 15 followed an earlier filtered alert of the same stock that day: four followed a
+qualifying news event and are marked since 2026-12-07; ten followed only alerts outside the hours or the price
+band, which the test does not count as events (one of the ten also followed a news alert that is not marked as
+qualifying); #839 is the one that followed an event refused for borrow. It carries the borrow-conflict flag and
+is not in the review's count either way.
+
+**Two proposals, both waiting for the owner, neither applied.** (A) Long entries: record beside each booking the
+risk, reward and size measured from the official offer, and read once, at the registered long review, whether
+the execution-model result differs between longs whose offer-priced reward-to-risk was at least 1.5 and the
+rest. No gate before that read; the booking, its reference, stop, target and size stay as registered. (B)
+First event: a first tested alert refused for borrow holds the stock's slot for the day, as a qualifying news
+alert does since 2026-12-07; the later alert is recorded and not shorted, and #839 is marked without changing
+its membership (an alert recorded-only for its entry minute is the same case in principle; none so far). Deterministic, decided before the trade, and not chosen by
+outcome (#839 was a small winner on two records and a small loser on the third).
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

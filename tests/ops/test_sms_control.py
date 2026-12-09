@@ -392,7 +392,7 @@ def test_the_nightly_text_names_a_text_the_carrier_did_not_deliver_and_a_status_
     monkeypatch.setattr(sc, "paper_get", lambda *a, **k: (_ for _ in ()).throw(sc.httpx.ConnectError("offline")))
     assert sc.cmd_digest(db) == 0
     (text,) = sent.sent
-    assert "texts NOT delivered by the carrier since Mon 20:40 ET: 1 of 1 sent" in text
+    assert "texts NOT delivered by the carrier: 1 of 1 sent since Mon 20:40 ET" in text
     assert "(carrier error 30007)" in text and "Nothing needs you" not in text
     Told.rows = None                                                       # the list could not be read: said, not "fine"
     sent.sent.clear()

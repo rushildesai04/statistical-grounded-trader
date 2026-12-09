@@ -23,8 +23,11 @@ ROWS = [row("Tue, 08 Dec 2026 01:50:05 +0000", "delivered", "(1/8) [SGT] report"
 
 def test_an_undelivered_text_is_named_with_its_time_and_carrier_error_and_nothing_private():
     line = delivery.line(lambda since: ROWS, SINCE)
-    assert line == ("texts NOT delivered by the carrier since Mon 20:30 ET: 1 of 2 sent: Mon 20:50 \"(7/8) fade exec: 51 trades  more…\" "
-                    "(carrier error 30007). Their content is on the site's report page")
+    assert line == ("texts NOT delivered by the carrier: 1 of 2 sent since Mon 20:30 ET. Which: Mon 20:50 \"(7/8) fade exec: 51 trades  more…\" "
+                    "(carrier error 30007). The trades and the latest full report are on the site")
+    # the short nightly text may cut a line to 80 characters: the count and the time survive the cut (12-08: they did not)
+    assert day_brief._cut(line, 80) == ("texts NOT delivered by the carrier: 1 of 2 sent since Mon 20:30 ET. "
+                                        "(more in the full report)")
     assert "555" not in line and "secret" not in line and "SMx" not in line
     assert day_brief.ALWAYS.search(line)                                   # texted in full every night while it stands
     assert day_brief.ALWAYS.search("texts NOT delivered today: 1 fade text (send failed)")
@@ -50,12 +53,12 @@ def test_a_text_with_no_receipt_is_named_as_unknown_once_it_is_old_enough_and_ne
             row("Tue, 08 Dec 2026 04:59:00 +0000", "queued", "just sent")]
     now = datetime(2026, 12, 8, 5, 5, tzinfo=timezone.utc)
     line = delivery.line(lambda since: rows, SINCE, now)
-    assert line == ("texts with NO delivery receipt from the carrier since Mon 20:30 ET: 1 of 3 sent: Mon 20:50 "
-                    "\"[SGT] nightly…\" (status sent). Whether they arrived is not known")
+    assert line == ("texts with NO delivery receipt from the carrier: 1 of 3 sent since Mon 20:30 ET; whether they "
+                    "arrived is not known. Which: Mon 20:50 \"[SGT] nightly…\" (status sent)")
     assert "NOT delivered" not in line and "secret" not in line
     assert delivery.line(lambda since: rows, SINCE, datetime(2026, 12, 8, 2, 0, tzinfo=timezone.utc)) is None   # in flight
     both = delivery.line(lambda since: ROWS + rows[1:2], SINCE, now)
-    assert both.startswith("texts NOT delivered by the carrier") and "; texts with NO delivery receipt" in both
+    assert both.startswith("texts NOT delivered by the carrier") and ". texts with NO delivery receipt" in both
     assert delivery.unconfirmed(None, SINCE, now) == [] and delivery.unconfirmed("x", SINCE, now) == []
 
 

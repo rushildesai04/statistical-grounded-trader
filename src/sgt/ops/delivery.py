@@ -104,12 +104,14 @@ def line(statuses: Callable[[datetime], object], since: datetime, now: datetime 
     when = f"{since.astimezone(ET):%a %H:%M} ET"
     out = []
     if bad:
-        out.append(f"texts NOT delivered by the carrier since {when}: {len(bad)} of {seen} sent: "
+        # 2026-12-08 (first real nightly text): the count comes first and ends a sentence, so the short text can cut
+        # the line there and still say how many and since when (it had cut it mid-quote)
+        out.append(f"texts NOT delivered by the carrier: {len(bad)} of {seen} sent since {when}. Which: "
                    + _list(bad, lambda b: f" (carrier error {b['code']})" if b["code"] else "")
-                   + ". Their content is on the site's report page")
+                   + ". The trades and the latest full report are on the site")
     if wait:
-        out.append(f"texts with NO delivery receipt from the carrier since {when}: {len(wait)} of {seen} sent: "
-                   + _list(wait, lambda b: f" (status {b['status']})") + ". Whether they arrived is not known")
+        out.append(f"texts with NO delivery receipt from the carrier: {len(wait)} of {seen} sent since {when}; whether "
+                   "they arrived is not known. Which: " + _list(wait, lambda b: f" (status {b['status']})"))
     if cut:
         out.append(f"the text status list was cut at {ROWS_MAX} messages: older texts since {when} were not checked")
-    return "; ".join(out) or None
+    return ". ".join(out) or None
