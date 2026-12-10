@@ -1397,6 +1397,58 @@ membership compared with the version before (BNAI #164 is the first); no member 
 **Lesson for the process.** A list of "what this version does not do" is where an error and an undecided constant
 were filed as if they were choices. Each such item is now either fixed, or written as a decision with its options.
 
+### 2026-12-09 (Wed), after the close: no short was entered; the funnel, one long kept out by a one-exchange quote, one count corrected
+
+Asked the same night: was anything disabled? Cutoff 23:17 ET. Nothing was: both books on (`fade_off` 0, `long_off`
+0), sizing 25% (drift guard, unchanged), listener up all session (no error line, no restart until the 16:18 deploy),
+every scheduled job ran, the model books decided at 15:50. The session ran on v146; the day's three merges started
+at 16:18, after the close, and explain nothing in it.
+
+| | 12-02 | 12-03 | 12-04 | 12-07 | 12-08 | **12-09** |
+|---|---|---|---|---|---|---|
+| alerts (in the entry hours) | 72 (35) | 73 (41) | 56 (34) | 55 (31) | 66 (42) | **80 (49)** |
+| stocks alerted in the entry hours | 9 | 8 | 10 | 8 | 13 | **10** |
+| stopped by a gate | 5 | 5 | 5 | 3 | 9 | **9** |
+| reached the entry step | 4 | 3 | 5 | 5 | 4 | **1** |
+| shorts entered | 3 | 1 | 1 | 4 | 4 | **0** |
+| long watches / opened | 8 / 0 | 7 / 0 | 9 / 1 | 8 / 0 | 8 / 1 | **9 / 1** |
+
+(Stock-days by the furthest any alert got, with the correction below applied to all six sessions; it moves only
+FAMI.) The ten stocks of 12-09: company news 4 (CODX, NUS, HUBC, XHG); under $1 four (JTAI, FFAI, DTSS, which
+reached $1.04 at 10:43 and had no shares listed, and FAMI, no free-feed print in five minutes, official entry bar
+$0.65, no shares listed: not shortable on any feed); beta 3.05 one (BNAI); and one at the entry step, GMM: the free
+feed's only print in its registered minute 09:39 was an 82-share odd lot, which does not move its last trade; first
+round lot 09:40:03; the official tape had 395 trades in that minute. That is the limitation written down on 11-25,
+and the day's one missed eligible entry.
+
+Each recent change against the same inputs, old rule and current, no result read:
+
+- First-event rule (12-07): XHG. NEWS alert 12:05:21 qualified and holds the slot; the alert of 12:07:28 and eight
+  later ones were recorded, not shorted. Before 12-07 the 12:07 alert would have gone on: no company news in the
+  news feed at 12:08:04 (control: HUBC at 09:44 returns its headline, as recorded), official entry price $5.70,
+  70,000 shares listed, a free-feed round lot at 12:08:33 inside its minute. Its beta was never computed (the alert
+  was held before that step), so "would have been shorted" holds only if beta was under 3. An authorized change, and
+  the registration's own definition of the event.
+- Offer rule for longs (12-09): BNAI #164, not opened because the one exchange we read showed an offer of $19.04
+  against a target of $18.17; the consolidated quote at that instant was 16.60 x 16.66, inside the setup. Before
+  12-09 it would have been opened at $16.87. NUS #163: the same offer ($5.20) on both. An authorized rule meeting a
+  data limit; `long_offer_entry_corrections_2026-12-09.md` section 2.5, decision D6.
+- Borrow-held slot (12-09): DTSS #869 qualified and was refused for borrow at 10:44; no DTSS alert came afterwards
+  inside the hours. No effect on the day.
+- 60 s quote limit, slot hold for unknown beta or book off: merged that day, not running in the session.
+
+The one trade, NUS long #163, three records kept apart: live paper estimate -1.7% (-$9; offer $5.20, 6 s old, 300
+shares shown for 96; stop $5.15 seen on a free-feed print at 09:53:02; charged the modeled round trip because it was
+booked before the cost correction ran: on the corrected basis -1.35%); settled rule replay -1.83% (entry $5.205 on
+the official 09:49 bar, stop in the 09:53 bar); execution model: bought at the official offer $5.20 (300 shown, 98
+wanted), sold $5.15, gross -0.96%.
+
+Corrected: the nightly entry-coverage line counted FAMI (and DCX, 11-27) as "eligibility missed", because the
+would-have replay prices every alert as if no gate had stopped it, the price band included. A print-skip whose
+official entry bar was outside $1-50 is the price gate (`coverage.classify`); 2 of the 11 "missed" of the last ten
+sessions move. Built: the nightly record of the consolidated quote at each offer-priced booking
+(`offer_official`). Not changed: any gate, any entry rule, any registered sample.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

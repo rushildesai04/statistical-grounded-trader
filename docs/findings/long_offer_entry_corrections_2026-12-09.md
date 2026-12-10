@@ -150,10 +150,16 @@ A quote prices a long when ALL of these hold. Each failure is "unpriceable" with
 | 7 | price movement between the signal and the read | not bounded by a new number. The offer must lie above the stop and below the target (at or under the stop = invalidated, at or above the target = expired); risk and reward are measured from the offer and recorded; the offer's distance from the signal is on the row | the stop and the target are the setup's own limits. A separate bound on the distance would be the minimum reward-to-risk threshold the owner declined on 12-09 |
 | 8 | price movement between the read and the booking | none possible in the record: the row's entry is the offer that was read, written in the same pass; the row's booking time is the time of the read | what moves after the read is a real order's latency. The nightly execution model prices that separately on official quotes at 1 s latency |
 
-Considered and NOT proposed: a limit on the bid-to-offer width. BNAI's quote was 28.9% wide, and it looked like the
-case for one. It is not: the existing check already kept BNAI out (the offer was above the target), and a width
-limit of 10% would also have refused a quote like SPWR's, whose offer was BELOW the signal price and perfectly
-usable; only its bid was far away. Width judges the bid; the long buys at the offer.
+Considered and NOT proposed: a limit on the bid-to-offer width. A width limit of 10% would also have refused a
+quote like SPWR's, whose offer was BELOW the signal price and perfectly usable; only its bid was far away. Width
+judges the bid; the long buys at the offer.
+
+Correction, 2026-12-10: this paragraph first said "the existing check already kept BNAI out (the offer was above the
+target)", as if the check had protected the book from a bad entry. That was written without the full market's quote.
+Read afterwards, the consolidated quote at BNAI's booking was 16.60 x 16.66; the 19.04 was one exchange's offer, not
+the market's. The check did not keep a bad entry out: a one-exchange quote kept a setup out (section 2.5). The
+reason for not proposing a width limit stands (it would not have opened BNAI either: nothing but the candle close
+was left to book at, and the owner's rule is "do not substitute the old candle close").
 
 Effect on the eight recorded quotes: the proposal accepts and refuses exactly what v1 does. So do the alternatives
 below. The choice between them cannot be made from the data in hand, and must not be made from returns.
@@ -169,6 +175,34 @@ Alternatives for criterion 4, the only one where a real choice exists:
 How the accepted rule is reviewed, fixed now: after 30 offer-check decisions (priced or refused) the report states
 the distribution of quote ages and how many decisions each of A, B and C would have refused. Quote counts only. A
 long's return is never an input, and the number is not moved between that review and the next.
+
+### 2.5 The one exchange's offer against the full market's (added 2026-12-10)
+
+The offer the live book prices from is one exchange's (IEX). Section 2.2 said what its age can never show: "whether
+the wider market has moved away from a quote one thin exchange left standing". The first two decisions of the offer
+check, set beside the consolidated quote of the same instant (official quotes, free once 15 minutes old;
+`.claude/work/tools/day30c.py`, read-only, no result read):
+
+| Long | Booked (ET) | The exchange we read | Consolidated quote, same instant | Setup (stop / target) | What the check did |
+|---|---|---|---|---|---|
+| NUS #163 | 09:49:07 | 5.19 x 5.20 (500 x 300) | 5.19 x 5.20 (600 x 300) | 5.15 / 5.345 | priced at 5.20, opened. Same offer on both |
+| BNAI #164 | 10:51:03 | 14.24 x 19.04 (100 x 100) | 16.60 x 16.66 (300 x 200) | 16.22 / 18.17 | recorded, not opened: "the offer at the booking ($19.04) was at or above the target". The market's offer was inside the setup, 12.5% under the one we read |
+
+Two decisions describe the mechanism; they are not a rate. What they show: on a stock where the one exchange's book
+is thin, "the offer we can see" can be far from the offer a routed order would meet, and the check then records a
+setup the rule before 2026-12-09 would have opened at its signal price ($16.87). The book cannot know this while it
+decides: the consolidated quote is not on the free feed.
+
+What was built (`sgt.fast.offer_official`, `offer-official-v1`; a measurement, no rule): every night, for each long
+row with a pricing record, the consolidated quote that stood at the booking (the last one stamped in the 60 s before
+it; an older one is "no standing quote", never used as current) is written once beside the pricing record
+(`long_trades.priced_official`) with where its offer lay against the setup's own stop and target. The nightly "long
+entry check" line then says, of the setups the offer check recorded, how many the full market's offer would have
+left inside their stop and target. It opens nothing, changes no class, no sample and no total, and reads no result.
+It does not say a real order would have filled.
+
+What it is for: the size of what the one-exchange quote costs the long book, in counts, for the decision on
+full-market data (section 7, D6).
 
 ## 3. Date-based warnings that were false before the close
 
@@ -325,6 +359,12 @@ skip holds the slot). Nothing was broadened: these are decisions D3 and D4.
 | D3 | a first event refused for unknown beta or because the book is off (5.2) | A: leave it; report the count nightly. B: hold the slot, on the same principle as borrow | B is the consistent reading of "qualification apart from permission"; A costs nothing today (0 cases). Recommended: B |
 | D4 | a session-closed or no-print skip holds the slot although it is not an event (5.2) | A: leave it (fewer trades than the tested population, never one outside it). B: release the slot to match the builder (more trades) | A |
 | D5 | which figure is the long book's headline (1.4) | A: the rule replay from the signal price on official candles, as now, with the offer-priced estimate named beside it. B: the offer-priced live estimate | A: the replay is reproducible from official data; a one-exchange quote read once is not |
+
+Added 2026-12-10 (after BNAI, section 2.5):
+
+| # | Question | Choices | Recommended |
+|---|---|---|---|
+| D6 | the offer rule prices from one exchange's quote, which on a thin book is not the market's offer | A: keep the rule as decided; the setup stays recorded, and the nightly line now counts how many the full market's offer would have left inside the setup. B: real-time full-market quotes for the booking (the cause; needs the vendor's answer on the plan, then a spending decision). C: when the one exchange's offer is outside the setup, book at the signal price as before 12-09 (reverses "do not substitute the old candle close" and needs a new number for "outside") | A now, and B as the data-access milestone. Not C |
 
 ### 7.1 Decided by the owner (2026-12-09, afternoon)
 

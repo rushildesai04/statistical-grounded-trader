@@ -1184,6 +1184,18 @@ def cmd_settle() -> int:
         print("long book settle: " + (", ".join(lb) or "nothing due"))
     except Exception:  # noqa: BLE001 - review F-3: its own label; never blocks the fade's settlement
         log.exception("long book settle failed")
+    try:                                         # 2026-12-10: the consolidated quote at each offer-priced booking
+        from sgt.fast import offer_official     # (a measurement of the one-exchange quote; changes nothing else)
+        from sgt.intraday.quotes import AlpacaQuotes
+
+        oq = AlpacaQuotes(feed="sip", max_pages=3)
+        try:
+            oo = offer_official.run(db, oq.fetch_quotes)
+        finally:
+            oq.close()
+        print("full-market quote at long bookings: " + (", ".join(oo) or "nothing due"))
+    except Exception:  # noqa: BLE001 - a measurement; never blocks the rest of the settlement
+        log.exception("full-market quote at long bookings failed")
     try:                                         # owner 2026-11-18: a texted long is never cut; its official result
         from sgt.fast import text_order         # is the order a real account would have sent at the text
 

@@ -206,6 +206,10 @@ COLUMNS = {
         # estimate follows, written when the long is booked (``est_costs.OFFER_RULE`` on a long priced from the
         # offer under that correction). NULL = the modeled round trip, as on every row booked before it.
         "cost_rule": "TEXT",
+        # 2026-12-10 (BNAI 12-09: the one exchange we read showed an offer of 19.04 while the consolidated offer was
+        # 16.66): the consolidated quote that stood at the booking, read after the session and written once beside
+        # the pricing record (JSON; ``sgt.fast.offer_official``). A measurement of the feed: it changes nothing else.
+        "priced_official": "TEXT",
         # 2026-11-25 (BNAI: booked 8.255, the break candle's close, 13.6 s after it closed, while the offer was
         # 8.39): what the booked price IS (JSON: its basis, the time it refers to, how old it was when booked, and
         # the free feed's last trade at that moment when it could be read). A label on the live estimate; the
