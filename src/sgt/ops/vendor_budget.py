@@ -293,12 +293,24 @@ _shared: Budget | None = None
 _shared_mu = threading.Lock()
 
 
+def ledger_path(env=None, cwd_root: Path = ROOT) -> Path | None:
+    """Where the host's ledger is. The runner's data folder (``SGT_HOME``, set in the image for every process, a
+    shell included) comes FIRST, so a check started from another working directory still shares the one ledger
+    (found 2026-12-10: a diagnostic run from /app would have counted alone). Then ``reports/ops`` under the working
+    directory. None where neither exists (a laptop, the test suite): counts are then kept in this process only."""
+    home = str((os.environ if env is None else env).get("SGT_HOME") or "").strip()
+    for root in ([Path(home) / "reports" / "ops"] if home else []) + [cwd_root]:
+        if root.is_dir():
+            return root / NAME
+    return None
+
+
 def shared() -> Budget:
-    """This process's handle on the host's ledger (in-process counts where ``reports/ops`` does not exist)."""
+    """This process's handle on the host's ledger (``ledger_path``)."""
     global _shared
     with _shared_mu:
         if _shared is None:
-            _shared = Budget(ROOT / NAME if ROOT.is_dir() else None)
+            _shared = Budget(ledger_path())
         return _shared
 
 

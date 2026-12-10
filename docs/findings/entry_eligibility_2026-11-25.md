@@ -163,10 +163,11 @@ What is and is not claimed after this:
   agree on the two codes involved (`O`, `I`), and the evaluator now compares candles by the rule they are built by.
 - Not claimed: "bar construction is verified in general". The evidence is 205 candles of one morning on five stocks,
   one of them on tape A. A code that did not occur there (the first-trade-of-the-day codes, `T` in the pre-market,
-  corrections after the candle was sent) has been read in the documents and not observed. Not re-run after the
-  change: the full 205 under the new reading (the three stocks re-read gave 176 candles and this one mismatch; a
-  re-run is one command, `python scripts/feed_trial_eval.py candles --day 2026-12-09 --symbols NUS,GMM,XHG,CODX,HUBC`,
-  outside 09:25 to 16:10 ET).
+  corrections after the candle was sent) has been read in the documents and not observed.
+- Re-run on the deployed code, 2026-12-10 16:14 ET (the same five stocks and hour; this time no read failed, so
+  271 candles instead of 205): equal under the vendor's table on open, high, low and close in **271, 271, 271 and
+  271**; under the frozen one-list reading 270, 271, 270 and 271; equal to every print 118, 207, 210 and 138; no
+  minute with prints and no candle. Still one morning on five stocks.
 - Not changed: the frozen list itself. The registered execution model reads its trades through it, so in that model
   an opening or closing auction print cannot touch a stop and an average-price print on tape A (`B`) can. It was
   already recorded on 2026-11-30 that the list reads every letter the same way on every tape

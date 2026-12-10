@@ -260,6 +260,7 @@ refusal (HTTP 429) jobs are held until the vendor's reset time and diagnostics f
 is not retried: its next pass is the retry, and two failed passes are a feed outage (section above).
 
 - See it: `python /app/scripts/vendor_budget.py` (limit, last 60 s by class, today's peak minute, held and refused).
+  The ledger is found through `SGT_HOME` (the data folder), so a command started from any directory shares it.
 - A check by hand on the runner must use `vendor_budget.client("diagnostic", ...)` (or `fade_live.data_client(
   vendor_budget.DIAGNOSTIC)`), never a bare `httpx` client: a bare client is not held and can cost the books a look.
 - The nightly report carries a "vendor requests" line only on a day something was refused or held back.
