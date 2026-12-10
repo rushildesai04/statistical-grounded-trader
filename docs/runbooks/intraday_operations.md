@@ -213,6 +213,28 @@ Removing it is the owner's decision to put the recorder back on, and takes effec
 recorder off by hand: `fly ssh console -a sgt-runner -C "touch /data/sgt/reports/feed_shadow/OFF"` (no restart;
 nothing else is touched).
 
+## When the live market-data feed fails (2026-12-10, `feed-failure-v1`)
+
+What the books do by themselves (`sgt.fast.feed_health`): after two passes in a row whose live requests all failed,
+no paper trade is opened, each open paper position is marked UNMONITORED (no exit check, nothing closed or priced),
+and one text goes out ("Live market data unavailable ..."). No other feed is read. When two probes in a row answer,
+the books resume and a second text says which positions were unmonitored and for how long; their exit texts and the
+nightly "feed" line say the estimates are uncertain.
+
+| You see | It means | Do |
+|---|---|---|
+| "Live market data unavailable: the feed stopped answering (HTTP 429 / 5xx / no answer)" | the vendor is not serving the configured feed | nothing: recovery is automatic and texted. If it lasts, check the vendor's status page |
+| "... the configured feed may not be read (the setting is refused)" | `SGT_LIVE_FEED` asks for the consolidated feed before the switch is authorized, or is not a feed | remove the variable where it was set (the runner's secrets or `deploy/fly/fly.toml`) and restart inside a deploy window with no alert trade open. Nothing recovers by itself |
+| nightly line "feed (feed-failure-v1): ... Positions unmonitored today" | the day's outage and the trades it touched | read those trades' settled figures, not their live estimates |
+
+State on the runner: flag `feed_state` (empty = answering), `feed_last_outage`, audit events `feed_down` / `feed_back`,
+`unmonitored` on the trade rows. The listener's log line at start: "live feed for the alert books: iex (iex-v0)", or
+"live feed REFUSED: ...".
+
+Trial evaluator (reads only): `python /app/scripts/feed_trial_eval.py report` (add `--rehearsal` to read every
+measure before the trial is complete; the output then says it is a rehearsal). It uses the listener's keys and sends
+one request a second. Run it outside 09:25 to 16:10 ET.
+
 ## The texts the owner receives (format of 2026-12-08)
 
 Owner, 2026-12-08: "I should understand each message in approximately ten seconds." Every text answers: what happened,

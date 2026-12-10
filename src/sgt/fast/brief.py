@@ -310,8 +310,13 @@ def _last_seen(late: dict) -> str:
 def exit_text(side: str, symbol: str, *, usd: float, pct: float, cost: float, entry: float, exit_px: float, why: str,
               stop: float | None = None, target: float | None = None, age_s: float | None = None,
               observed: bool | None = None, source: str = "a market print", late: dict | None = None,
-              day: str = "", link: str = "", carried: bool = False, final: str | None = None) -> str:
+              day: str = "", link: str = "", carried: bool = False, final: str | None = None,
+              blind_min: float | None = None) -> str:
     """One exit text for either book.
+
+    ``blind_min`` (2026-12-10, ``sgt.fast.feed_health``): minutes this position was UNMONITORED because the live feed
+    could not be read while it was open. Said in its own sentence: the estimate is uncertain, and nothing was
+    protecting the position meanwhile. None = it never was.
 
     ``final``: what tonight's figure IS, when it is not simply this estimate made final (2026-12-09: a long priced
     from the offer settles as the rule replay from the signal price, a different record). It replaces the last line.
@@ -350,6 +355,9 @@ def exit_text(side: str, symbol: str, *, usd: float, pct: float, cost: float, en
                      _why(side, why, stop, target)
                      + ("" if why == "stop" else f" The price went from {px(entry)} to {px(exit_px)}.")]
             lines += _estimate(side, entry, exit_px, why, stop, age_s, observed, source, carried)
+    if blind_min is not None:
+        lines.append(f"⚠️ Unmonitored for {'an unknown time' if blind_min == float('inf') else f'{blind_min:.0f} min'} "
+                     "while live market data was unavailable: no exit check ran then, so this estimate is uncertain.")
     if day:
         lines.append(day)
     lines.append(final or "Final figures come in tonight's report.")

@@ -109,6 +109,9 @@ def offer(read: Reader | None, symbol: str, now: datetime) -> dict:
         return {"why": str(q["why"])[:NOTE_MAX]}
     ask, bid, size = _price(q.get("ask")), _price(q.get("bid")), _size(q.get("ask_size"))
     seen = {"source": SOURCE, "ask": ask, "ask_size": size, "bid": bid, "bid_size": _size(q.get("bid_size"))}
+    # 2026-12-10 (feed provenance): the exchange code the vendor put on each side of this quote, when it gave one.
+    # It is what the answer itself says about its source; a label, never a criterion.
+    seen.update({k: str(q[k])[:4] for k in ("ask_exchange", "bid_exchange") if isinstance(q.get(k), str) and q[k]})
     try:
         at = pd.Timestamp(str(q.get("at")))
         if at.tzinfo is None or pd.isna(at):
@@ -128,7 +131,7 @@ def offer(read: Reader | None, symbol: str, now: datetime) -> dict:
     if size is None or size < 1:
         return {"why": "the offer shows no shares", **seen}
     return {"px": ask, "size": size, "at": seen["at"], "age_s": seen["age_s"], "bid": bid, "bid_size": seen["bid_size"],
-            "source": SOURCE}
+            "source": SOURCE, **{k: seen[k] for k in ("ask_exchange", "bid_exchange") if k in seen}}
 
 
 def venue(read: Reader | None, symbol: str, booked: float, now: datetime, shares: float | None = None) -> dict:

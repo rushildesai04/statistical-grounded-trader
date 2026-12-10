@@ -494,11 +494,11 @@ recorder's stock quote. Each would need its own decision; none is touched.
 
 | Item | Why it is not done by the setting alone | State |
 |---|---|---|
-| Trial evaluator: one report computing M1 to M11 from the capture's records | the capture (`feed_trial`) records; nothing yet reads its files into the measures of section 5 | not built. Next unit of work; must exist before the first trial session is read |
-| Row provenance (`live_feed` on every alert-book row) | section 6 | not built |
-| Entries fail closed with one alarm; open positions marked UNMONITORED when the feed fails | section 7 (owner 2026-11-27) | not built. Today a failed read already opens nothing (there is no price) and nothing else is read; the alarm and the marking are missing |
-| The nightly report states the live feed in one line; the pre-open check proves the entitlement each session | section 6 | the pre-open check already requests the configured feed; the nightly line is not built |
-| Rules whose constants were set on the one-exchange feed, re-decided one by one in the switch document | section 6 | listed below; none changed |
+| Trial evaluator: one report computing M1 to M11 from the capture's records | the capture (`feed_trial`) records; nothing read its files into the measures of section 5 | **built** 2026-12-10 (section 12.1) |
+| Row provenance (`live_feed` on every alert-book row) | section 6 | **built** 2026-12-10 (section 12.2) |
+| Entries fail closed with one alarm; open positions marked UNMONITORED when the feed fails | section 7 (owner 2026-11-27) | **built** 2026-12-10 (section 12.3), on the feed read today as well |
+| The nightly report states the live feed in one line; the pre-open check proves the entitlement each session | section 6 | **built** 2026-12-10: the nightly line (`feed_health.report_line`), and the pre-open check requests the configured feed |
+| Rules whose constants were set on the one-exchange feed, re-decided one by one in the switch document | section 6 | reviewed 2026-12-10 (section 12.5); none changed |
 
 Rules to re-decide in the switch document (each is the owner's decision, none is carried over or changed silently):
 
@@ -523,4 +523,108 @@ Rules to re-decide in the switch document (each is the owner's decision, none is
 | 4 | Create `reports/feed_trial/ON` | on the owner's word | ready; the capture then runs each session from 09:25 ET |
 | 5 | Ten to twenty sessions, one report against the fixed criteria | bot | capture ready; evaluator not built (11.4) |
 | 6 | Switch: its own document, the owner's authorization, `SWITCH_AUTHORIZED`, `SGT_LIVE_FEED=sip` | owner decides | readers ready; items of 11.4 first |
+
+## 12. Second amendment of 2026-12-10: the engineering that does not need the account, finished
+
+Owner 2026-12-10: "Finish the remaining consolidated-data engineering now. Do not leave it behind an account-access
+blocker." The trial capture stays inactive (no ON file); nothing is bought; no reader is switched.
+
+### 12.1 The trial evaluator (`sgt.fast.feed_trial_eval`, `feed-trial-eval-v1`)
+
+`python scripts/feed_trial_eval.py report` reads the capture's files and prints each measure with a status. The
+criteria of section 5 and of the amendment's M11 are constants in the module, pinned by a test; no parameter moves
+one, and none is derived from the records being read.
+
+| The owner's point | How it is handled |
+|---|---|
+| Missing observations | counted per measure and named: a minute nobody watched, a look whose request failed, an official record that could not be read. A measure whose input was not supplied is "not computable", with the input named. Never a pass, never a zero |
+| Insufficient samples | a per-alert measure with no failure in n events bounds the failure rate at about 3 / n; it is "not demonstrated" while that bound is above what its criterion allows (M5, M6 need 60 clean events to demonstrate 95%). The criterion's number is never moved to fit the sample |
+| Partial sessions | started after the open, not run to the close, restarted, not entitled, unreadable lines: each listed with its reason and not counted toward the ten full sessions. Before ten full sessions only M9 and M10 are read; under 40 alerts the trial extends one session at a time to 20 |
+| Revisions | the vendor recalculates a minute's candle after first sending it. M2 times the first look that held the candle; M4 compares its last version and counts every candle whose values changed between looks |
+
+What is honest about its limits, stated before any data:
+
+- M2's bound is 15 s and the capture looks every 15 s plus the time its requests take. A candle held at the first
+  look after its minute, when that look came 16 s after, is neither proved inside the bound nor outside it. Such
+  candles are "interval straddles" and the measure is "not decidable" unless enough are proved either way. The
+  number is not changed; if this is the outcome, the capture's cadence is the thing to discuss, in the report.
+- M5's free-feed side is the live book's own row (what the free feed gave it live): the capture stores full-tape
+  candles only. The full-tape side and the official side run the long book's own functions (`first_fill`).
+- M7 has no halt status: the capture records none. Its "no trade for 90 s" cases are counted as "halt status not
+  captured", not as stale data proved.
+- M9's forced invalid-feed test on the runner is a separate step, not yet run; the live path's alarm is tested in
+  the gate (12.3). M10 needs three inputs the capture does not hold (the plan's request limit, the book's pass
+  durations before and during, lock waits): without them it is "not computable" and says which.
+
+Tested: 23 tests on synthetic captures (`tests/fast/test_feed_trial_eval.py`). On delayed official data (runner,
+read-only, 2026-12-09, NUS, GMM, XHG, CODX, HUBC, 09:30 to 10:30 ET): of 205 finished candles, each with at least one
+print that is not price-setting, the open / high / low / close equal the first / highest / lowest / last
+price-setting print in 204 / 205 / 205 / 205, against 87 / 145 / 155 / 106 if every print counted. That is the rule
+M3 and M4 adjudicate with. (28 reads of that run were refused: an unpaced burst passed the free plan's 200 requests a
+minute. The evaluator's reader now sends one request a second, because it shares the listener's keys.)
+
+### 12.2 Feed provenance (`feed-provenance-v1`)
+
+| Where | What is written |
+|---|---|
+| every new alert row and every new long row (`feed`) | requested feed, its identifier (`iex-v0`), the version, the time |
+| a short's entry and exit (`entry_feed`, `exit_feed`) | the same, plus the exchange code and the time of the print that priced it |
+| a long's pricing record (`priced.feed`) and a stop seen on a print (`stop_seen.feed`) | the same, plus the exchange code of each side of the quote, or of the print |
+| every decision of the two alert books (`decisions.facts.live_feed`) | the identifier of the feed that could be read |
+
+The vendor's answer does not name its feed, so "actual source" is what the answer does say: the exchange code on the
+print or on each side of the quote. The requested feed is never restated as the actual one. Rows and decisions
+written before this version carry nothing: unknown, and not backfilled.
+
+### 12.3 Feed failure (`sgt.fast.feed_health`, `feed-failure-v1`)
+
+| | Behaviour |
+|---|---|
+| When the feed is "unavailable" | two passes of the book in a row whose live requests all failed (a refusal for entitlement or rate, a server error, no answer). A pass with one answered request is not a failed pass |
+| Entries | none is opened. An alert whose registered entry minute ends meanwhile is recorded "live feed unavailable at its entry: not entered (no other feed was read)"; one still inside its minute waits |
+| Open paper positions | each gets an UNMONITORED span (from, why). No exit check runs and none is simulated; nothing is closed or priced |
+| Notification | one text when it stops and one when it is back, through the failure texts' sender; at most four a day (the cap is logged, the nightly report says everything); an audit line; a flag the nightly report reads |
+| Recovery | explicit: one small request of the configured feed per pass, and two answered in a row. Then the spans are closed with how long the book was blind, the exit text of such a trade says "Unmonitored for N min ... this estimate is uncertain", and the nightly line lists them |
+| No fallback | no code path reads another feed. The probe asks the configured feed only |
+
+Unchanged and named: the official-tape stop check (16 minutes late, booked as a reconstructed result) still runs
+for a position that is unmonitored. It existed before, reads the official tape after the fact, and is not a
+fallback added for failures; whether it should run during blindness is decision F1 below.
+
+The two thresholds (two failed passes; two answered probes) are choices of this version, set from M9's wording
+("no run of failed looks longer than two passes without the alarm having fired"), not from any result. They are the
+owner's to approve or change (F4).
+
+### 12.4 Start-up isolation
+
+A refused setting (`SGT_LIVE_FEED=sip` before the switch is authorized, or a value that is not a feed) no longer
+stops the listener. It starts; the alert record, the channel recovery, the nightly jobs and the heartbeat run;
+entry readiness is failed (state "refused": no entry, no feed read, no probe, no other feed); open positions are
+marked unmonitored and the owner is texted once that the setting is refused and needs changing and a restart. With
+a refused setting every live reader returns its failure answer without sending a request (a test asserts that no
+request is sent).
+
+### 12.5 The eight feed-dependent rules, reviewed narrowly
+
+No rule was retuned and no experiment was run. "Definition holds" = only the data source changes.
+
+| # | Rule | What depends on the feed | Disposition |
+|---|---|---|---|
+| 1 | Short's stale print (90 s) and halt guard (10% in 5 min) | which prints exist | definition holds: "a last trade older than 90 s after a violent move is not a price" reads the same on the full tape, with fewer false "stale" cases. No decision needed |
+| 2 | Registered-minute rule (`live-entry-v2`) | whether "the tape did not trade in the minute" can be known | **decision F2.** The registration enters at the first official bar within five minutes; the live rule refuses a later print only because silence on one exchange proves nothing. On the full tape silence is knowable. Taking the registration's delayed first print would follow the specification more closely; it is still a change to live entries |
+| 3 | Long setups from candles; base-width cap 4% | the candles themselves | **decision F3.** The long book's tested record (base break) was replayed on FREE-feed candles, and the 4% cap was set for them. Full-tape candles are a different input to a tested rule. Under the standing decision (finish the long review, no long refinements) the recommendation is: the long book keeps its tested input until its review ends |
+| 4 | Long's offer check: quote age 60 s, displayed size | whose quote | definition holds (age and size mean the same). The 30-decision review of the age limit counts by feed version from the switch on; no decision needed |
+| 5 | Between-candle stop look; missing-candle rule | which prints and candles arrive | stop look: definition holds. Missing-candle rule: already the owner's decision after M3 (section 6); unchanged |
+| 6 | Official-tape stop check, 16 minutes late | nothing: it reads the official tape | definition holds and it keeps running as a cross-check. Removing it would change exits: not proposed |
+| 7 | Whether "latest trade" moves on odd lots | verified from the vendor's reference (2026-12-01 version): "a trade with condition I (odd lot) will never appear on this endpoint", on any feed | closed: definition holds |
+| 8 | Request budget | the plan's limit | closed: the vendor documents 200 requests a minute on the free plan and 10,000 on the paid one; the capture is bounded at 24 |
+
+### 12.6 Decisions that are the owner's (none blocks the trial)
+
+| # | Question | Choices | Recommended |
+|---|---|---|---|
+| F1 | While a position is unmonitored, may the late official-tape stop check still book its stop? | A: yes, as today, worded as a reconstructed result. B: no exit of any kind until the feed is back | A |
+| F2 | After a switch, may the short enter on the registration's delayed first print (no trade on the full tape in its minute, first trade within five minutes)? | A: no change until the trial's M11 is read. B: yes, from the switch | A |
+| F3 | After a switch, which candles does the long book read? | A: its tested input (free feed) until its registered review ends; the short and the quotes switch. B: full tape for everything | A |
+| F4 | The failure thresholds: two failed passes to stop, two answered probes to resume | A: approve as written. B: name other numbers | A |
 

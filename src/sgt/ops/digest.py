@@ -865,6 +865,11 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         ol = long_book.over_check_line(db)       # owner 2026-11-25: opened against recorded-only, never silent
         if ol:
             lines.append(ol)
+        from sgt.fast import feed_health, live_feed  # 2026-12-10: the live feed in one line, and what was unmonitored
+        feed_line = feed_health.report_line(db, day.isoformat())
+        lines.append(feed_line or f"feed: the alert books read {live_feed.requested()} "
+                                  f"({live_feed.stamp().get('id')}); no outage is on record today and no position "
+                                  "was unmonitored")
     except Exception:  # noqa: BLE001 - informational line
         lines.append("gates check: unavailable")
     try:                                         # audit 2026-11-21: the official record against the bot's own timing

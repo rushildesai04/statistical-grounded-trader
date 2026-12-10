@@ -1460,6 +1460,28 @@ prices and has no fee term); odd lots answered as a specification question (`ent
 section 7: the registered entry is a bar's open and a bar's open is never an odd lot; GMM is the data limit, not a
 rule defect).
 
+### 2026-12-10 (Thu): the consolidated-data engineering finished ahead of access
+
+Owner: "Finish the remaining consolidated-data engineering now. Do not leave it behind an account-access blocker."
+Built and deployed with the trial capture still inactive and nothing bought
+(`proposal_realtime_feed_shadow_2026-11-27.md`, section 12):
+
+- the trial evaluator (M1 to M11; missing observations, small samples, partial sessions and revised candles each
+  have their own status; the criteria are constants no parameter moves);
+- feed provenance on every new row, entry, exit and decision of the two alert books (earlier rows stay unknown);
+- feed-failure behaviour on the feed read today as well: two failed passes stop entries and mark open positions
+  unmonitored, one text, recovery only after two answered probes, no other feed read;
+- a refused feed setting no longer stops the listener: the alert record and the reconciliation keep running;
+- the eight feed-dependent rules reviewed: five keep their definitions, three need the owner's decision at a
+  switch (delayed first print on the full tape; which candles the long book reads; the late official stop check
+  during blindness);
+- bar construction from the tape's own specification: an odd lot updates volume and never the open, high, low or
+  last; a round lot is 100 shares only at $250 or less. On 205 official candles of 12-09 the price-setting prints
+  reproduce open / high / low / close in 204 / 205 / 205 / 205;
+- the execution model's figures are labelled "net of modeled spread and delay; excludes listed fees, impact, and
+  depth effects". Fees are small at these sizes (checked against the broker's schedule); depth is not: 14 of the 16
+  counted shorts assumed a fill larger than the quote showed.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

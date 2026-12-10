@@ -62,7 +62,7 @@ def test_a_gate_at_the_entry_is_recorded_with_what_it_read(db):
     fade.monitor(db, [].append, lambda s, **k: 4.0, now=T10 + timedelta(seconds=20), beta=lambda sym, at: 3.4)
     last = log(db)[-1]
     assert (last["state_from"], last["state_to"], last["reason"]) == ("pending", "filtered", fade.BETA_REASON)
-    assert json.loads(last["facts"]) == {"beta": 3.4}
+    assert json.loads(last["facts"]) == {"beta": 3.4, "live_feed": "iex-v0"}      # 2026-12-10: feed provenance
 
 
 def test_the_record_can_never_cost_a_trade(db):
@@ -109,7 +109,8 @@ def test_a_locked_database_costs_the_trading_loop_half_a_second_and_no_line(db, 
     assert count(db) == 0
     assert db.decide_replay() == 1 and db.spooled() == 0
     r = db.decisions("short", 7)[0]
-    assert (r["state_to"], r["reason"], json.loads(r["facts"])) == ("est_closed", "stop", {"est_exit": 4.9})
+    assert (r["state_to"], r["reason"], json.loads(r["facts"])) == ("est_closed", "stop", {"est_exit": 4.9,
+                                                                                        "live_feed": "iex-v0"})
     assert db.decide_replay() == 0 and count(db) == 1                # nothing left, nothing doubled
 
 

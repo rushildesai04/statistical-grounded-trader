@@ -24,7 +24,8 @@ from typing import Callable
 
 import pandas as pd
 
-from sgt.fast import brief, calc_v1, est_costs, fade, long_quote, long_shadow, news, offer_official
+from sgt.fast import brief, calc_v1, est_costs, fade, feed_health, live_feed, long_quote, long_shadow, news
+from sgt.fast import offer_official
 from sgt.fast import patterns as pt
 from sgt.fast.fade_texts import live_note, stop_lines
 from sgt.fast.fade import ET
@@ -336,6 +337,10 @@ def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: 
         q = long_quote.offer(read, symbol, now)
         out.update({k: q[k] for k in ("source", "px", "size", "ask", "ask_size", "bid", "bid_size", "at", "age_s")
                     if q.get(k) is not None})
+        # 2026-12-10 (owner: feed provenance): requested feed, its identifier and version, and the exchange code the
+        # vendor put on each side of the quote that priced (or refused) this long
+        out["feed"] = live_feed.stamp(now, ask_exchange=q.get("ask_exchange"), bid_exchange=q.get("bid_exchange"),
+                                      quote_at=q.get("at"))
         if q.get("why") or not _usable(q.get("px")):
             return {**out, "class": UNPRICEABLE,
                     "cause": f"no usable offer at the booking: {q.get('why') or 'no price in the quote'}"[:WHY_MAX]}
@@ -819,11 +824,11 @@ def _insert(db: OpsStore, row: dict, s: pt.Setup | None, t: pt.Trade | None, sta
         cur = c.execute(
             "INSERT OR IGNORE INTO long_trades(fade_id, symbol, session, kind, status, trigger, stop, target, weight, "
             "entry_ts, est_entry, est_last, created_at, rules, setup_info, reason, not_opened, priced, ref_entry, "
-            "cost_rule) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "cost_rule, feed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (row["id"], row["symbol"], row["session"], s.kind if s else None, status, s.trigger if s else None,
              stop, tgt, w, iso(t.entry_ts.to_pydatetime()) if t else None,
              est, est, iso(now), rules, seen, reason, why, record, float(t.entry) if at_offer else None,
-             priced.get("cost_rule") if at_offer else None))
+             priced.get("cost_rule") if at_offer else None, fade._feed_json(now)))
         done, rid = cur.rowcount == 1, cur.lastrowid
     if done:       # audit 2026-11-22: the decision record (what the book did with this alert, and on what facts)
         db.decide("long", rid, row["symbol"], None, status, reason, f"{RULE_VERSION}; rules {rules}", fade_id=row["id"],
@@ -944,7 +949,8 @@ def between_candles(r: dict, f: pd.DataFrame, entry_ts: pd.Timestamp, now: datet
         last_candle = iso(pd.Timestamp(f.ts.iloc[-1]).to_pydatetime()) if len(f) else None
         return (pt.Trade(r["kind"], "long", entry_ts, entry, printed, out, "stop", out / entry - 1),
                 {"version": STOP_LOOK_VERSION, "by": STOP_SEEN_BY, "print_px": float(px), "print_at": iso(printed.to_pydatetime()),
-                 "looked_at": iso(at_now.to_pydatetime()), "last_closed_candle": last_candle, "stop": stop})
+                 "looked_at": iso(at_now.to_pydatetime()), "last_closed_candle": last_candle, "stop": stop,
+                 "feed": live_feed.stamp(print_exchange=got.get("x") if isinstance(got.get("x"), str) else None)})
     except Exception:  # noqa: BLE001 - an extra look; whatever goes wrong, the candle path decides as before
         log.exception("between-candle stop look of long %s failed", r.get("id"))
         return None
@@ -1399,7 +1405,8 @@ def exit_brief(db: OpsStore, r: dict, t: pt.Trade, seen: dict | None = None, lat
         stop=float(r["stop"]) if r.get("stop") else None, target=float(r["target"]) if r.get("target") else None,
         observed=None, source="our live feed's candles", late=late,
         day=brief.day_words("longs", n_day, day_usd) if n_day else "", link=chartserver.link(),
-        final=OFFER_FINAL if r.get("ref_entry") is not None else None)
+        final=OFFER_FINAL if r.get("ref_entry") is not None else None,
+        blind_min=feed_health.blind_minutes(r.get("unmonitored")))
 
 
 def seen_text(db: OpsStore, symbol: str, s: pt.Setup, t: pt.Trade) -> str:

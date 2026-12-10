@@ -56,8 +56,13 @@ def test_trades_before_the_forward_sample_never_count_for_the_line_or_the_review
     t = eb.line(p)
     # 2026-11-24: the line names the last session it covers (the ledger is written after the summary that shows it)
     # owner 2026-12-09: the label for the unresolved broker approval, order feasibility and costs is on the line
-    assert t.startswith("executable baseline since 11-23, trades through 11-23 (a model, not fills; execution "
-                        "feasibility not established; a research ledger, not stop protection): ")
+    # owner 2026-12-10: what the model's figure holds and what it leaves out, in his words, on the same line
+    assert t.startswith("executable baseline since 11-23, trades through 11-23 (a model, not fills; net of modeled "
+                        "spread and delay (shorts also net of an assumed 0.5% locate); excludes listed fees, impact, "
+                        "and depth effects; a quote-based price is not proof of a fill; execution feasibility not "
+                        "established; a research ledger, not stop protection): ")
+    from sgt.fast.est_costs import LOCATE
+    assert f"{LOCATE:.1%}" in eb.COSTS                       # the label names the locate the model really takes off
     write(p, old + [row("short", 100, -0.10, -0.09), row("long", 7, 0.01, session="2026-11-25")])
     assert eb.line(p).startswith("executable baseline since 11-23, trades through 11-25 (")
     assert "shorts 1 of 50 with no exclusion flag: -10.0% a trade at real quotes (original record -9.0%)" in t
