@@ -87,9 +87,26 @@ its two prices (`exec_model.long`: its cost term is 0.0, so its "gross" and "net
 - included: the entry spread (it buys at the offer, 0.19% wide at that moment); one second from decision to order;
   the exit at the quote one second after the first official trade at or under the stop, never better than the stop.
   Here the bid was still at or above $5.15, so the sale is booked at the stop and no exit spread shows;
-- omitted: commission (the model assumes none); the sell-side regulatory fees (`[VERIFY]` current rates; of the
-  order of a few cents on a $505 sale); market impact and queue position; any fill worse than the top of book
-  (the 98 shares wanted were inside the 300 shown); a halt or a gap through the stop beyond what the quote shows.
+- omitted: commission (the model assumes none); listed fees; market impact and queue position; any fill worse than
+  the top of book (depth); a halt or a gap through the stop beyond what the quote shows.
+
+The label for such a figure, from 2026-12-10 (owner's wording; `exec_book.COSTS`, on the nightly line): "net of
+modeled spread and delay (shorts also net of an assumed 0.5% locate); excludes listed fees, impact, and depth
+effects; a quote-based price is not proof of a fill".
+
+Are the omitted costs material? Checked before calling any of them small (owner: "Verify whether omitted costs could
+materially affect any claimed readiness conclusion before calling them negligible"):
+
+| Omitted | Size, and its source | Material? |
+|---|---|---|
+| Listed fees | the broker's fee schedule as fetched: SEC fee $0.0000206 of the sale's value (the SEC's advisory: $20.60 per million from 2026-04-04), FINRA trading-activity fee passed through at $0 per share (FINRA's own schedule: $0.000166 per share sold, at most $8.30 a trade; its effective date was not confirmed on the page read), consolidated-audit-trail fee $0.000003 per share on both sides. NUS: between about 1 and 3 cents on a $505 sale, 0.002% to 0.005% | no, at these sizes and prices: under a hundredth of a percent against figures quoted to a tenth. Not zero on a sub-dollar stock in size: the per-share fees grow with the share count |
+| Depth | of the 16 shorts counted in the registered review through 12-08, 14 were "filled against a quote smaller than the order (assumed filled in full at that quote)" (the nightly line). NUS was inside the size shown (98 of 300) | **yes, and not measured.** The short figures assume fills the displayed size did not cover. The trial's M8 measures displayed size against the order; nothing prices the shortfall |
+| Impact, queue | no source: no order has been sent | unknown; cannot be called small |
+| Locate (shorts) | an assumed 0.5%, never quoted by a broker | unknown; an assumption, on the label |
+
+No readiness conclusion in these documents rests on the omitted costs being small: the short book is labelled
+"execution feasibility not established", and nothing here changes that. The fees are the only omitted item that can
+be called small, and only with the figures above.
 
 So the three figures differ by convention, not by arithmetic error: the texted estimate charges a modeled round
 trip on an entry already at the offer (the double count, corrected for rows booked after 16:18 ET on 12-09); the

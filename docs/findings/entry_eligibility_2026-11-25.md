@@ -101,8 +101,30 @@ test: the first official one-minute bar at or after alert + 10 s, at that bar's 
 
 And on the free feed: GMM's 09:39 minute, with one odd lot and nothing else, has no bar at all (the first bar is
 09:40); the same for GLXG's 12:59. In all three minutes every trade under 100 shares carried the odd-lot condition.
-Three minutes show the construction; they are not a survey, and the vendor's written specification of bar
-construction has not been read (`[VERIFY]`).
+Three minutes show the construction; they are examples, not a survey.
+
+**The authoritative sources, read 2026-12-10** (owner: "The three-minute observation supports those examples only.
+Check the vendor's documented trade-condition and odd-lot treatment, including instrument-specific lot definitions."):
+
+| Source | What it says |
+|---|---|
+| Consolidated Tape System, Multicast Output Binary Specification (2026-01-29), field "Sale Condition" | condition "I, Odd Lot Trade": consolidated LAST no, HIGH / LOW no, OPEN no; participant LAST no, HIGH / LOW no; VOLUME yes. Field "Round Lot Size": "can consist of 1, 10, 40 or 100 shares" |
+| The vendor's API reference, latest trade (version of 2026-12-01) | "Trades with any conditions that causes them to not update the bar price are excluded. For example a trade with condition I (odd lot) will never appear on this endpoint." |
+| The vendor's article on minute bars | odd lot is in its table of conditions excluded from a close price; open is the "price of first trade (by participant timestamp)"; "each field ... filters by different conditions"; the bar "is then recalculated after 30 seconds" |
+| SEC release 34-101070 (Rule 600(b)(93)) and press release 2024-137 | a round lot is 100 shares for a stock at $250.00 or less, 40 from $250.01 to $1,000, 10 from $1,000.01 to $10,000, 1 above; compliance from the first business day of November 2025 |
+
+Not read: the UTP plan's sale-condition matrix (the file fetched was its feed-services specification, which has no
+such matrix), and the vendor's FAQ entry "how are bars aggregated". The vendor's article does not list which
+conditions are excluded from a bar's OPEN, HIGH and LOW; the tape's own specification does (the row above), and the
+measurement agrees with it: on delayed official data for 2026-12-09 (five stocks, 09:30 to 10:30 ET) 205 finished
+candles matched the price-setting prints on open, high, low and close in 204, 205, 205 and 205, and matched "every
+print" in 87, 145, 155 and 106 (`scripts/feed_trial_eval.py candles`).
+
+What the lot definition means here: "odd lot" is not always "under 100 shares". For a stock above $250 a round lot is
+40, 10 or 1 share. The repository's `print_rules.ROUND_LOT = 100` and the size test in the sealed limit variant are
+right for stocks at $250 or less, which covers every stock the alert books may trade (the rule's own band is $1 to
+$50). The entry logic itself never tests a size: it reads the vendor's latest trade, which the vendor filters by
+condition. A book that traded stocks above $250 would have to read the tape's round-lot size, not assume 100.
 
 **The three things kept apart.**
 
@@ -123,6 +145,8 @@ follows from this.
 
 **Not proposed as a rule.** Entering on an odd-lot print would price a short at a trade that forms no bar and shows
 no 100-share liquidity: a different entry from the registered one, a strategy change needing its own evaluation.
+
+Owner 2026-12-10: "Do not add the optional odd-lot study." The paragraph below stays as written, not built.
 
 **Proposed measurement, separately versioned, not built (`odd-lot-activity-v1`).** For every short alert that
 reaches the entry step and is not entered for want of a print: whether the free feed showed an odd-lot trade inside
