@@ -224,7 +224,7 @@ nightly "feed" line say the estimates are uncertain.
 | You see | It means | Do |
 |---|---|---|
 | "Live market data unavailable: the feed stopped answering (HTTP 429 / 5xx / no answer)" | the vendor is not serving the configured feed | nothing: recovery is automatic and texted. If it lasts, check the vendor's status page |
-| "... the configured feed may not be read (the setting is refused)" | `SGT_LIVE_FEED` asks for the consolidated feed before the switch is authorized, or is not a feed | unset it (`fly secrets unset SGT_LIVE_FEED -a sgt-runner`, which restarts the machine) inside a deploy window. Nothing recovers by itself |
+| "... the configured feed may not be read (the setting is refused)" | `SGT_LIVE_FEED` asks for the consolidated feed before the switch is authorized, or is not a feed | remove the variable where it was set (the runner's secrets or `deploy/fly/fly.toml`) and restart inside a deploy window with no alert trade open. Nothing recovers by itself |
 | nightly line "feed (feed-failure-v1): ... Positions unmonitored today" | the day's outage and the trades it touched | read those trades' settled figures, not their live estimates |
 
 State on the runner: flag `feed_state` (empty = answering), `feed_last_outage`, audit events `feed_down` / `feed_back`,
