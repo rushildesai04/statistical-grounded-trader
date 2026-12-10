@@ -177,6 +177,8 @@ def test_a_span_left_open_by_an_earlier_process_is_closed_when_the_feed_is_seen_
     a = short(db, "AAA")
     fh.mark(db, T0, "unavailable: timeout")                  # the process then died
     r = Rig(db)                                              # a new process: state ok, one stale span
+    assert r.g.step(T0 + timedelta(minutes=1)) is False      # started, but no live request answered yet:
+    assert fh.blind_minutes(row(db, "fade_trades", a)["unmonitored"]) == float("inf")      # being up proves nothing
     assert r.good(T0 + timedelta(minutes=4)) is False
     assert fh.blind_minutes(row(db, "fade_trades", a)["unmonitored"]) == 4.0 and r.sent == []
 
@@ -297,3 +299,12 @@ def test_a_row_made_before_this_version_has_no_stamp_and_is_never_given_one(db):
     fh.mark(db, T0, "unavailable: x"), fh.close_spans(db, T0 + timedelta(minutes=1))
     got = row(db, "fade_trades", a)
     assert got["feed"] is None and got["entry_feed"] is None and got["exit_feed"] is None
+
+
+def test_a_process_that_starts_while_the_feed_is_still_away_keeps_the_span_open_and_goes_down_again(db):
+    a = short(db, "AAA")
+    fh.mark(db, T0, "unavailable: timeout")
+    r = Rig(db)
+    assert r.fail(T0 + timedelta(minutes=1)) is False and r.fail(T0 + timedelta(minutes=1, seconds=10)) is True
+    got = fh.spans(row(db, "fade_trades", a)["unmonitored"])
+    assert len(got) == 1 and got[0]["from"] == T0.isoformat() and got[0]["to"] is None      # one span, never closed

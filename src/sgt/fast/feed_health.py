@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable
 
 from sgt.ops.store import OpsStore, iso, utcnow
@@ -60,6 +60,7 @@ class Health:
         self._ok = self._bad = 0             # live requests since the last pass ended
         self._last_why = ""
         self._failed = self._good = 0        # consecutive failed passes / answered probes
+        self.answered = False                # has any live request of this process been answered yet
 
     def note(self, ok: bool, why: str = "") -> None:
         """One live request's outcome (called by ``watched``)."""
@@ -90,6 +91,8 @@ class Health:
                     return "down"
             elif ok:
                 self._failed = 0
+            if ok:
+                self.answered = True
             return None
 
     def probe_done(self, ok: bool, now: datetime) -> str | None:
@@ -100,7 +103,7 @@ class Health:
                 return None
             self._good = self._good + 1 if ok else 0
             if self._good >= RECOVER_PASSES:
-                self.state, self._failed = OK, 0
+                self.state, self._failed, self.answered = OK, 0, True
                 return "up"
             return None
 
@@ -210,7 +213,7 @@ class Guard:
         self.db, self.health, self.probe, self.send = db, health, probe, send
         self.skip_entries, self.heartbeat = skip_entries, heartbeat
         self._told = None                                 # the state the owner was last told about
-        self._stale = True                                # spans left open by an earlier process are closed once ok
+        self._stale = True                                # spans left open by an earlier process: closed on proof
 
     def _try(self, what: str, fn, *a):
         try:
@@ -234,7 +237,9 @@ class Guard:
         h = self.health
         turned = h.pass_done(now)
         if h.state == OK:
-            if self._stale or self._told is not None:
+            # a span left open by an earlier process is closed only once THIS process has had a live request
+            # answered: being started is not evidence that the feed is there
+            if (self._stale and h.answered) or self._told is not None:
                 back = self._try("closing spans", close_spans, self.db, now) or []
                 if self._told is not None:
                     self._try("flag", self.db.set_flag, FLAG, "")
@@ -292,8 +297,3 @@ def report_line(db: OpsStore, session: str) -> str | None:
             if state else "live market data answered at the last check")
     return (f"feed ({RULE.split()[0]}): {head}. Positions unmonitored today, estimates uncertain: "
             + (", ".join(blind) if blind else "none"))
-
-
-# kept for callers that want the span as a duration (tests, the exit texts)
-def as_timedelta(minutes: float | None) -> timedelta | None:
-    return None if minutes is None or minutes == float("inf") else timedelta(minutes=minutes)
