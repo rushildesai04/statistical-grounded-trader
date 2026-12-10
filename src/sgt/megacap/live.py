@@ -45,6 +45,7 @@ def alpaca_bars(symbols: list[str], timeframe: str, start: str, end: str | None,
     """Paginated Alpaca bars -> {symbol: frame(ts, open, high, low, close, volume)} (bounded, fail closed)."""
     from sgt.config import get_settings
     from sgt.intraday.sources import _alpaca_headers
+    from sgt.ops import vendor_budget
 
     url = (base_url or get_settings().alpaca_data_url).rstrip("/") + "/v2/stocks/bars"
     params = {"symbols": ",".join(symbols), "timeframe": timeframe, "start": start, "feed": feed,
@@ -53,7 +54,9 @@ def alpaca_bars(symbols: list[str], timeframe: str, start: str, end: str | None,
         params["end"] = end
     out: dict[str, list] = {s: [] for s in symbols}
     for _ in range(200):
-        r = httpx.get(url, params=params, headers=headers or _alpaca_headers(), timeout=TIMEOUT_S)
+        # 2026-12-10: through the host's shared request budget (a job's read never goes ahead of a book's)
+        r = vendor_budget.get(vendor_budget.BACKGROUND, url, params=params, headers=headers or _alpaca_headers(),
+                              timeout=TIMEOUT_S)
         if r.status_code >= 400:
             raise LiveError(f"alpaca bars HTTP {r.status_code}: {r.text[:200]}")
         j = r.json()

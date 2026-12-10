@@ -181,15 +181,17 @@ def test_the_transport_gates_only_the_vendors_data_host_and_records_its_headers(
 
 
 # Files that read the vendor's data host with a client of their own. Each must build that client through the budget.
-# Hand-run studies and backfills written before 2026-12-10 are listed by name: they are run from a laptop, show up
-# only in the vendor's remaining count, and are moved to the budget when next touched. NOTHING NEW goes on this list.
+# Listed by name, written before 2026-12-10 and not moved yet: hand-run studies and backfills (run from a laptop),
+# and a few once-a-day jobs that make a handful of single requests (the forward paper book, the passive rebalance,
+# the SMS control, the first intraday engine's scanner and broker). Their use shows in the vendor's remaining count,
+# which the lower classes yield to. They are moved when next touched. NOTHING NEW goes on this list.
 NOT_YET = {"scripts/earnings_midcap_study.py", "scripts/options_ideas_test.py", "scripts/sms_control.py", "scripts/forward_paper.py",
            "scripts/rebalance_passive.py", "scripts/fetch_adjusted_daily.py", "scripts/alert_after_day_study.py",
            "scripts/schwab_md_check.py", "scripts/backfill_news.py", "scripts/scan_gappers.py", "scripts/backfill_daily.py",
            "scripts/orb_sip_study.py", "scripts/fresh_names_study.py", "scripts/long_feed_replay_study.py",
            "scripts/letf_close_study.py", "scripts/long_setup_tape_check.py", "scripts/megacap_study.py",
            "scripts/early_alert_forward.py", "scripts/fade_price_test_study.py", "scripts/intrabar_study.py",
-           "src/sgt/megacap/live.py", "src/sgt/signals_live/broker.py", "src/sgt/scanner/live_gappers.py"}
+           "src/sgt/signals_live/broker.py", "src/sgt/scanner/live_gappers.py"}
 
 
 # The asynchronous polling source of the first intraday engine (not scheduled on the runner): the budget's transport
@@ -210,7 +212,7 @@ def test_every_runner_path_that_builds_a_client_for_the_vendor_builds_it_through
             ast.parse(src)
             if rel in NOT_YET:
                 continue
-            if "httpx.Client(" in src or ("httpx.AsyncClient(" in src and rel not in ASYNC_NOT_YET):
+            if "httpx.Client(" in src or "httpx.get(" in src or ("httpx.AsyncClient(" in src and rel not in ASYNC_NOT_YET):
                 bare.append(rel)
     assert bare == [], f"build these clients with sgt.ops.vendor_budget.client(<class>): {bare}"
     import sys

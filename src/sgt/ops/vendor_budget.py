@@ -331,6 +331,13 @@ def client(klass: str, **kw) -> httpx.Client:
     return httpx.Client(transport=Transport(klass), **kw)
 
 
+def get(klass: str, url: str, **kw) -> httpx.Response:
+    """One GET, as ``httpx.get``, through the budget (for code that makes single requests without a client)."""
+    timeout = kw.pop("timeout", 20.0)
+    with httpx.Client(transport=Transport(klass), timeout=timeout) as c:
+        return c.get(url, **kw)
+
+
 def report_line(budget: Budget | None = None) -> str | None:
     """For the nightly report, ONLY when something was held back, refused, or refused by the vendor today (UTC day
     of the ledger); None on a quiet day. The full figures: ``python scripts/vendor_budget.py``."""

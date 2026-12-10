@@ -1,4 +1,4 @@
-"""What the alert books do when the live market-data feed cannot be read (`feed-failure-v1`, 2026-12-10).
+"""What the alert books do when the live market-data feed cannot be read (`feed-failure-v2`, 2026-12-10).
 
 docs/findings/proposal_realtime_feed_shadow_2026-11-27.md, section 7 (owner 2026-11-27: "explicitly mark the position
 unmonitored and its outcome uncertain. No silent fallback or claim of protection."), and owner 2026-12-10: "Block

@@ -628,3 +628,113 @@ No rule was retuned and no experiment was run. "Definition holds" = only the dat
 | F3 | After a switch, which candles does the long book read? | A: its tested input (free feed) until its registered review ends; the short and the quotes switch. B: full tape for everything | A |
 | F4 | The failure thresholds: two failed passes to stop, two answered probes to resume | A: approve as written. B: name other numbers | A |
 
+
+## 13. Third amendment of 2026-12-10: the owner's decisions F1 to F4, and four measurement gaps closed
+
+Owner, 2026-12-10 14:41 ET: "Resolve the feed decisions and finish the remaining measurement gaps ... The next
+milestone is a trial capable of answering its criteria and a credible execution-capacity assessment, not simply more
+instrumentation." Written before any paid data exists; no threshold of section 5 is changed; the capture stays
+inactive (no `ON` file) until the owner's word.
+
+### 13.1 The four decisions, as given, and what each changed in code
+
+| # | Decision (owner's words) | What is in the code now |
+|---|---|---|
+| F1 | "yes, retain delayed official-stop reconstruction as a labeled accounting assumption. Preserve the original live observations, detection time, and state-transition evidence. Never describe it as protective execution." | The official-tape stop check keeps running while the live feed is unavailable (it reads the tape's delayed candles, never the live feed). Its decision line now carries `assumption` ("accounting assumption: a stop booked from the official tape about a quarter of an hour after the fact is a reconstructed result at a rule price; no order was working at that price and nothing was protected") and `unmonitored` (whether the position was unmonitored when it was booked). Already kept and unchanged: the live observation it replaced (`exit_rev`, `was_last`, `was_last_print_at`, `was_exit`), when the check decided (`decided_at`, `official_tape_read_at`), what the booking did to the state the gates read (`effects`). The late text of a position that was unmonitored says so. `sgt.fast.tape_check`, `long_tape_check` |
+| F2 | "defer until the trial establishes timely data availability. Then present a concrete implementation consistent with the registered delayed-first-print definition. No silent expansion of entry eligibility." | Nothing changes. The short's reads have their own role (`short`), so a later switch of that role is its own authorization and its own change; the trial's M11 stays the evidence it waits for |
+| F3 | "retain the existing long setup input through its registered review. Keep setup detection, entry quotes, and stop monitoring separately identified. A future change to one must not silently change all three." | `sgt.fast.live_feed` has ROLES: `short`, `long_setup`, `long_entry_quote`, `long_stop`, `context`. Each reader names its role; each role has its own setting (`SGT_LIVE_FEED_<ROLE>`; `SGT_LIVE_FEED` is the default for the others), its own authorization (`SWITCH_AUTHORIZED` is a set of roles, empty today) and its own identifier on every record (`feed-provenance-v2`: a long row carries `roles: {setup, entry_quote, stop}`). `long_setup` is PINNED to the free feed: the general setting does not move it, and asking for another feed for it by name is refused at start. The start-up log prints every role's feed |
+| F4 | "approve two failed passes/two successful probes as the initial failure-state mechanism, provided success means fresh, valid data from the required feed, not merely HTTP success or a heartbeat. Distinguish valid quiet markets from missing or stale responses. Test recovery without duplicate actions or retrospective entries." | `feed-failure-v2`. A probe is one snapshot of a reference stock (SPY) on the feed, judged on its content: **fresh** (well-formed trade and quote, the newer of their own stamps at most 60 s old), **quiet** (well-formed, regular session not open: an old stamp is a quiet market and is not judged), **stale** (regular session open, nothing newer than 60 s), **missing** (no answer, a failed or refused request, or not a usable trade and quote, or a stamp ahead of our clock). Only fresh and quiet are success. Recovery needs two in a row. While the feed is ok and the regular session is open the same probe runs as a canary every 30 s, and again on the very next pass after a bad one: a pass whose canary is stale or missing is a failed pass whatever its other requests answered, so HTTP 200 over frozen data is caught by the same two-pass rule. A single quiet stock is never judged. Tests: stale-200 detection, one stale look is not an outage, no canary outside the regular session, recovery refused on stale data, nothing repeated over six passes after recovery, an alert whose entry minute ended in the outage stays not entered |
+
+Two numbers in F4 are new implementation choices, set before any observation and named as that: the 60 s freshness
+window and the 30 s canary interval. The reference stock's trade and quote on one exchange move many times a minute
+in the regular session; the first live session shows the ages actually seen (the canary logs a bad verdict with its
+age). They are not tuned on trading results.
+
+### 13.2 The candle-delivery criterion (M2) can now be decided
+
+The gap: M2 asks whether a closed candle is held within 15 s of its minute's end, at 99.5%. Capture v1 looked every
+15 s, so most candles could only be placed "somewhere inside a 15 s interval": the trial would have returned
+"not decidable" by construction.
+
+Capture v2 (`feed-trial-capture-v2`) adds MINUTE-END LOOKS between two passes: from 0.3 s after each minute's end,
+one candle request every second for the long-watched stocks that do not hold that minute's candle yet, until all
+hold it or 20 s have passed. Then:
+
+| Case | What the record proves |
+|---|---|
+| The candle is in a look received at or before 15 s | held within the bound |
+| It is first in a look after 15 s, and the look before it was SENT after 15 s | proved later than the bound |
+| It is first in the one look whose interval contains 15.0 s (about 1 s plus the request's travel) | not decided, and counted as that |
+| It is in no look by 20 s and appears at a later pass | proved later (the last look was sent after 15 s) |
+| It never appears | a quiet minute; not a candle, not counted (M3 handles missing candles) |
+
+The evaluator (`feed-trial-eval-v2`) takes the lower bound from the time the previous look was SENT (the latest
+moment that look can vouch the candle was not there) and the upper bound from the time the holding look was
+RECEIVED, and reports the interval widths. The threshold is untouched: 15 s, 99.5%; "not decidable" now needs more
+than 0.5% of candles to arrive inside that one-second window, which would itself be a finding about the vendor.
+
+Trustworthy receipt times: each read records the vendor's own HTTP `Date` header. The evaluator compares it with
+our receipt time on the same answer (`received - Date` lies in 0 to 1 s plus travel when the clocks agree) and will
+not decide M2 on a session whose clock disagrees by more than 2 s (`CLOCK_TOL_S`, a validity check, not a measure).
+
+Cost, inside existing limits: at most 20 extra requests a minute (usually 1 to 3: the looks stop when the candle
+is held), on top of a pass's five; the capture's own bound is raised from 24 to 60 a minute; on the paid plan's
+10,000 a minute that is under 1%, so M10's 25% line is not touched. The capture is the lowest class of the shared
+budget (13.3): it can never be sent ahead of a book's read.
+
+Blocker: none beyond the entitlement itself. Stated uncertainty: the vendor documents that minute bars "are emitted
+right after each minute mark" for its stream; how soon the REST candle endpoint serves a just-closed minute is not
+documented, and is exactly what M2 measures. If the REST endpoint proves slower than the stream, the trial will say
+so with numbers; switching the capture to the stream would be a new capture version and a separate decision (the
+books read REST).
+
+### 13.3 The request allowance is one budget for the whole host
+
+The gap: the evaluator's reader was paced at one request a second, but the vendor counts requests per minute for
+the account's keys (200 on the plan on record; its headers `X-RateLimit-Limit`, `-Remaining`, `-Reset`, observed on
+the runner 2026-12-10: limit 200), and the listener, the scheduled jobs and every diagnostic share them. A burst
+anywhere is refused everywhere, and a refused live read is a failed look of an open position.
+
+`sgt.ops.vendor_budget` (`vendor-budget-v1`): one ledger file for every process on the host
+(`reports/ops/vendor_budget.json`, guarded by a file lock), three classes by the client a request is sent on:
+
+| Class | Who | Rule |
+|---|---|---|
+| `monitor` | the listener's two books (stop and exit checks, entry reads, the feed probe) and its official-tape stop check | never held, never refused by us; counted. If the ledger cannot be locked or read, the request still goes |
+| `background` | the listener's research loops; settle, the execution model, charts, the pre-open check, the model books | sent while the host's last 60 s are under 60% of the limit and the vendor's remaining count is above 25% |
+| `diagnostic` | the evaluator, the trial capture, the depth reading, the source check, anything run by hand | sent while the last 60 s are under 30% of the limit and the vendor's remaining count is above 50%. Fails closed: no ledger, no request |
+
+So 40% of the allowance can never be used by a job and 70% never by a diagnostic. The limit is the vendor's own
+header once seen, so a plan change moves every ceiling with it. The vendor's remaining count also covers what the
+ledger cannot see: another machine using the same keys lowers it, and the lower classes yield.
+
+Retry and backoff, all of it: a book's read is never retried here (its next pass is the retry; `feed_health` counts
+the failed look). A job's request over its ceiling waits in steps of at most 2 s, at most 20 s, then fails as a
+request that could not be made (`BudgetRefused`, an ordinary transport error to the job's own handling); a
+diagnostic the same with 45 s. After ANY class sees a vendor refusal (429) the lower classes are held: jobs until
+the vendor's reset time (at least 10 s), diagnostics for 60 s. Nothing refused is re-sent by the module. The nightly
+report gets one line only on a day something was held back or refused; `python scripts/vendor_budget.py` prints the
+ledger (the peak minute by class is also M10's missing input).
+
+Limits, stated: the shares (60% / 30%), floors and waits are implementation choices set before the ledger has
+measured anything; the listener's own peak rate was not measured before this change and is from the first session
+after deploy. A process that builds its own client without the module is not held by it (a gate test fails if a
+file on the runner's paths does; named in that test as not yet moved are twenty hand-run studies and backfills, and
+a few once-a-day jobs that make a handful of single requests: the forward paper book, the passive rebalance, the SMS
+control, the first intraday engine's scanner and broker; their use still shows in the vendor's remaining count,
+which the lower classes yield to). The vendor's limit is the vendor's: the module prevents our own processes from starving the books,
+not a refusal caused by anything else.
+
+### 13.4 The one candle-open mismatch
+
+Classified in `docs/findings/entry_eligibility_2026-11-25.md`, section 7: GMM, 2026-12-09 09:30 ET, the opening
+cross (conditions `@`, `O`, `X`, 2,294 shares, Nasdaq), no correction on any print. The candle was right and the
+comparison's rule was wrong: our one list excludes opening prints; the vendor's documented table and both tape
+plans (the UTP matrix now read) include them. The evaluator compares candles by the vendor's table per tape from
+now on. General bar-construction correctness is not claimed.
+
+### 13.5 Execution depth
+
+`docs/findings/execution_depth_2026-12-10.md`: the 16 counted shorts and 11 counted longs against the displayed
+size at the frozen model's own instants, and a separately versioned reading for review (`exec-depth-v1`). It is a
+readiness blocker for the short book and is stated as one there.

@@ -113,12 +113,65 @@ Check the vendor's documented trade-condition and odd-lot treatment, including i
 | The vendor's article on minute bars | odd lot is in its table of conditions excluded from a close price; open is the "price of first trade (by participant timestamp)"; "each field ... filters by different conditions"; the bar "is then recalculated after 30 seconds" |
 | SEC release 34-101070 (Rule 600(b)(93)) and press release 2024-137 | a round lot is 100 shares for a stock at $250.00 or less, 40 from $250.01 to $1,000, 10 from $1,000.01 to $10,000, 1 above; compliance from the first business day of November 2025 |
 
-Not read: the UTP plan's sale-condition matrix (the file fetched was its feed-services specification, which has no
-such matrix), and the vendor's FAQ entry "how are bars aggregated". The vendor's article does not list which
-conditions are excluded from a bar's OPEN, HIGH and LOW; the tape's own specification does (the row above), and the
-measurement agrees with it: on delayed official data for 2026-12-09 (five stocks, 09:30 to 10:30 ET) 205 finished
-candles matched the price-setting prints on open, high, low and close in 204, 205, 205 and 205, and matched "every
-print" in 87, 145, 155 and 106 (`scripts/feed_trial_eval.py candles`).
+**The one mismatch, classified (2026-12-10 afternoon).** Owner: "Resolve the single candle-open mismatch. Classify it
+using the source trades, conditions, and revision times. Complete the relevant second-tape verification where
+necessary before claiming general bar-construction correctness. Keep this bounded to the observed discrepancy."
+
+The first check (`scripts/feed_trial_eval.py candles`, delayed official data, 2026-12-09, five stocks, 09:30 to
+10:30 ET) found 205 finished candles equal to "the price-setting prints" on open, high, low and close in 204, 205,
+205 and 205. The one open that differed, read again from its source trades (`.claude/work/tools/mis33.py`,
+read-only; NUS, GMM and XHG re-read in full, 176 candles, the same single mismatch):
+
+| | |
+|---|---|
+| Candle | GMM (Nasdaq-listed, tape C), 2026-12-09 09:30 ET. Open 0.97, high 0.9884, low 0.9547, close 0.9839, volume 23,697, 38 trades |
+| First print of the minute | 09:30:00.030980692 ET, 0.97, 2,294 shares, exchange Q (Nasdaq), conditions `@`, `O`, `X`: the opening cross |
+| Second print | 09:30:00.031195866, 0.97, 2,294 shares, conditions `@`, `Q`: the market center's official open (the same auction, stated again) |
+| Next six prints | odd lots (condition `I`; three of them also `4`), 1 to 16 shares, 0.97 and 0.9775 |
+| First print our comparison counted | 09:30:00.722083083, 0.9661, 100 shares, condition `@` alone |
+| Corrections | none: no print of the minute carries the vendor's update mark (canceled, corrected, incorrect) |
+| Class | **the comparison's rule was wrong, not the candle.** Our one list of excluded conditions (`sgt.decision.intrabar.EXCLUDED_CONDITIONS`) excludes `O` (opening print) and `6` (closing print). The candle's open is the opening cross |
+
+Who is right, from the documents:
+
+| Source, read 2026-12-10 | Opening print `O` | Odd lot `I` |
+|---|---|---|
+| UTP Data Feed Services Specification, version 4.1, September 2026, section 3.14.2 "UTP Sale Condition Matrix" (tape C: the second tape, now read) | consolidated high / low **Yes**, last **Yes**, volume Yes | high / low **No**, last **No**, volume Yes |
+| Consolidated Tape System specification (tapes A and B; read earlier, the row above) | Market Center Opening Trade updates last and high / low | last no, high / low no, volume yes |
+| The vendor's market-data FAQ, "How are bars aggregated?" (page of 2026-09-21), its table per tape for minute bars | updates open / close, high / low and volume | updates volume only |
+
+The vendor's FAQ also says how its candles DIFFER from the two plans, which is why neither plan alone describes a
+vendor candle: "In the original CTS / UTP specifications, there are some more complicated update rules (see the
+footnotes in the linked specifications), but we don't use any of these." Read against the UTP matrix:
+
+| Code (tape C) | UTP consolidated rule | Vendor's minute candle |
+|---|---|---|
+| `T` Form T (extended hours) | high / low no, last no | **updates** open / close and high / low (so pre-market candles exist) |
+| `Z` sold out of sequence, `P` prior reference price, `4` derivatively priced, `G` bunched sold | high / low yes; last only "if the trade is the first or only last sale eligible trade transaction of the business day" | **does not update** open / close or high / low |
+| `Q` official open, `M` official close, `9` corrected consolidated close | market-center values only | no update, volume included |
+| several conditions on one print | "a 'no' update for any one of the statistics will take precedence" | "the strictest rule is applied" (the same) |
+
+So the rule a vendor candle is built by is the vendor's own table, per tape, and it is now in code as its own
+versioned reading (`sgt.fast.print_rules.vendor_bar`, `vendor-minute-bar-v1`: on tapes A and B the codes B, C, H, I,
+M, N, P, Q, R, U, V, Z, 4, 7, 9 do not set a minute candle's price; on tape C the codes C, G, H, I, M, N, P, Q, R,
+U, V, W, Z, 4, 7, 9). The candle check and the trial evaluator's candle comparisons (M3, M4) use it; a fixture of
+the GMM minute is in the gate. Under it the GMM candle's open is reproduced.
+
+What is and is not claimed after this:
+
+- Claimed: the one observed discrepancy is explained by a documented rule, the vendor's table and both tape plans
+  agree on the two codes involved (`O`, `I`), and the evaluator now compares candles by the rule they are built by.
+- Not claimed: "bar construction is verified in general". The evidence is 205 candles of one morning on five stocks,
+  one of them on tape A. A code that did not occur there (the first-trade-of-the-day codes, `T` in the pre-market,
+  corrections after the candle was sent) has been read in the documents and not observed. Not re-run after the
+  change: the full 205 under the new reading (the three stocks re-read gave 176 candles and this one mismatch; a
+  re-run is one command, `python scripts/feed_trial_eval.py candles --day 2026-12-09 --symbols NUS,GMM,XHG,CODX,HUBC`,
+  outside 09:25 to 16:10 ET).
+- Not changed: the frozen list itself. The registered execution model reads its trades through it, so in that model
+  an opening or closing auction print cannot touch a stop and an average-price print on tape A (`B`) can. It was
+  already recorded on 2026-11-30 that the list reads every letter the same way on every tape
+  (`docs/findings/print_eligibility_audit_2026-11-30.md`); `O` and `6` are a second such difference, found here. A
+  correction to the frozen model is its own versioned change, by the owner's decision, and none is made here.
 
 What the lot definition means here: "odd lot" is not always "under 100 shares". For a stock above $250 a round lot is
 40, 10 or 1 share. The repository's `print_rules.ROUND_LOT = 100` and the size test in the sealed limit variant are
@@ -134,8 +187,9 @@ condition. A book that traded stocks above $250 would have to read the tape's ro
 | Bar construction: does it set the bar's open, high, low, close, or make a bar exist? | no (measured above). It adds to volume and trade count only | yes |
 | Executable fill: does it show a 100-share order could trade at that price? | no. It shows that fewer than 100 shares traded there | it shows 100 or more did, once; still not a fill for us |
 
-**Answer.** The registered entry is the open of an official bar, and an official bar's open is its first trade that
-is not an odd lot. So the registration itself needs a bar-forming trade; that is not a limitation added by the live
+**Answer.** The registered entry is the open of an official bar, and an official bar's open is its first trade whose
+conditions set a candle's price (the vendor's table above): never an odd lot, and the opening cross when there is
+one. So the registration itself needs a bar-forming trade; that is not a limitation added by the live
 reader. The live reader ("latest trade", which moves on round lots only) applies the same kind of print on ONE
 exchange. The implementation does not differ from the specification in which prints count. It differs in how much
 of the tape it sees: on 12-09 the official minute had 215 trades of 100 shares or more and the one exchange had
