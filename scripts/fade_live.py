@@ -41,6 +41,7 @@ from sgt.fast import borrow as borrow_mod
 from sgt.fast import fade, filings, live_feed, news, reddit, scanner, signals, social, xsocial
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
+from sgt.ops import vendor_budget
 from sgt.ops.sms import Sms
 from sgt.ops.store import OpsStore, iso, utcnow
 from sgt.pilot import fade_real
@@ -80,7 +81,7 @@ def halted_like(client: httpx.Client, symbol: str, last_at: datetime) -> bool:
     return bool(w.high.max() / w.low.min() - 1 >= HALT_MOVE)
 
 
-def iex_last(client: httpx.Client):
+def iex_last(client: httpx.Client, role: str = live_feed.LONG_STOP):
     """The free feed's last print, raw: ``last(symbol)`` -> ``{"px", "at"}`` or ``{"why": ...}``. ONE request and no
     judgement about staleness or halts (2026-11-25, for ``long_book.between_candles``, which uses a print only if it
     was made after its long was booked). IEX's "last trade" moves on round lots only. External data: anything not
@@ -89,7 +90,7 @@ def iex_last(client: httpx.Client):
         if not _SYMBOL.match(symbol):
             return {"why": "not a symbol"}
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed()})
+            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed(role)})
             if r.status_code != 200:
                 return {"why": f"the request failed (HTTP {r.status_code})"}
             body = r.json()
@@ -110,7 +111,7 @@ def iex_last(client: httpx.Client):
     return last
 
 
-def iex_book(client: httpx.Client):
+def iex_book(client: httpx.Client, role: str = live_feed.LONG_ENTRY_QUOTE):
     """The free feed's standing quote: ONE exchange's best bid and offer (IEX), not the national best (2026-11-25;
     ``sgt.fast.long_quote`` says what that can and cannot stand for). Returns ``book(symbol)`` -> a dict with ``bid``,
     ``ask``, ``bid_size``, ``ask_size`` (shares) and ``at`` (the quote's time), or ``{"why": ...}``. External data:
@@ -119,7 +120,7 @@ def iex_book(client: httpx.Client):
         if not _SYMBOL.match(symbol):
             return {"why": "not a symbol"}
         try:
-            r = client.get(f"/v2/stocks/{symbol}/quotes/latest", params={"feed": live_feed.feed()})
+            r = client.get(f"/v2/stocks/{symbol}/quotes/latest", params={"feed": live_feed.feed(role)})
             if r.status_code != 200:
                 return {"why": f"the quote request failed (HTTP {r.status_code})"}
             body = r.json()
@@ -139,7 +140,7 @@ def iex_book(client: httpx.Client):
     return book
 
 
-def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
+def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc), role: str = live_feed.SHORT):
     """Latest IEX trade price, or None when that price cannot be used. Review 2026-11-06: RAYA's alert came during a
     LULD halt and the book 'entered' at the last pre-halt print ($1.425; reopen $1.52), so a print older than
     STALE_QUOTE after a violent move is not a price (entry waits for real trading, like the research rule). But SNT the
@@ -158,7 +159,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
         if len(seen) > SEEN_MAX:                # bounded: one entry per symbol asked about
             seen.pop(next(iter(seen)))
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed()})
+            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed(role)})
             if r.status_code != 200:
                 note["why"] = f"the quote request failed (HTTP {r.status_code})"
                 return None
@@ -198,7 +199,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
         if not _SYMBOL.match(symbol) or not end > start:
             return "unknown", "nothing to look at"
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades", params={"feed": live_feed.feed(), "start": start.isoformat(),
+            r = client.get(f"/v2/stocks/{symbol}/trades", params={"feed": live_feed.feed(role), "start": start.isoformat(),
                                                                  "end": end.isoformat(), "limit": 5})
             if r.status_code != 200:
                 return "unknown", f"HTTP {r.status_code}"
@@ -251,7 +252,8 @@ def asset_client() -> httpx.Client:
     from sgt.config import get_settings
 
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
-    return httpx.Client(base_url=get_settings().alpaca_paper_url.rstrip("/"), headers=h, timeout=5)
+    # another host (the paper account): the budget's transport passes it through uncounted
+    return vendor_budget.client(vendor_budget.BACKGROUND, base_url=get_settings().alpaca_paper_url.rstrip("/"), headers=h, timeout=5)
 
 
 def alpaca_asset(client: httpx.Client):
@@ -272,7 +274,7 @@ def iex_context(client: httpx.Client, db: OpsStore | None = None):
         if not _SYMBOL.match(symbol):
             return {}
         try:                                     # 2026-12-10: a failed read is "no context", never an exception
-            r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": live_feed.feed()})
+            r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": live_feed.feed(live_feed.CONTEXT)})
             if r.status_code != 200:
                 return {}
             j = r.json() if isinstance(r.json(), dict) else {}
@@ -336,11 +338,13 @@ def gather(jobs: dict, budget: float, pool: ThreadPoolExecutor | None = None) ->
     return out
 
 
-def live_bars(client: httpx.Client, symbol: str, at: datetime) -> pd.DataFrame:
-    """Today's IEX 1-minute bars up to ``at`` for the chart read in the text; empty on any failure."""
+def live_bars(client: httpx.Client, symbol: str, at: datetime, role: str = live_feed.CONTEXT) -> pd.DataFrame:
+    """Today's IEX 1-minute bars up to ``at`` for the chart read in the text; empty on any failure. ``role``: the long
+    book reads its setup candles through this with ``live_feed.LONG_SETUP`` (pinned to the feed its setups were
+    tested on, owner's decision F3 2026-12-10)."""
     start = datetime.combine(at.astimezone(ET).date(), datetime.min.time(), ET).replace(hour=4)
     try:
-        r = client.get(f"/v2/stocks/{symbol}/bars", params={"timeframe": "1Min", "feed": live_feed.feed(),
+        r = client.get(f"/v2/stocks/{symbol}/bars", params={"timeframe": "1Min", "feed": live_feed.feed(role),
                                                              "limit": 1000, "start": start.isoformat(),
                                                              "end": at.isoformat()})
         j = r.json() if r.status_code == 200 else None
@@ -510,7 +514,7 @@ def scan_bars(client: httpx.Client, symbols: list[str], start: datetime) -> dict
     while symbols and pages < SCAN_PAGES:
         try:
             params = {"symbols": ",".join(symbols), "timeframe": "1Min", "start": start.isoformat(),
-                      "feed": live_feed.feed(), "limit": 10000}
+                      "feed": live_feed.feed(live_feed.CONTEXT), "limit": 10000}
         except live_feed.LiveFeedError:          # a refused configuration: nothing is read
             break
         if token:
@@ -636,9 +640,12 @@ def ai_tick(dc: httpx.Client, db: OpsStore, state: AIState, now: datetime | None
     return trade_review.run_pending(db, state.client, lambda sym, a, b: ai_bars(dc, sym, a, b), now)
 
 
-def data_client() -> httpx.Client:
+def data_client(klass: str = vendor_budget.BACKGROUND) -> httpx.Client:
+    """A client on the vendor's data host whose requests pass the host's shared request budget
+    (``sgt.ops.vendor_budget``, 2026-12-10). ``monitor`` is for the two books and the official-tape stop check
+    only: never held. Everything else is ``background`` (held when the allowance is needed for monitoring)."""
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
-    return httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=5)
+    return vendor_budget.client(klass, base_url="https://data.alpaca.markets", headers=h, timeout=5)
 
 
 class CappedSms:
@@ -682,7 +689,9 @@ async def run() -> int:
 
     health = feed_health.Health()
     try:
-        log.warning("live feed for the alert books: %s (%s)", live_feed.feed(), live_feed.ident())
+        live_feed.check()                        # every role, validated together: a part-configured listener does not read
+        log.warning("live feed for the alert books: %s (%s); by role: %s", live_feed.feed(), live_feed.ident(),
+                    live_feed.describe())
     except live_feed.LiveFeedError as exc:
         # 2026-12-10 (owner: "Refusing an unauthorized SIP setting must not silently strand existing positions or
         # stop unrelated monitoring"): the listener STARTS. Entry readiness is failed (no paper trade is opened, no
@@ -691,18 +700,38 @@ async def run() -> int:
         log.error("live feed REFUSED: %s", exc)
         health.refuse(str(exc), utcnow())
     send = CappedSms(db)
-    dc, ac = feed_health.watched(data_client(), health, live_feed.feed), asset_client()
+    dc, ac = feed_health.watched(data_client(vendor_budget.MONITOR), health, live_feed.feeds), asset_client()
     quote, context = iex_quote(dc), iex_context(dc, db)
 
-    def feed_probe() -> bool:                    # one small request of the configured feed; no other feed, ever
+    probe_client = data_client(vendor_budget.MONITOR)   # unwatched: a probe is never one of a book's own requests
+    from sgt.intraday.calendar import default_calendar
+
+    _cal = default_calendar()
+
+    def regular_now(at: datetime) -> bool:       # the regular session is open, and has been for the freshness window
         try:
-            r = dc.get("/v2/stocks/SPY/trades/latest", params={"feed": live_feed.feed()})
-            return r.status_code == 200
-        except (httpx.HTTPError, ValueError):
+            day = at.astimezone(fade.ET).date()
+            if not _cal.is_session(day):
+                return False
+            b = _cal.bounds(day)
+            return b.rth_open + timedelta(seconds=feed_health.FRESH_S) <= at < b.rth_close
+        except Exception:  # noqa: BLE001 - an unreadable calendar: freshness is not judged (never a false alarm)
             return False
 
+    def feed_probe() -> tuple[str, str]:
+        """One snapshot of the reference stock on the configured feed, judged on its content (decision F4,
+        2026-12-10): fresh valid data, a valid quiet market, stale, or missing. No other feed, ever."""
+        at = utcnow()
+        try:
+            r = probe_client.get(f"/v2/stocks/{feed_health.PROBE_SYMBOL}/snapshot",
+                                 params={"feed": live_feed.feed(live_feed.CONTEXT)})
+            body = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError) as exc:
+            return feed_health.MISSING, type(exc).__name__
+        return feed_health.judge(r.status_code, body, utcnow(), regular_now(at))
+
     feed_guard = feed_health.Guard(db, health, probe=feed_probe, send=sms_mod.notify, skip_entries=fade.feed_skip,
-                                   heartbeat=lambda at: db.set_flag("fade_heartbeat", iso(at)))
+                                   heartbeat=lambda at: db.set_flag("fade_heartbeat", iso(at)), regular=regular_now)
 
     def news_check(symbol: str, at: datetime) -> dict | None:      # amendment F6: company news at entry (None = unknown)
         return live_news(dc, symbol, at)
@@ -860,14 +889,14 @@ async def run() -> int:
                 log.exception("scanner failed")
             await asyncio.sleep(SCAN_EVERY)
 
-    lc = feed_health.watched(data_client(), health, live_feed.feed)   # live paper long book: own connection/loop
+    lc = feed_health.watched(data_client(vendor_budget.MONITOR), health, live_feed.feeds)   # live paper long book: own connection/loop
     long_send = CappedSms(db, "long_text", MAX_LONG_TEXTS_DAY, "long")
     arm_send = CappedSms(db, "armed_text", MAX_ARMED_TEXTS_DAY, "armed long setup")
 
     async def long_loop():
         from sgt.fast import feed_shadow, long_book
 
-        long_last = iex_quote(lc)                # 2026-11-25: the feed's last trade, read after a long is booked (a label)
+        long_last = iex_quote(lc, role=live_feed.LONG_STOP)                # 2026-11-25: the feed's last trade, read after a long is booked (a label)
         # 2026-11-25: the feed's raw last print, read at each exit check of an open long for a print at its stop
         # (long_book.between_candles: a paper measurement on a thin feed, not stop protection; bounded looks a check)
         long_print = iex_last(lc)
@@ -882,7 +911,7 @@ async def run() -> int:
         # 2026-11-27 (owner: the no-cost Stage 0 recorder): with SGT_FEED_SHADOW=1 every frame this reader returns is
         # also offered to a recorder with its own thread and its own database (sgt.fast.feed_shadow). The frame is
         # returned unchanged; off (the default) this is the plain reader, with no wrapper at all.
-        long_bars = feed_shadow.tap(feed_shadow.start(), lambda sym, now: live_bars(lc, sym, now))
+        long_bars = feed_shadow.tap(feed_shadow.start(), lambda sym, now: live_bars(lc, sym, now, live_feed.LONG_SETUP))
 
         def long_pass() -> None:
             if health.blocked():                 # 2026-12-10: no long is opened and no exit is checked while the
@@ -914,7 +943,7 @@ async def run() -> int:
                 log.exception("alert context failed")
             await asyncio.sleep(ALERT_CONTEXT_EVERY)
 
-    tc = data_client()                          # official-tape stop check (owner 2026-11-17): own connection/loop
+    tc = data_client(vendor_budget.MONITOR)     # official-tape stop check (owner 2026-11-17): own connection/loop
 
     async def tape_loop():
         from sgt.fast import tape_check

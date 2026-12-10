@@ -91,13 +91,14 @@ def iex_marks(symbols: list[str]) -> dict[str, float]:
 
     import httpx
 
+    from sgt.ops import vendor_budget
     from sgt.core.secrets import get_secret
     ok = [s for s in symbols if re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", s)]
     if not ok:
         return {}
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
     out: dict[str, float] = {}
-    with httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=5) as c:
+    with vendor_budget.client(vendor_budget.BACKGROUND, base_url="https://data.alpaca.markets", headers=h, timeout=5) as c:
         r = c.get("/v2/stocks/trades/latest", params={"symbols": ",".join(ok), "feed": "iex"})
         if r.status_code != 200:
             return {}

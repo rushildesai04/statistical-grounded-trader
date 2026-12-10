@@ -26,7 +26,7 @@ import pandas as pd
 from sgt.fast import brief, est_costs, fade
 from sgt.fast import patterns as pt
 from sgt.fast.fade import ET
-from sgt.fast.tape_check import BASIS, DELAY, LATE, RECHECK, Bars
+from sgt.fast.tape_check import ASSUMPTION, BASIS, DELAY, LATE, RECHECK, Bars, unmonitored_note
 from sgt.ops import chartserver
 from sgt.ops.store import OpsStore, iso, utcnow
 
@@ -93,7 +93,8 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             # 2026-12-07: the long row has no revision record, so the decision line is where the live observation
             # this booking replaced is kept (the last mark; a live exit and its time when there was one)
             db.decide("long", r["id"], r["symbol"], r["status"], "est_closed", LATE, None, exit=px, exit_at=iso(at),
-                      official_tape_read_at=iso(now), was=r.get("reason"), basis=BASIS, decided_at=iso(now),
+                      official_tape_read_at=iso(now), was=r.get("reason"), basis=BASIS, assumption=ASSUMPTION,
+                      unmonitored=unmonitored_note(r), decided_at=iso(now),
                       was_last=r.get("est_last"), was_exit=r.get("est_exit"), was_exit_at=r.get("est_exit_at"),
                       position_state="open -> closed at decided_at" if was_open else "unchanged (already closed live)")
             if was_open:

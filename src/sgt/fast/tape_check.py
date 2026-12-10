@@ -47,6 +47,26 @@ REPLACED = ("est_exit", "est_exit_at", "reason", "est_last", "est_last_print_at"
 # words, with the two times apart (``exit_at`` = the candle's start, in the past; ``decided_at`` = when the position
 # left the live state) and what the booking did to the state the gates read.
 BASIS = "retrospective: booked by rule from an official candle, after the fact; not an exit our feed saw"
+# Owner 2026-12-10 (decision F1): "retain delayed official-stop reconstruction as a labeled accounting assumption.
+# Preserve the original live observations, detection time, and state-transition evidence. Never describe it as
+# protective execution." The booking also runs while the live feed is unavailable (the check reads the official
+# tape's delayed candles, not the live feed): the decision line then says the position was unmonitored when it was
+# booked. What is kept, and where: the live observations it replaced (``exit_rev`` / the ``was_*`` facts), when the
+# check decided (``decided_at``, ``official_tape_read_at``), and what the booking did to the state (``effects``).
+ASSUMPTION = ("accounting assumption: a stop booked from the official tape about a quarter of an hour after the fact is "
+              "a reconstructed result at a rule price; no order was working at that price and nothing was protected")
+
+
+def unmonitored_note(r: dict) -> str | None:
+    """For the decision line: was the position unmonitored (live feed unavailable) when this booking was made?
+    None when it never was."""
+    from sgt.fast import feed_health
+
+    m = feed_health.blind_minutes(r.get("unmonitored"))
+    if m is None:
+        return None
+    return ("the live feed was unavailable and the position was unmonitored when this was booked" if m == float("inf")
+            else f"the position had been unmonitored for {m:g} min earlier (live feed unavailable)")
 
 
 def effects(was_open: bool, before: tuple[int, float] | None, after: tuple[int, float] | None) -> dict:
@@ -101,6 +121,12 @@ def first_cross(bars: pd.DataFrame | None, after: datetime, before: datetime, le
         return None
     b = hit.iloc[0]
     return b.ts.to_pydatetime(), float(max(level, b.open))
+
+
+def _blind(r: dict) -> float | None:
+    from sgt.fast import feed_health
+
+    return feed_health.blind_minutes(r.get("unmonitored"))
 
 
 def _rows(db: OpsStore, now: datetime) -> list[dict]:
@@ -176,7 +202,8 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
             db.decide("short", r["id"], r["symbol"], r["status"], "est_closed", LATE, None, exit=px, exit_at=iso(at),
                       official_tape_read_at=iso(now), was=r.get("reason"), was_exit=r.get("est_exit"),
                       was_exit_at=r.get("est_exit_at"), src=src.get("exit_src"), src_note=src.get("exit_src_note"),
-                      basis=BASIS, decided_at=iso(now), was_last=r.get("est_last"),
+                      basis=BASIS, assumption=ASSUMPTION, unmonitored=unmonitored_note(r), decided_at=iso(now),
+                      was_last=r.get("est_last"),
                       was_last_print_at=r.get("est_last_print_at"), effects=effects(was_open, before, _exposure(db)))
             cost = est_costs.cost("short", r["symbol"], r["est_entry_at"], entry) or 0.0
             g = (entry - px) / entry - cost
@@ -192,6 +219,7 @@ def check(db: OpsStore, send, bars: Bars, now: datetime | None = None) -> int:
                         "short", r["symbol"], usd=usd, pct=g, cost=cost, entry=entry, exit_px=px, why=LATE, stop=level,
                         late={"at": at, "found_at": now, "last": r.get("est_last"),
                               "last_at": r.get("est_last_print_at"), "open_through": px > level + 1e-9},
+                        blind_min=_blind(r),
                         day=brief.day_words("shorts", day["closed"][0], day["closed"][1] * v, day["open"][0],
                                             day["open"][1] * v), link=chartserver.link()),
                     lambda: out_text(r, entry, px, LATE, usd, day["closed"][1] * v, day["closed"][0], cost=cost,

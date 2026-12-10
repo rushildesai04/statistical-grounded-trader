@@ -32,6 +32,7 @@ from sgt.decision.intrabar import clean_trades  # noqa: E402
 from sgt.fast import exec_model as em  # noqa: E402
 from sgt.fast import fade  # noqa: E402
 from sgt.intraday.calendar import default_calendar  # noqa: E402
+from sgt.ops import vendor_budget
 
 ET = ZoneInfo("America/New_York")
 BASE = "https://data.alpaca.markets"
@@ -353,7 +354,7 @@ def main() -> int:
     longs = [r for r in longs if ("long", r["id"]) not in have][:APPEND_MAX if args.append else None]
     out = {"meta": {"model": "exec_model v1", "latency_s": em.LATENCY.total_seconds(),
                     "stress_latency_s": em.STRESS_LATENCY.total_seconds(), "generated_at": datetime.now(timezone.utc).isoformat()}}
-    with httpx.Client(base_url=BASE, headers=h, timeout=TIMEOUT) as client:
+    with vendor_budget.client(vendor_budget.BACKGROUND, base_url=BASE, headers=h, timeout=TIMEOUT) as client:
         api = Api(client)
         for name, rows, fn in (("shorts", shorts, short_row), ("longs", longs, long_row)):
             done = []

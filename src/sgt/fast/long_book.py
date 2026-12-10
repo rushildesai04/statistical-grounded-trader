@@ -339,7 +339,8 @@ def price_entry(db: OpsStore, s: pt.Setup, t: pt.Trade, read, symbol: str, now: 
                     if q.get(k) is not None})
         # 2026-12-10 (owner: feed provenance): requested feed, its identifier and version, and the exchange code the
         # vendor put on each side of the quote that priced (or refused) this long
-        out["feed"] = live_feed.stamp(now, ask_exchange=q.get("ask_exchange"), bid_exchange=q.get("bid_exchange"),
+        out["feed"] = live_feed.stamp(now, live_feed.LONG_ENTRY_QUOTE, ask_exchange=q.get("ask_exchange"),
+                                      bid_exchange=q.get("bid_exchange"),
                                       quote_at=q.get("at"))
         if q.get("why") or not _usable(q.get("px")):
             return {**out, "class": UNPRICEABLE,
@@ -828,7 +829,7 @@ def _insert(db: OpsStore, row: dict, s: pt.Setup | None, t: pt.Trade | None, sta
             (row["id"], row["symbol"], row["session"], s.kind if s else None, status, s.trigger if s else None,
              stop, tgt, w, iso(t.entry_ts.to_pydatetime()) if t else None,
              est, est, iso(now), rules, seen, reason, why, record, float(t.entry) if at_offer else None,
-             priced.get("cost_rule") if at_offer else None, fade._feed_json(now)))
+             priced.get("cost_rule") if at_offer else None, fade._feed_json(now, "long")))
         done, rid = cur.rowcount == 1, cur.lastrowid
     if done:       # audit 2026-11-22: the decision record (what the book did with this alert, and on what facts)
         db.decide("long", rid, row["symbol"], None, status, reason, f"{RULE_VERSION}; rules {rules}", fade_id=row["id"],
@@ -950,7 +951,8 @@ def between_candles(r: dict, f: pd.DataFrame, entry_ts: pd.Timestamp, now: datet
         return (pt.Trade(r["kind"], "long", entry_ts, entry, printed, out, "stop", out / entry - 1),
                 {"version": STOP_LOOK_VERSION, "by": STOP_SEEN_BY, "print_px": float(px), "print_at": iso(printed.to_pydatetime()),
                  "looked_at": iso(at_now.to_pydatetime()), "last_closed_candle": last_candle, "stop": stop,
-                 "feed": live_feed.stamp(print_exchange=got.get("x") if isinstance(got.get("x"), str) else None)})
+                 "feed": live_feed.stamp(None, live_feed.LONG_STOP,
+                                         print_exchange=got.get("x") if isinstance(got.get("x"), str) else None)})
     except Exception:  # noqa: BLE001 - an extra look; whatever goes wrong, the candle path decides as before
         log.exception("between-candle stop look of long %s failed", r.get("id"))
         return None

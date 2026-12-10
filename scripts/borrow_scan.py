@@ -221,11 +221,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     import httpx
 
+    from sgt.ops import vendor_budget
     from sgt.config import get_settings
     from sgt.intraday.sources import _alpaca_headers
 
     url = get_settings().alpaca_data_url.rstrip("/") + "/v2/stocks/bars"
-    with httpx.Client(timeout=30) as client:
+    with vendor_budget.client(vendor_budget.BACKGROUND, timeout=30) as client:
         if a.cmd == "record":
             res = record(today, lambda syms, day: day_bars(client, url, _alpaca_headers(), syms, day))
             print("borrow scan: " + json.dumps(res))

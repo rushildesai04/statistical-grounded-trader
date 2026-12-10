@@ -23,6 +23,7 @@ from sgt.core.secrets import get_secret
 from sgt.fast import est_costs, fade
 from sgt.intraday.calendar import default_calendar
 from sgt.ops import charts, model_tape, pagefile
+from sgt.ops import vendor_budget
 from sgt.ops.store import OpsStore, utcnow
 
 log = logging.getLogger("trade_charts")
@@ -163,7 +164,7 @@ def build(trades: list[dict], db: OpsStore | None, now: datetime, standalone: bo
         log.exception("booked dollars unavailable")
         booked_f, booked_l = {}, {}
     fade_score = score.for_trade("fade", None, db=db)    # one lookup: tested, or the forward record in a guard alarm
-    with httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=10) as client:
+    with vendor_budget.client(vendor_budget.BACKGROUND, base_url="https://data.alpaca.markets", headers=h, timeout=10) as client:
         for t in long_rows(db):                          # longs first (owner 2026-11-10 option A)
             key = (t["symbol"], t["session"])
             if key not in cache:

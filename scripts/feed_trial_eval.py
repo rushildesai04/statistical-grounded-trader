@@ -111,14 +111,16 @@ def bounds(day: date):
 
 def candles(tape: Tape, day: date, symbols: list[str], start: datetime, end: datetime) -> list[str]:
     """Delayed data only: each finished candle of the window against the prints of its minute. Says how often the
-    candle's open, high, low and close are the first, highest, lowest and last PRICE-SETTING print, how often they
-    are the first / highest / lowest / last of EVERY print, and the minutes that have prints and no candle."""
+    candle's open, high, low and close are the first, highest, lowest and last print under three readings: the
+    VENDOR'S documented minute-candle table per tape (``print_rules.vendor_bar``), the frozen one-list reading
+    (``price_setting``), and EVERY print; and the minutes that have prints and no candle. Each candle whose open
+    differs from the vendor-table reading is listed with its minute (bounded)."""
     from sgt.fast import feed_trial_eval as ev
 
     n = 0
-    rule = {k: 0 for k in "ohlc"}
-    every = {k: 0 for k in "ohlc"}
+    tallies = {name: {k: 0 for k in "ohlc"} for name in ("vendor", "frozen", "every")}
     no_candle, no_candle_only_excluded, unread, with_excluded = 0, 0, 0, 0
+    differs: list[str] = []
     for sym in symbols:
         fin = tape.bars(sym, day)
         if fin is None:
@@ -132,7 +134,9 @@ def candles(tape: Tape, day: date, symbols: list[str], start: datetime, end: dat
                 unread += 1
             else:
                 key = lambda t: ev._t(t.get("t")) or m                      # noqa: E731
-                ps, allp = sorted(ev.price_setting(prints), key=key), sorted(prints, key=key)
+                srcs = {"vendor": sorted(ev.bar_setting(prints), key=key),
+                        "frozen": sorted(ev.price_setting(prints), key=key), "every": sorted(prints, key=key)}
+                ps = srcs["vendor"]
                 b = by.get(m)
                 if b is None:
                     if prints:
@@ -140,21 +144,28 @@ def candles(tape: Tape, day: date, symbols: list[str], start: datetime, end: dat
                         no_candle_only_excluded += not ps
                 elif ps:
                     n += 1
-                    with_excluded += len(ps) != len(allp)
-                    for src, tally in ((ps, rule), (allp, every)):
+                    with_excluded += len(ps) != len(srcs["every"])
+                    for name, src in srcs.items():
+                        if not src:
+                            continue
                         px = [float(t["p"]) for t in src]
                         want = {"o": px[0], "h": max(px), "l": min(px), "c": px[-1]}
                         for k in "ohlc":
-                            tally[k] += abs(float(b[k]) - want[k]) < 1e-9
+                            tallies[name][k] += abs(float(b[k]) - want[k]) < 1e-9
+                    if abs(float(b["o"]) - float(ps[0]["p"])) >= 1e-9 and len(differs) < 10:
+                        differs.append(f"{sym} {m:%H:%M} UTC: candle open {b['o']}, first candle-setting print {ps[0]['p']} "
+                                       f"(conditions {ps[0].get('c')}, tape {ps[0].get('z')})")
             m += timedelta(minutes=1)
+    line = lambda t: f"open {t['o']}, high {t['h']}, low {t['l']}, close {t['c']}"          # noqa: E731
     return [f"finished candles against their prints, {day}, {', '.join(symbols)}, {start:%H:%M}-{end:%H:%M} UTC "
             f"(delayed official data; no capture, no trade result):",
-            f"  candles compared: {n} (of them {with_excluded} had at least one print that is not price-setting)",
-            f"  equal to the price-setting prints: open {rule['o']}, high {rule['h']}, low {rule['l']}, close {rule['c']}",
-            f"  equal to every print, excluded ones included: open {every['o']}, high {every['h']}, low {every['l']}, "
-            f"close {every['c']}",
-            f"  minutes with prints and no candle: {no_candle} (of them {no_candle_only_excluded} had no price-setting print)",
-            f"  reads that failed (not counted above): {unread}"]
+            f"  candles compared: {n} (of them {with_excluded} had at least one print that does not set a candle's price)",
+            f"  equal under the vendor's documented minute-candle table, per tape: {line(tallies['vendor'])}",
+            f"  equal under the frozen one-list reading (opening and closing prints excluded): {line(tallies['frozen'])}",
+            f"  equal to every print, excluded ones included: {line(tallies['every'])}",
+            f"  minutes with prints and no candle: {no_candle} (of them {no_candle_only_excluded} had no candle-setting print)",
+            f"  reads that failed (not counted above): {unread}",
+            *[f"  open differs under the vendor table: {d}" for d in differs]]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -173,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from sgt.fast import feed_trial_eval as ev
 
-    with fade_live.data_client() as client:
+    from sgt.ops import vendor_budget
+
+    with fade_live.data_client(vendor_budget.DIAGNOSTIC) as client:    # never ahead of a book's read
         tape = Tape(client)
         if args.step == "candles":
             day = date.fromisoformat(args.day)

@@ -86,6 +86,37 @@ def official(tape: str, conds: tuple[str, ...]) -> bool:
     return AVERAGE[plan] not in s if plan else not (s & set(AVERAGE.values()))
 
 
+# --- the data vendor's MINUTE CANDLES: which prints set their prices (2026-12-10) --------------------------------------
+# Owner 2026-12-10: "Resolve the single candle-open mismatch. Classify it using the source trades, conditions, and
+# revision times. Complete the relevant second-tape verification where necessary before claiming general
+# bar-construction correctness." The one mismatch of 205 candles (GMM, tape C, 2026-12-09 09:30 ET) was the opening
+# cross: a print with conditions "@", "O", "X". The frozen list above calls "O" (and "6", the closing print) not
+# price-setting; the vendor's candle takes it as its open, and both tape plans agree with the vendor (CTS: Market
+# Center Opening Trade updates the consolidated last and high / low; UTP section 3.14.2: "O Opening Prints" Yes / Yes).
+# So the comparison's rule was wrong for candles, not the candle. This reading is the vendor's own documented table
+# for MINUTE bars (its market-data FAQ, "How are bars aggregated?", page updated 2026-09-21, read 2026-12-10), per
+# tape: the codes whose prints do NOT update a minute candle's open / close and high / low. "A trade can have more
+# than one condition. In this case the strictest rule is applied." The vendor states that it does not apply the
+# plans' footnote rules, and its minute candles differ from the plans' consolidated last-sale rules in two named
+# ways: extended-hours prints ("T") DO update a minute candle, and the plans' "first trade of the day only" codes
+# (Z, P, 4, and G on tape C) do NOT. It is used only where a candle is compared with its prints (the trial
+# evaluator); the frozen list and every registered calculation are untouched.
+VENDOR_BAR = "vendor-minute-bar-v1 2026-12-10"
+VENDOR_BAR_NO_PRICE = {
+    CTA: frozenset({"B", "C", "H", "I", "M", "N", "P", "Q", "R", "U", "V", "Z", "4", "7", "9"}),
+    UTP: frozenset({"C", "G", "H", "I", "M", "N", "P", "Q", "R", "U", "V", "W", "Z", "4", "7", "9"}),
+}
+
+
+def vendor_bar(tape: str | None, conds) -> bool:
+    """Does a print with these conditions set a vendor minute candle's prices? An unknown tape reads the stricter
+    way: a code that is excluded on either plan is excluded."""
+    s = set(conds or ())
+    plan = PLAN.get(tape or "")
+    no = VENDOR_BAR_NO_PRICE[plan] if plan else VENDOR_BAR_NO_PRICE[CTA] | VENDOR_BAR_NO_PRICE[UTP]
+    return not (s & no)
+
+
 # --- the official record's cleaning with ONE verified correction (average-price prints, per tape): PROPOSED ----------------
 # Scope, by name (owner 2026-12-01): this corrects the reading of the average-price code and nothing else. It is NOT a
 # claim that every other condition letter is read correctly. Noticed and deliberately left as the frozen list has them:

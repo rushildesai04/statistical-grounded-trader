@@ -281,8 +281,11 @@ def test_an_exit_text_of_a_position_that_was_unmonitored_says_so_and_calls_the_e
 
 def test_the_provenance_stamp_names_requested_feed_identifier_version_time_and_what_the_answer_said_of_its_source():
     s = live_feed.stamp(T0, print_exchange="V", print_at="2026-12-10T14:59:58+00:00", bid_exchange=None)
-    assert s == {"rule": live_feed.PROVENANCE, "requested": "iex", "id": "iex-v0", "at": T0.isoformat(),
-                 "print_exchange": "V", "print_at": "2026-12-10T14:59:58+00:00"}
+    assert s == {"rule": live_feed.PROVENANCE, "role": "context", "requested": "iex", "id": "iex-v0",
+                 "at": T0.isoformat(), "print_exchange": "V", "print_at": "2026-12-10T14:59:58+00:00"}
+    assert live_feed.stamp(T0, "short")["role"] == "short"
+    long_row = live_feed.stamp(T0, "long")                   # a long row carries its three inputs apart (decision F3)
+    assert long_row["roles"] == {"setup": "iex-v0", "entry_quote": "iex-v0", "stop": "iex-v0"} and "id" not in long_row
     assert "actual" not in s and "source" not in s           # the requested feed is never restated as the actual one
 
 
@@ -308,3 +311,109 @@ def test_a_process_that_starts_while_the_feed_is_still_away_keeps_the_span_open_
     assert r.fail(T0 + timedelta(minutes=1)) is False and r.fail(T0 + timedelta(minutes=1, seconds=10)) is True
     got = fh.spans(row(db, "fade_trades", a)["unmonitored"])
     assert len(got) == 1 and got[0]["from"] == T0.isoformat() and got[0]["to"] is None      # one span, never closed
+
+
+# ---- decision F4 (2026-12-10): success is fresh, valid data; a quiet market is not a stale feed ----------------------
+
+def snap(trade_age=1.0, quote_age=0.5, now=T0, **over):
+    t = lambda age: (now - timedelta(seconds=age)).strftime("%Y-%m-%dT%H:%M:%S.%f") + "123Z"   # noqa: E731
+    body = {"latestTrade": {"t": t(trade_age), "p": 600.1, "s": 100}, "latestQuote": {"t": t(quote_age), "bp": 600.0, "ap": 600.2}}
+    body.update(over)
+    return body
+
+
+def test_a_probe_is_judged_on_its_content_never_on_the_http_code_alone():
+    assert fh.judge(200, snap(), T0, True)[0] == fh.FRESH
+    assert fh.judge(200, snap(trade_age=300, quote_age=20), T0, True)[0] == fh.FRESH        # the NEWER stamp decides
+    v, why = fh.judge(200, snap(trade_age=300, quote_age=90), T0, True)                     # HTTP 200 over frozen data
+    assert v == fh.STALE and "90 s old in the regular session" in why
+    assert fh.judge(200, snap(trade_age=7200, quote_age=7200), T0, False)[0] == fh.QUIET    # closed market: valid, not stale
+    for status, body in ((503, None), (429, None), (200, None), (200, []), (200, {}), (200, snap(latestQuote=None)),
+                         (200, snap(latestTrade={"t": "yesterday", "p": 1})), (200, snap(latestQuote={"t": "x", "bp": 0, "ap": 0})),
+                         (200, snap(trade_age=-60, quote_age=-60))):                       # stamps a minute AHEAD of our clock
+        assert fh.judge(status, body, T0, True)[0] == fh.MISSING, (status, body)
+    assert fh.GOOD == (fh.FRESH, fh.QUIET) and fh.FRESH_S == 60.0 and fh.CANARY_S == 30.0
+
+
+class Canary:
+    """A guard whose probe answers from a script of verdicts, with the regular session open or shut."""
+    def __init__(self, db, verdicts, regular=True):
+        self.h, self.sent, self.verdicts, self.asked, self.open = fh.Health(), [], list(verdicts), 0, regular
+        self.g = fh.Guard(db, self.h, probe=self.probe, send=self.sent.append, skip_entries=fade.feed_skip,
+                          regular=lambda at: self.open)
+
+    def probe(self):
+        self.asked += 1
+        return self.verdicts.pop(0) if self.verdicts else (fh.MISSING, "script ended")
+
+    def step(self, at, ok=True):
+        if ok is not None:
+            self.h.note(ok, "" if ok else "HTTP 503")
+        return self.g.step(at)
+
+
+def test_a_feed_that_answers_200_over_stale_data_is_caught_by_the_same_two_pass_rule(db):
+    a = short(db, "AAA")
+    c = Canary(db, [(fh.FRESH, "1 s old"), (fh.STALE, "90 s old"), (fh.STALE, "100 s old")])
+    assert c.step(T0) is False and c.asked == 1                              # the canary ran and was fresh
+    assert c.step(T0 + timedelta(seconds=10)) is False and c.asked == 1      # not due again for CANARY_S
+    assert c.step(T0 + timedelta(seconds=30)) is False and c.asked == 2      # stale once: one failed pass, no alarm yet
+    assert c.h.state == fh.OK and c.sent == []
+    # ... although every book request of that pass answered HTTP 200, the very next pass probes again
+    assert c.step(T0 + timedelta(seconds=40)) is True and c.asked == 4       # the canary, then the first recovery probe
+    assert c.h.state == fh.UNAVAILABLE and "stale data" in c.h.why
+    assert len(c.sent) == 1 and "not giving current data (stale data: 100 s old)" in c.sent[0]
+    assert fh.spans(row(db, "fade_trades", a)["unmonitored"])[0]["to"] is None
+
+
+def test_one_stale_canary_followed_by_a_fresh_one_is_not_an_outage(db):
+    c = Canary(db, [(fh.STALE, "61 s old"), (fh.FRESH, "0 s old"), (fh.STALE, "61 s old"), (fh.FRESH, "0 s old")])
+    for sec in (0, 10, 20, 40, 50):                                          # bad -> probed again on the next pass;
+        assert c.step(T0 + timedelta(seconds=sec)) is False                  # good -> not again for CANARY_S
+    assert c.h.state == fh.OK and c.sent == [] and c.asked == 4
+
+
+def test_outside_the_regular_session_no_canary_runs_and_a_quiet_market_is_never_an_outage(db):
+    c = Canary(db, [], regular=False)
+    for i in range(10):
+        assert c.step(T0 + timedelta(seconds=30 * i), ok=None) is False       # no book request either: nothing decides
+    assert c.asked == 0 and c.h.state == fh.OK and c.sent == []
+
+
+def test_recovery_needs_fresh_valid_data_twice_and_an_http_success_over_stale_data_does_not_count(db):
+    a = short(db, "AAA")
+    c = Canary(db, [(fh.STALE, "200 s old"), (fh.FRESH, "1 s old"), (fh.STALE, "70 s old"), (fh.FRESH, "1 s old"),
+                    (fh.QUIET, "closed"), (fh.MISSING, "after")], regular=False)
+    c.step(T0, ok=False)
+    assert c.step(T0 + timedelta(seconds=10), ok=False) is True and c.h.state == fh.UNAVAILABLE      # probe 1: stale
+    assert c.step(T0 + timedelta(seconds=20), ok=None) is True               # fresh: one good probe
+    assert c.step(T0 + timedelta(seconds=30), ok=None) is True               # stale: the run starts again
+    assert c.step(T0 + timedelta(seconds=40), ok=None) is True               # fresh: one
+    assert c.step(T0 + timedelta(seconds=50), ok=None) is False              # a valid quiet market: two -> back
+    assert c.h.state == fh.OK and len(c.sent) == 2 and "answering again" in c.sent[1]
+    sp = fh.spans(row(db, "fade_trades", a)["unmonitored"])
+    assert len(sp) == 1 and sp[0]["to"] is not None and sp[0]["blind_s"] == 40.0
+
+
+def test_recovery_does_nothing_twice_and_enters_nothing_whose_minute_ended_while_the_feed_was_away(db):
+    """Decision F4: "Test recovery without duplicate actions or retrospective entries."."""
+    a = short(db, "AAA")
+    gone = short(db, "GONE", status="pending", posted=T0 - timedelta(minutes=3))      # its entry minute ends in the outage
+    r = Rig(db, probes=[True, True])
+    r.fail(T0), r.fail(T0 + timedelta(seconds=10))                           # down: marked, told, probe 1 good
+    assert r.h.state == fh.UNAVAILABLE and len(r.sent) == 1
+    assert r.g.step(T0 + timedelta(seconds=20)) is False and r.h.state == fh.OK   # probe 2 good: back, in this pass
+    with db.read() as c:
+        audits = [x[0] for x in c.execute("SELECT event FROM audit WHERE event LIKE 'feed_%' ORDER BY id")]
+    assert audits == ["feed_down", "feed_back"] and len(r.sent) == 2
+    before = (row(db, "fade_trades", a), row(db, "fade_trades", gone), list(r.sent))
+    for i in range(3, 9):                                                    # six more good passes: nothing is repeated
+        assert r.good(T0 + timedelta(seconds=10 * i)) is False
+    with db.read() as c:
+        audits = [x[0] for x in c.execute("SELECT event FROM audit WHERE event LIKE 'feed_%' ORDER BY id")]
+    assert audits == ["feed_down", "feed_back"] and r.sent == before[2]
+    assert row(db, "fade_trades", a) == before[0] and len(fh.spans(before[0]["unmonitored"])) == 1
+    # the alert whose registered entry minute ended while the feed was away stays not entered, with that reason:
+    # the book that runs again after recovery finds no pending row to enter after the fact
+    g = row(db, "fade_trades", gone)
+    assert g == before[1] and g["status"] == "skipped" and g["reason"] == fade.FEED_REASON and g["est_entry"] is None

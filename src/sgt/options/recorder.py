@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from sgt.ops import vendor_budget
 from sgt.options import contracts as oc
 
 ET = ZoneInfo("America/New_York")
@@ -66,7 +67,7 @@ class ReadOnly:
     def __init__(self, trading_url: str, data_url: str, key: str, secret: str, *, sleep: Callable[[float], None] = time.sleep,
                  http: httpx.Client | None = None, spacing: float = SPACING_S) -> None:
         self._base = {"trading": trading_url.rstrip("/"), "data": data_url.rstrip("/")}
-        self._http = http or httpx.Client(timeout=TIMEOUT_S, headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
+        self._http = http or vendor_budget.client(vendor_budget.BACKGROUND, timeout=TIMEOUT_S, headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
         self._sleep, self._spacing, self.requests = sleep, spacing, 0
 
     def get(self, base: str, path: str, **params: object) -> tuple[int, dict | None]:

@@ -115,8 +115,9 @@ def test_a_pass_records_each_feed_under_its_own_identifier_with_sent_received_an
     api, clock = Api(), Clock()
     out = ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=1)
     assert out.startswith("feed trial 2026-12-07: 1 passes, 0 failed")
-    head, p = lines(root)
+    head, p, *after = lines(root)
     assert head["v"] == ft.VERSION and head["feeds"] == {"sip": "sip-v1", "iex": "iex-v0"} and head["access"]["entitled"]
+    assert all("look" in x for x in after)                                             # only minute-end looks follow a pass
     assert [s["symbol"] for s in p["stocks"]] == ["BFRG", "OFAL", "ELPW"]              # open, then entry, then watch
     assert p["stocks"][0]["roles"][0]["role"] == "short open" and p["stocks"][0]["roles"][0]["stop"] == pytest.approx(3.636)
     assert p["stocks"][1]["roles"][0]["entry_minute"].startswith("2026-12-07T15:00:00")
@@ -290,3 +291,75 @@ def test_the_reader_bounds_size_and_reports_every_kind_of_answer_as_it_was():
     assert r.get(path, symbols="TEXT", feed="sip") == (200, None) and r.get(path, symbols="LIST", feed="sip") == (200, None)
     assert r.get(path, symbols="DOWN", feed="sip") == (0, None)
     r.close()
+
+
+# ---- version 2 (2026-12-10): minute-end looks, so the 15 s candle-delivery bound can be decided -----------------------
+
+class Slow(Api):
+    """The candle of the minute that just ended appears ``after`` seconds past the minute's end (never, if None)."""
+    def __init__(self, clock, after):
+        super().__init__()
+        self.clock, self.after = clock, after
+
+    def get(self, path, **params):
+        status, body = super().get(path, **params)
+        if path.endswith("/bars") and status == 200:
+            now = self.clock.at
+            end = now.replace(second=0, microsecond=0)
+            minute = end - timedelta(minutes=1)
+            there = self.after is not None and (now - end).total_seconds() >= self.after
+            bars = [{"t": minute.strftime("%Y-%m-%dT%H:%M:%SZ"), "o": 1, "h": 1, "l": 1, "c": 1, "v": 10, "n": 2}] if there else []
+            body = {"bars": {s: list(bars) for s in str(params["symbols"]).split(",")}}
+        return status, body
+
+
+def looks_of(root):
+    return [x for x in lines(root) if "look" in x]
+
+
+def test_minute_end_looks_run_every_second_until_the_candle_is_held_and_then_stop(box):
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "ELPW", "filtered", minutes_ago=30, reason=ft.fade.REPEAT_REASON)        # a long watch: its candles are read
+    clock = Clock()
+    api = Slow(clock, after=6.0)
+    ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=1)
+    got = looks_of(root)
+    assert got and all(x["minute"].startswith("2026-12-07T14:59:00") and x["symbols"] == ["ELPW"] for x in got)
+    held = [bool(x["reads"][0]["items"]["ELPW"]) for x in got]
+    assert held[-1] is True and not any(held[:-1])                                     # it stops at the first look that holds it
+    sent = [datetime.fromisoformat(x["reads"][0]["sent"]) for x in got]
+    gaps = [(b - a).total_seconds() for a, b in zip(sent, sent[1:])]
+    assert gaps and max(gaps) <= ft.LOOK_S + 0.5                                       # about a second apart, never 15
+    first_held = datetime.fromisoformat(got[-1]["reads"][0]["received"])
+    assert 6.0 <= (first_held - OPEN).total_seconds() <= 6.0 + ft.LOOK_S + 0.5         # known to within one look
+    assert all(x["reads"][0]["feed"] == "sip-v1" and x["reads"][0]["kind"] == "bars" for x in got)    # the full tape only
+    assert json.loads((root / "2026-12-07.status.json").read_text())["looks"] == len(got)
+
+
+def test_a_candle_that_never_comes_is_looked_for_until_twenty_seconds_and_no_longer_and_the_budget_holds(box):
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "ELPW", "filtered", minutes_ago=30, reason=ft.fade.REPEAT_REASON)
+    clock = Clock()
+    api = Slow(clock, after=None)
+    ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=4)         # a minute of passes
+    got = looks_of(root)
+    for_first = [x for x in got if x["minute"].startswith("2026-12-07T14:59:00")]
+    last = datetime.fromisoformat(for_first[-1]["reads"][0]["sent"])
+    assert 15.0 < (last - OPEN).total_seconds() <= ft.LOOK_FOR_S + 0.5                 # past the 15 s bound, not past 20 s
+    assert len(for_first) <= ft.LOOK_FOR_S / ft.LOOK_S + 1
+    assert len(api.calls) <= ft.MAX_PER_MINUTE + 10                                    # one minute and a few seconds of requests
+    assert (ft.LOOK_S, ft.LOOK_FROM_S, ft.LOOK_FOR_S, ft.MAX_PER_MINUTE) == (1.0, 0.3, 20.0, 60)
+
+
+def test_a_refusal_met_in_a_minute_end_look_stops_the_capture_with_no_fallback(box):
+    db, path, root = box
+    (root / "ON").write_text("")
+    alert(db, "PRE", "filtered", minutes_ago=5, reason="outside 09:30-15:44")          # never an event: no candle symbol
+    alert(db, "SOLO", "open", est_entry=3.0, est_entry_at=OPEN.isoformat())            # an open short (the long watches it too)
+    clock = Clock()
+    api = Api({"sip": lambda n: 403 if n >= 9 else 200, "iex": 200})                   # refused from the 9th request on
+    out = ft.run(api, root, path, now_fn=clock.now, sleep=clock.sleep, max_passes=50)
+    assert "refused (HTTP 403)" in out and "no fallback" in out
+    assert not (root / "OFF").exists()                                                 # a refusal is not a self switch-off

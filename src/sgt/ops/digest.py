@@ -870,6 +870,10 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         lines.append(feed_line or f"feed: the alert books read {live_feed.requested()} "
                                   f"({live_feed.stamp().get('id')}); no outage is on record today and no position "
                                   "was unmonitored")
+        from sgt.ops import vendor_budget        # 2026-12-10: only on a day something was held back or refused for rate
+        budget_line = vendor_budget.report_line()
+        if budget_line:
+            lines.append(budget_line)
     except Exception:  # noqa: BLE001 - informational line
         lines.append("gates check: unavailable")
     try:                                         # audit 2026-11-21: the official record against the bot's own timing

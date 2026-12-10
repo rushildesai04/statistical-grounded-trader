@@ -1,4 +1,4 @@
-"""Evaluator of the full-tape trial (`feed-trial-eval-v1`): the capture's records against the measures fixed before
+"""Evaluator of the full-tape trial (`feed-trial-eval-v2`): the capture's records against the measures fixed before
 any data (docs/findings/proposal_realtime_feed_shadow_2026-11-27.md, section 5, M1 to M10, and its amendment of
 2026-12-04, M11).
 
@@ -37,16 +37,18 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable, Protocol
 
-VERSION = "feed-trial-eval-v1 2026-12-10"
+VERSION = "feed-trial-eval-v2 2026-12-10"
 FULL_ID, FREE_ID = "sip-v1", "iex-v0"
 # ---- the fixed criteria (proposal section 5 and amendment; pinned by tests/fast/test_feed_trial_eval.py) -------------
 SESSIONS_MIN, SESSIONS_MAX, ALERTS_MIN = 10, 20, 40
 PASS_S = 15.0                                   # the long book's pass; "one pass" in M2, M6, M11
 M2_WITHIN_S, M2_SHARE = 15.0, 0.995             # structural
 M2_TIGHT_S, M2_TIGHT_SHARE = 5.0, 0.95          # provisional: reported, not a pass / fail line
+CLOCK_TOL_S = 2.0                               # a validity check of the receipt clock (not a measure's threshold)
 M3_MISSING_SHARE = 0.005
 M5_AGREE_SHARE = 0.95
 M6_LONG_S, M6_SHORT_S, M6_SHARE = 17.0, 12.0, 0.95      # one pass plus 2 s; structural
@@ -116,6 +118,7 @@ class Session:
     status: dict = field(default_factory=dict)
     torn: int = 0                                  # lines that could not be read (a torn write is counted, not hidden)
     problem: str | None = None                     # why this session is not a full one (None = full)
+    looks: list[dict] = field(default_factory=list)  # capture v2: the minute-end candle looks between two passes
 
 
 def load(root: Path, day: date) -> Session:
@@ -134,6 +137,8 @@ def load(root: Path, day: date) -> Session:
                 s.torn += 1
             elif "pass" in rec and isinstance(rec.get("reads"), list):
                 s.passes.append(rec)
+            elif "look" in rec and isinstance(rec.get("reads"), list):
+                s.looks.append(rec)
             elif "start" in rec:
                 s.headers.append(rec)
     st = Path(root) / f"{day}.status.json"
@@ -244,42 +249,83 @@ def m1(ss: list[Session]) -> dict:
 # ---- M2, and the candles every later measure uses -------------------------------------------------------------------
 
 def _candles(s: Session) -> dict:
-    """Per symbol: the looks at its candles. {"looks": [(received, {minute: bar})], "first": {...}, "last": {...}}"""
+    """Per symbol: the looks at its candles, in the order they were received.
+    {"looks": [(sent, received, {minute: bar})], "failed": n}. A pass's candle read is a look; so is each
+    minute-end look of capture v2 (for the symbols that look asked for)."""
     out: dict[str, dict] = {}
+
+    def add(want, r) -> None:
+        got_at = _t(r.get("received"))
+        if got_at is None:
+            return
+        sent = _t(r.get("sent")) or got_at
+        items = r.get("items") if r.get("ok") else None
+        for sym in want:
+            d = out.setdefault(sym, {"looks": [], "failed": 0})
+            if not isinstance(items, dict):
+                d["failed"] += 1                            # a look whose request failed shows nothing: counted
+                continue
+            bars = {}
+            for b in items.get(sym) or []:
+                m = _t(b.get("t")) if isinstance(b, dict) else None
+                if m is not None:
+                    bars[m] = b
+            d["looks"].append((sent, got_at, bars))
     for p in s.passes:
         want = {sym for sym, _ in _roles(p, "long")}
         for r in _reads(p, FULL_ID, "bars"):
-            got_at = _t(r.get("received"))
-            if got_at is None:
-                continue
-            items = r.get("items") if r.get("ok") else None
-            for sym in want:
-                d = out.setdefault(sym, {"looks": [], "failed": 0})
-                if not isinstance(items, dict):
-                    d["failed"] += 1                        # a look whose request failed shows nothing: counted
-                    continue
-                bars = {}
-                for b in items.get(sym) or []:
-                    m = _t(b.get("t")) if isinstance(b, dict) else None
-                    if m is not None:
-                        bars[m] = b
-                d["looks"].append((got_at, bars))
+            add(want, r)
+    for lk in s.looks:
+        want = {str(x) for x in lk.get("symbols") or []}
+        for r in lk.get("reads") or []:
+            if isinstance(r, dict) and r.get("kind") in ("bars", "budget"):
+                add(want, r)
+    for d in out.values():
+        d["looks"].sort(key=lambda x: x[1])
     return out
+
+
+def clock_check(ss: list[Session]) -> dict:
+    """The clock the receipt times are read from, against the vendor's own ``Date`` header (whole seconds) on the
+    same answers: ``received - Date`` lies in [0, 1 s + the answer's travel] when the two clocks agree."""
+    lo = hi = None
+    n = 0
+    for s in ss:
+        for rec in list(s.passes) + list(s.looks):
+            for r in rec.get("reads") or []:
+                if not isinstance(r, dict) or not r.get("server_date"):
+                    continue
+                got = _t(r.get("received"))
+                try:
+                    srv = parsedate_to_datetime(str(r["server_date"]))
+                except (TypeError, ValueError):
+                    continue
+                if got is None or srv is None:
+                    continue
+                if srv.tzinfo is None:
+                    srv = srv.replace(tzinfo=timezone.utc)
+                d = (got - srv).total_seconds()
+                lo, hi, n = d if lo is None else min(lo, d), d if hi is None else max(hi, d), n + 1
+    if not n:
+        return {"checked": 0, "ok": None, "note": "no answer carried the vendor's Date header: the clock is not checked"}
+    ok = lo >= -CLOCK_TOL_S and hi <= 1.0 + CLOCK_TOL_S
+    return {"checked": n, "ok": ok, "received_minus_vendor_date_s": [round(lo, 2), round(hi, 2)],
+            "tolerance": f"inside [-{CLOCK_TOL_S:g}, {1 + CLOCK_TOL_S:g}] s"}
 
 
 def m2(ss: list[Session]) -> dict:
     within = later = straddle = tight = n = 0
     unwatched = failed = 0
-    worst = []
+    worst, widths = [], []
     for s in ss:
         for sym, d in _candles(s).items():
             failed += d["failed"]
             looks = d["looks"]
             if not looks:
                 continue
-            first_look = looks[0][0]
+            first_look = looks[0][1]
             seen: set = set()
-            for i, (at, bars) in enumerate(looks):
+            for i, (_sent, at, bars) in enumerate(looks):
                 for m in bars:
                     if m in seen:
                         continue
@@ -292,9 +338,12 @@ def m2(ss: list[Session]) -> dict:
                         seen.discard(m)
                         continue
                     upper = (at - end).total_seconds()
-                    before = [a for a, _ in looks[:i] if a >= end]
+                    # the look before, SENT after the minute's end, did not hold it: the candle was not there when
+                    # that request left, which is the latest moment that look can vouch for
+                    before = [snt for snt, _got, _ in looks[:i] if snt >= end]
                     lower = (before[-1] - end).total_seconds() if before else 0.0
                     n += 1
+                    widths.append(upper - lower)
                     tight += upper <= M2_TIGHT_S
                     if upper <= M2_WITHIN_S:
                         within += 1
@@ -303,20 +352,47 @@ def m2(ss: list[Session]) -> dict:
                         worst.append({"symbol": sym, "minute": m.isoformat(), "held_after_s": [round(lower, 1), round(upper, 1)]})
                     else:
                         straddle += 1
+    clock = clock_check(ss)
     if not n:
-        return _result("M2", "not computable", n=0, missing=f"no closed candle was first seen while watched "
+        return _result("M2", "not computable", n=0, clock=clock, missing=f"no closed candle was first seen while watched "
                        f"({unwatched} closed before the first look, {failed} failed looks)")
     status = ("pass" if within / n >= M2_SHARE else "fail" if later / n > 1 - M2_SHARE else "not decidable")
+    why = "'not decidable': too many candles were first held in an interval that contains the bound"
+    if clock.get("ok") is False:
+        # the receipt times cannot be placed against the minute's end: no count above proves anything either way
+        status, why = "not decidable", ("'not decidable': the clock the receipt times are read from disagrees with the "
+                                        "vendor's by more than the tolerance")
+    widths.sort()
     return _result("M2", status, n=n, within=within, proved_later=later, interval_straddles=straddle,
                    share_within=round(within / n, 4), tight_share_reported=round(tight / n, 4),
+                   interval_width_s={"median": round(widths[len(widths) // 2], 2), "widest": round(widths[-1], 2)},
+                   clock=clock,
                    missing={"closed before the first look": unwatched, "failed looks": failed},
                    cases=worst[:LIST_MAX],
                    criterion=f"at least {M2_SHARE:.1%} held within {M2_WITHIN_S:.0f} s of the minute's end (structural); "
                              f"{M2_TIGHT_S:.0f} s at {M2_TIGHT_SHARE:.0%} is provisional and only reported",
-                   note="'not decidable': the looks are too far apart to prove the candle arrived inside the bound")
+                   note=why)
 
 
 # ---- M3 and M4 ------------------------------------------------------------------------------------------------------
+
+def bar_setting(trades: list[dict]) -> list[dict]:
+    """The prints that set a VENDOR MINUTE CANDLE's prices, by the vendor's own documented table per tape
+    (``print_rules.vendor_bar``, 2026-12-10): where a candle is compared with its prints, this is the rule the candle
+    was built by. (The 2026-12-09 check used ``price_setting`` and found one open in 205 differing: an opening
+    cross, which that list excludes and the vendor's candle, and both tape plans, include.)"""
+    from sgt.fast import print_rules
+
+    out = []
+    for t in trades or []:
+        if not isinstance(t, dict):
+            continue
+        p, sz = _num(t.get("p")), _num(t.get("s"))
+        if p is None or sz is None or p <= 0 or sz <= 0 or not print_rules.vendor_bar(t.get("z"), t.get("c")):
+            continue
+        out.append(t)
+    return out
+
 
 def price_setting(trades: list[dict]) -> list[dict]:
     """The prints that set a candle's prices: a positive price and size, and no condition of NOT_PRICE_SETTING."""
@@ -341,7 +417,7 @@ def adjudicate(live: dict | None, finished: dict | None, trades: list[dict] | No
         return "agree"
     if trades is None:
         return "unadjudicated"
-    ps = price_setting(trades)
+    ps = bar_setting(trades)
     truth = (max(float(t["p"]) for t in ps), min(float(t["p"]) for t in ps)) if ps else None
     if truth == b:
         return "live wrong"
@@ -352,7 +428,7 @@ def adjudicate(live: dict | None, finished: dict | None, trades: list[dict] | No
 
 def _watched_minutes(d: dict) -> list[datetime]:
     """The full minutes inside a symbol's watch: ended after its first look, and at or before its last look."""
-    looks = [a for a, _ in d["looks"]]
+    looks = [got for _, got, _ in d["looks"]]
     if len(looks) < 2:
         return []
     m = looks[0].replace(second=0, microsecond=0)
@@ -378,7 +454,7 @@ def m3_m4(ss: list[Session], official: Official | None) -> tuple[dict, dict]:
             fin = None if fin_rows is None else {_t(b.get("t")): b for b in fin_rows if isinstance(b, dict)}
             first: dict = {}
             last: dict = {}
-            for _, bars in d["looks"]:
+            for _, _, bars in d["looks"]:
                 for m, b in bars.items():
                     first.setdefault(m, b)
                     last[m] = b
@@ -396,7 +472,7 @@ def m3_m4(ss: list[Session], official: Official | None) -> tuple[dict, dict]:
                     if prints is None:
                         unread += 1
                         continue
-                    ps = price_setting(prints)
+                    ps = bar_setting(prints)
                     if done is None and not prints:
                         no_trade += 1
                     elif done is None and not ps:
@@ -472,7 +548,7 @@ def m5(ss: list[Session], official: Official | None, live: Live | None, decide: 
                 unread += 1                                   # still being watched at the close, or a record unread
                 continue
             last: dict = {}
-            for _, bars in candles.get(row["symbol"], {"looks": []})["looks"]:
+            for _, _, bars in candles.get(row["symbol"], {"looks": []})["looks"]:
                 last.update(bars)
             try:
                 truth = decide(fin, row)
@@ -733,9 +809,9 @@ def m9(ss: list[Session], forced_test: bool | None) -> dict:
 def m10(ss: list[Session], plan_limit: int | None, cadence: dict | None, lock_waits: int | None) -> dict:
     per_min: Counter = Counter()
     for s in ss:
-        for p in s.passes:
+        for p in list(s.passes) + list(s.looks):            # every request the capture sent, the minute-end looks too
             for r in p.get("reads") or []:
-                at = _t(r.get("sent"))
+                at = _t(r.get("sent")) if isinstance(r, dict) else None
                 if at is not None:
                     per_min[at.replace(second=0, microsecond=0)] += 1
     if not per_min:

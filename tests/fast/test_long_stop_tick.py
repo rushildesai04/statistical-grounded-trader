@@ -59,7 +59,7 @@ def test_a_print_at_the_stop_closes_at_the_stop_one_tick_above_does_not_and_a_pr
     assert seen == {"version": "long-stop-look-v1 2026-11-25", "by": "a free-feed print between candles", "print_px": 10.2, "print_at": printed.isoformat(),
                     "looked_at": (BOOKED + pd.Timedelta(seconds=45)).isoformat(),
                     "last_closed_candle": ENTRY_TS.isoformat(), "stop": 10.2,
-                    "feed": {"rule": "feed-provenance-v1 2026-12-10", "requested": "iex", "id": "iex-v0"}}      # 2026-12-10: which feed the print came from
+                    "feed": {"rule": "feed-provenance-v2 2026-12-10", "role": "long_stop", "requested": "iex", "id": "iex-v0"}}      # 2026-12-10: which feed the print came from
     assert look(10.2001, printed) is None                                      # the level is the stop, unchanged
     t, seen = look(10.05, printed)
     assert t.exit == 10.05 and seen["print_px"] == 10.05                       # under the stop: the print, not the stop
@@ -115,7 +115,7 @@ def test_the_live_book_closes_once_keeps_the_record_and_says_what_it_is(db):
                                           "by": "a free-feed print between candles", "print_px": 10.15,
                                           "print_at": printed.isoformat(), "looked_at": pd.Timestamp(at(3, 30)).isoformat(),
                                           "last_closed_candle": ENTRY_TS.isoformat(), "stop": 10.2,
-                                          "feed": {"rule": "feed-provenance-v1 2026-12-10", "requested": "iex", "id": "iex-v0"}}
+                                          "feed": {"rule": "feed-provenance-v2 2026-12-10", "role": "long_stop", "requested": "iex", "id": "iex-v0"}}
     assert (t["stop"], t["target"], t["est_entry"]) == (10.2, pytest.approx(11.25), 10.55)      # nothing else moved
     # 2026-12-08: the short exit text. How the stop was seen stays on the row (above) and in the nightly record
     # line (below); the text says what a stop is and that the price is an estimate

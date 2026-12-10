@@ -1092,13 +1092,14 @@ def _blind_min(r) -> float | None:
         return None
 
 
-def _feed_json(now: datetime, **actual) -> str | None:
-    """The feed provenance of a row or of one of its steps, as JSON (``live_feed.stamp``; owner 2026-12-10). A record:
-    failing to build it never changes what the book does (None, logged)."""
+def _feed_json(now: datetime, role: str = "short", **actual) -> str | None:
+    """The feed provenance of a row or of one of its steps, as JSON (``live_feed.stamp``; owner 2026-12-10), under
+    the ROLE the number was read for (the short book's prints by default; a long row passes "long" and carries its
+    three inputs apart). A record: failing to build it never changes what the book does (None, logged)."""
     try:
         from sgt.fast import live_feed
 
-        return json.dumps(live_feed.stamp(now, **actual))
+        return json.dumps(live_feed.stamp(now, role, **actual))
     except Exception:  # noqa: BLE001 - a record only
         log.exception("feed provenance not built")
         return None

@@ -84,6 +84,7 @@ def check(client, store, symbol: str, session: str) -> dict:
 def main(argv: list[str]) -> int:
     import httpx
 
+    from sgt.ops import vendor_budget
     from sgt.core.secrets import get_secret
 
     os.chdir(os.environ.get("SGT_HOME") or ".")
@@ -96,7 +97,7 @@ def main(argv: list[str]) -> int:
         print("bar store not readable:", type(exc).__name__)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id") or "", "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key") or ""}
     bad = 0
-    with httpx.Client(base_url=BASE, headers=h, timeout=10) as client:
+    with vendor_budget.client(vendor_budget.DIAGNOSTIC, base_url=BASE, headers=h, timeout=10) as client:
         for arg in argv[:20]:
             symbol, _, session = arg.partition(":")
             res = check(client, store, symbol.upper(), session)
