@@ -1449,6 +1449,17 @@ official entry bar was outside $1-50 is the price gate (`coverage.classify`); 2 
 sessions move. Built: the nightly record of the consolidated quote at each offer-priced booking
 (`offer_official`). Not changed: any gate, any entry rule, any registered sample.
 
+Owner, 12-10 00:10 ET: the investigation is complete. BNAI is recorded as a quote-source rejection that differed
+from the consolidated market: not a demonstrated protection, and not proof the trade would have made money. D6:
+the offer-based eligibility stays for now, the signal price is never substituted, and the real-time
+consolidated-data trial comes first. Done the same night: every live reader of the alert books follows one feed
+setting (`live_feed`; the consolidated feed is refused until the switch is authorized); the nightly quote
+comparison states its population, what was read and what is missing; NUS's four bases are set side by side
+(`long_offer_entry_corrections_2026-12-09.md`, 1.3a: the execution model's -0.96% holds its costs inside its two
+prices and has no fee term); odd lots answered as a specification question (`entry_eligibility_2026-11-25.md`,
+section 7: the registered entry is a bar's open and a bar's open is never an odd lot; GMM is the data limit, not a
+rule defect).
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

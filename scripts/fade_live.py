@@ -38,7 +38,7 @@ from sgt.core.secrets import get_secret
 from sgt.crowd.telegram_parser import ParsedAlert, ParsedNews, parse_message
 from sgt.crowd.telegram_collector import SourceMessage, TelegramCollector
 from sgt.fast import borrow as borrow_mod
-from sgt.fast import fade, filings, news, reddit, scanner, signals, social, xsocial
+from sgt.fast import fade, filings, live_feed, news, reddit, scanner, signals, social, xsocial
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
 from sgt.ops.sms import Sms
@@ -89,7 +89,7 @@ def iex_last(client: httpx.Client):
         if not _SYMBOL.match(symbol):
             return {"why": "not a symbol"}
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": "iex"})
+            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed()})
             if r.status_code != 200:
                 return {"why": f"the request failed (HTTP {r.status_code})"}
             body = r.json()
@@ -118,7 +118,7 @@ def iex_book(client: httpx.Client):
         if not _SYMBOL.match(symbol):
             return {"why": "not a symbol"}
         try:
-            r = client.get(f"/v2/stocks/{symbol}/quotes/latest", params={"feed": "iex"})
+            r = client.get(f"/v2/stocks/{symbol}/quotes/latest", params={"feed": live_feed.feed()})
             if r.status_code != 200:
                 return {"why": f"the quote request failed (HTTP {r.status_code})"}
             body = r.json()
@@ -155,7 +155,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
         if len(seen) > SEEN_MAX:                # bounded: one entry per symbol asked about
             seen.pop(next(iter(seen)))
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": "iex"})
+            r = client.get(f"/v2/stocks/{symbol}/trades/latest", params={"feed": live_feed.feed()})
             if r.status_code != 200:
                 note["why"] = f"the quote request failed (HTTP {r.status_code})"
                 return None
@@ -193,7 +193,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
         if not _SYMBOL.match(symbol) or not end > start:
             return "unknown", "nothing to look at"
         try:
-            r = client.get(f"/v2/stocks/{symbol}/trades", params={"feed": "iex", "start": start.isoformat(),
+            r = client.get(f"/v2/stocks/{symbol}/trades", params={"feed": live_feed.feed(), "start": start.isoformat(),
                                                                  "end": end.isoformat(), "limit": 5})
             if r.status_code != 200:
                 return "unknown", f"HTTP {r.status_code}"
@@ -216,7 +216,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
             return "unknown", type(exc).__name__
     quote.since_aware = True
     quote.seen = seen
-    quote.source = "free feed (IEX), latest trade: its last round-lot print"     # written on an exit's row (11-27)
+    quote.source = live_feed.label("last_trade")                                 # written on an exit's row (11-27)
     quote.traded_between = traded_between
     return quote
 
@@ -266,7 +266,7 @@ def iex_context(client: httpx.Client, db: OpsStore | None = None):
     def ctx(symbol: str) -> dict:
         if not _SYMBOL.match(symbol):
             return {}
-        r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": "iex"})
+        r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": live_feed.feed()})
         if r.status_code != 200:
             return {}
         j = r.json() if isinstance(r.json(), dict) else {}
@@ -331,8 +331,9 @@ def live_bars(client: httpx.Client, symbol: str, at: datetime) -> pd.DataFrame:
     """Today's IEX 1-minute bars up to ``at`` for the chart read in the text; empty on any failure."""
     start = datetime.combine(at.astimezone(ET).date(), datetime.min.time(), ET).replace(hour=4)
     try:
-        r = client.get(f"/v2/stocks/{symbol}/bars", params={"timeframe": "1Min", "feed": "iex", "limit": 1000,
-                                                             "start": start.isoformat(), "end": at.isoformat()})
+        r = client.get(f"/v2/stocks/{symbol}/bars", params={"timeframe": "1Min", "feed": live_feed.feed(),
+                                                             "limit": 1000, "start": start.isoformat(),
+                                                             "end": at.isoformat()})
         j = r.json() if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return pd.DataFrame()
@@ -498,8 +499,8 @@ def scan_bars(client: httpx.Client, symbols: list[str], start: datetime) -> dict
     out: dict[str, list] = {}
     token, pages = None, 0
     while symbols and pages < SCAN_PAGES:
-        params = {"symbols": ",".join(symbols), "timeframe": "1Min", "start": start.isoformat(), "feed": "iex",
-                  "limit": 10000}
+        params = {"symbols": ",".join(symbols), "timeframe": "1Min", "start": start.isoformat(),
+                  "feed": live_feed.feed(), "limit": 10000}
         if token:
             params["page_token"] = token
         try:
@@ -661,6 +662,10 @@ async def run() -> int:
     from sgt.db.session import init_db
 
     db = OpsStore()
+    # 2026-12-10: the one live-feed setting, read once and said at start. A feed that may not be read (not a feed,
+    # or the consolidated feed before the switch is authorized) raises here: the listener does not start, and no
+    # other feed is read in its place (``sgt.fast.live_feed``; the pre-open check texts the same refusal).
+    log.warning("live feed for the alert books: %s (%s)", live_feed.feed(), live_feed.ident())
     send = CappedSms(db)
     dc, ac = data_client(), asset_client()
     quote, context = iex_quote(dc), iex_context(dc, db)

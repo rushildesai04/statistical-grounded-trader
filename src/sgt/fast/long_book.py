@@ -1614,7 +1614,16 @@ def over_check_line(db: OpsStore) -> str | None:
     at_offer = [w for _, w in rows if w.get("version") == tag]
     # 2026-12-10 (BNAI 12-09): what the full market's quote showed at those bookings, once the night's pass has read
     # it (``offer_official``). A count beside the funnel: it changes no class and no sample.
-    official = offer_official.clause([r["priced_official"] for r, w in rows if w.get("version") == tag])
+    # 2026-12-10 (owner): the population first. Every long row with a pricing record is an offer-check decision,
+    # opened or not; setups that never reached the check have no booking quote and are counted apart.
+    with db.read() as c:
+        dec = [dict(r) for r in c.execute("SELECT session, status, priced_official FROM long_trades WHERE priced IS NOT "
+                                          "NULL ORDER BY id")]
+        first = min((d["session"] for d in dec), default=None)
+        outside = c.execute("SELECT COUNT(*) FROM long_trades WHERE session>=? AND status!='none' AND priced IS NULL",
+                            (first,)).fetchone()[0] if first else 0
+    official = offer_official.clause([{"opened": d["status"] in ("open", "est_closed", "settled", "void"),
+                                       "official": d["priced_official"]} for d in dec], outside)
     funnel = ""
     if at_offer:
         no_quote = sum(w["class"] == UNPRICEABLE for w in at_offer)
@@ -1623,7 +1632,7 @@ def over_check_line(db: OpsStore) -> str | None:
     return (f"long entry check since {since[5:]} ({ENTRY_RULE.split()[0]}): {opened} opened, {len(rows)} recorded only "
             f"({by}){scored}. The recorded ones are in no total and do not join the registered sample" + (
                 f".{funnel} Each stays in this count and is replayed nightly; the registered sample is made of trades "
-                f"that were opened.{official}" if funnel else ""))
+                f"that were opened.{official}" if funnel else (f".{official}" if official else "")))
 
 
 def stop_seen_line(db: OpsStore) -> str | None:

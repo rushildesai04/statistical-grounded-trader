@@ -439,3 +439,88 @@ has not been bought. Sections 5 to 8 stand. Four things change or are added, eac
 Withdrawn the same day: the "20 consecutive alerts" and "within 5 seconds" lines proposed on 2026-12-02 in
 `locate_feasibility_2026-12-02.md`, which duplicated this proposal without reconciling with it.
 
+## 11. Amendment of 2026-12-10: the live readers follow one setting; what activation still needs
+
+Owner 2026-12-10: "Make the paid-data activation path ready end to end. Confirm which consumers must change: long
+quotes, short trade detection, candles, and stop monitoring. Buying an entitlement alone does not fix readers still
+requesting IEX." And: keep the offer-based long eligibility for now, "prioritize the real-time consolidated-data
+trial", no purchase authorized.
+
+Section 7 said the scattered feed literals would be replaced by one setting "in the switch PR (not before)". That
+part is now done ahead of the switch, on the owner's word. Everything else in sections 5 to 8 and 10 stands: the
+trial is still a capture beside the live path, and the switch is still a separate authorization with its own
+document.
+
+### 11.1 Where things stand (measured on the runner, 2026-12-10 00:17 ET, read-only)
+
+`scripts/entitlement_check.py`: stock full tape NOT served to the keys in use (latest quote, latest trade, bars
+under 15 minutes old: HTTP 403). `scripts/feed_trial.py check`: "full tape NOT served"; state inactive; no ON file.
+Nothing has been bought.
+
+### 11.2 The consumers, one by one
+
+All in `scripts/fade_live.py`. Since this amendment each requests `sgt.fast.live_feed.feed()` (environment variable
+`SGT_LIVE_FEED`, default `iex`), and a test in the gate fails if one names a feed literal again
+(`tests/fast/test_live_feed.py`). With the default the requests and the recorded wording are unchanged.
+
+| Consumer (owner's list) | Reader | Request | Decides | Follows the setting |
+|---|---|---|---|---|
+| Short trade detection and price | `iex_quote` | latest trade | the short's entry print inside its registered minute, the stale-print / halt guard, the cover price | yes |
+| Short: earlier trading | `iex_quote.traded_between` | trades in a window | "substitute" against "unknown" for a late entry | yes |
+| Short and long: stop monitoring | `iex_quote` (short), `iex_last` (long, between candles), `live_bars` (long, closed candles) | latest trade, one-minute bars | when a live paper stop is seen | yes |
+| Candles | `live_bars` | one-minute bars | every long setup, fill and exit; the halt guard's range | yes |
+| Long quotes | `iex_book` | latest quote | the long's offer price, size and the offer check | yes |
+| Text context | `iex_context` | snapshot | wording of a text only | yes |
+| Scanner (paused) | `scan_bars` | one-minute bars, many symbols | nothing while paused | yes |
+| Pre-open check | `preflight.spy_trade_time` | latest trade | "market data is not responding" | yes |
+
+Not changed, on purpose: the after-the-fact readers (`official_prints`, `official_bars`, the settle, the replays,
+the execution model, `offer_official`) name the official tape themselves; `ai_bars` (charts for the written
+review) reads the official tape first and the free feed for the last minutes, and decides nothing.
+
+Outside the alert books, also on the free feed and NOT part of this setting: the daily models' 15:50 decision
+(`megacap_forward.py`, one-minute bars to 15:49), the turn-of-month and rebalance price reads, the options
+recorder's stock quote. Each would need its own decision; none is touched.
+
+### 11.3 What the setting does and refuses
+
+- One value per process, read at the listener's start and written to its log ("live feed for the alert books").
+- `sip` is refused while `live_feed.SWITCH_AUTHORIZED` is False: the listener does not start and the pre-open check
+  texts "market data is not responding (LiveFeedError)". No reader asks another feed instead. The constant is
+  flipped only in the switch's own change.
+- A reader requests the configured feed or nothing: there is no code path from one feed to the other.
+
+### 11.4 What a switch still needs after the entitlement (engineering, none of it waits on the owner)
+
+| Item | Why it is not done by the setting alone | State |
+|---|---|---|
+| Trial evaluator: one report computing M1 to M11 from the capture's records | the capture (`feed_trial`) records; nothing yet reads its files into the measures of section 5 | not built. Next unit of work; must exist before the first trial session is read |
+| Row provenance (`live_feed` on every alert-book row) | section 6 | not built |
+| Entries fail closed with one alarm; open positions marked UNMONITORED when the feed fails | section 7 (owner 2026-11-27) | not built. Today a failed read already opens nothing (there is no price) and nothing else is read; the alarm and the marking are missing |
+| The nightly report states the live feed in one line; the pre-open check proves the entitlement each session | section 6 | the pre-open check already requests the configured feed; the nightly line is not built |
+| Rules whose constants were set on the one-exchange feed, re-decided one by one in the switch document | section 6 | listed below; none changed |
+
+Rules to re-decide in the switch document (each is the owner's decision, none is carried over or changed silently):
+
+1. The short's stale-print rule (90 s) and halt guard: set on single-exchange prints (RAYA, SNT 2026-11-06).
+2. The registered-minute rule's evidence (`live-entry-v2`): on the full tape "no trade in the minute" becomes
+   knowable, which the rule was written not to assume.
+3. The long's base-width cap (4% "on the free feed") and every setup formed from candles: the frames differ.
+4. The long's offer check: quote age (60 s interim), displayed size (national best against one exchange).
+5. The between-candle stop look and the missing-candle rule (M3).
+6. The official-tape stop check 16 minutes late: redundant on a live full tape; removing it changes exits.
+7. Whether the vendor's latest trade on the consolidated feed moves on odd lots (`[VERIFY]` on the first trial
+   session; `entry_eligibility_2026-11-25.md`, section 7).
+8. The request budget: 12 symbols a pass in the capture; the plan's rate limit is read from the vendor's answer.
+
+### 11.5 The path in order
+
+| # | Step | Who | State |
+|---|---|---|---|
+| 1 | Written answers to the four questions (`vendor_message_a_stock_data.txt`) | owner sends | **the one open action** |
+| 2 | Decide to subscribe ($99 a month on the plans page; other fees per the answer) | owner | needs step 1; no purchase is authorized |
+| 3 | `feed_trial.py check` and `entitlement_check.py` say "served" | bot, read-only | ready |
+| 4 | Create `reports/feed_trial/ON` | on the owner's word | ready; the capture then runs each session from 09:25 ET |
+| 5 | Ten to twenty sessions, one report against the fixed criteria | bot | capture ready; evaluator not built (11.4) |
+| 6 | Switch: its own document, the owner's authorization, `SWITCH_AUTHORIZED`, `SGT_LIVE_FEED=sip` | owner decides | readers ready; items of 11.4 first |
+

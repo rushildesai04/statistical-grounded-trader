@@ -144,34 +144,60 @@ def test_a_row_booked_at_its_signal_price_has_no_pricing_record_and_is_never_rea
     assert oo.run(db, lambda *a: calls.append(a) or [], NIGHT) == [] and calls == []
 
 
-def test_the_nightly_long_entry_check_says_what_the_full_market_showed_once_it_is_read(db):
-    """The real path: the offer check records a setup because the one exchange's offer is above the target; the
-    nightly line counts it as not measured until the pass has read the official quote, then says how many the
-    market's own offer would have left inside the setup. The class and the funnel sentence are unchanged."""
+def test_the_nightly_long_entry_check_states_the_population_then_what_was_read_and_what_is_missing(db):
+    """The real path. The offer check records one setup because the one exchange's offer is above the target. The
+    nightly line says how many offer-check decisions there are, how many have a consolidated quote and how many are
+    missing and why, BEFORE any "inside" count (owner 2026-12-10: "so '1 of 1 measured' cannot be mistaken for a
+    complete opportunity count"). The class and the funnel sentence are unchanged."""
     tl.run(db, tl.quote(ask=11.40, bid=11.30))
     (t,) = tl.tb.trades(db)
     assert t["status"] == lb.OVER and t["priced_official"] is None
     line = lb.over_check_line(db)
     assert ("1 with the offer already at or beyond the stop or the target. Each stays in this count and is replayed "
-            "nightly; the registered sample is made of trades that were opened. By the full market's quote at the "
-            "same instant (official, readable only after the session; offer-official-v1): 0 of the 0 measured had "
-            "an offer inside their stop and target, so the one exchange we can read, not the market, kept those "
-            "out; 1 not measured. A measurement of the feed, not a fill") in line
+            "nightly; the registered sample is made of trades that were opened. Consolidated quote at the offer "
+            "check's bookings (official, readable only after the session; offer-official-v1): 1 offer-check decisions "
+            "(0 opened, 1 recorded only); consolidated quote read for 0 of 1; missing 1 (not read yet 1). Recorded "
+            "only and measured 0: 0 had a consolidated offer inside their stop and target (quote-source rejections: "
+            "the one exchange we read differed from the market; not a demonstrated protection, and not proof the "
+            "trade would have made money). Opened and measured 0: 0 with the consolidated offer inside the setup. "
+            "Outside this count: 0 setups that never reached the offer check (no booking quote exists for them). A "
+            "measurement of the feed, not a fill") in line
     booked = datetime.fromisoformat(json.loads(t["priced"])["booked_at"])
     assert oo.run(db, lambda *a: [q(2, 10.58, 10.64, at=booked)], booked + timedelta(hours=10)) == [f"ABCD {oo.INSIDE}"]
     line = lb.over_check_line(db)
     assert "1 expired, 0 invalidated" in line and "1 with the offer already at or beyond the stop or the target" in line
-    assert ("offer-official-v1): 1 of the 1 measured had an offer inside their stop and target, so the one exchange "
-            "we can read, not the market, kept those out. A measurement of the feed, not a fill") in line
+    assert ("consolidated quote read for 1 of 1; missing 0. Recorded only and measured 1: 1 had a consolidated offer "
+            "inside their stop and target (quote-source rejections") in line
     (after,) = tl.tb.trades(db)
     assert (after["status"], after["not_opened"], after["net"]) == (t["status"], t["not_opened"], t["net"])
 
 
-def test_an_offer_the_market_also_had_beyond_the_target_is_counted_as_measured_and_not_inside():
-    recs = [json.dumps({"rule": oo.RULE, "where": oo.AT_TARGET}), json.dumps({"rule": oo.RULE, "where": oo.INSIDE}),
-            json.dumps({"rule": oo.RULE, "why": oo.NO_QUOTE}), None, "{junk", json.dumps({"rule": "other-v9", "where": oo.INSIDE})]
-    assert "1 of the 2 measured had an offer inside their stop and target" in oo.clause(recs)
-    assert "; 4 not measured." in oo.clause(recs) and oo.clause([]) == ""
+def test_the_count_names_opened_and_recorded_apart_each_missing_reason_and_the_setups_outside_it():
+    rec = lambda **k: json.dumps({"rule": oo.RULE, **k})        # noqa: E731
+    decisions = [{"opened": True, "official": rec(where=oo.INSIDE)},              # NUS: the same offer on both
+                 {"opened": False, "official": rec(where=oo.INSIDE)},             # BNAI: a quote-source rejection
+                 {"opened": False, "official": rec(where=oo.AT_TARGET)},          # the market's offer was beyond it too
+                 {"opened": False, "official": rec(why=oo.NO_QUOTE)},
+                 {"opened": False, "official": rec(why="official quotes could not be read (RuntimeError)")},
+                 {"opened": True, "official": None},
+                 {"opened": False, "official": "{junk"},
+                 {"opened": False, "official": json.dumps({"rule": "other-v9", "where": oo.INSIDE})}]
+    text = oo.clause(decisions, outside=5)
+    assert "8 offer-check decisions (2 opened, 6 recorded only); consolidated quote read for 3 of 8; missing 5 " \
+           "(no standing quote 1, not read yet 1, quotes could not be read 1, unreadable record 2)." in text
+    assert "Recorded only and measured 2: 1 had a consolidated offer inside their stop and target" in text
+    assert "Opened and measured 1: 1 with the consolidated offer inside the setup." in text
+    assert "Outside this count: 5 setups that never reached the offer check" in text
+    assert "not a demonstrated protection, and not proof the trade would have made money" in text
+    assert oo.clause([]) == ""
+
+
+def test_setups_that_never_reached_the_offer_check_are_counted_outside_the_measurement(db):
+    tl.run(db, tl.quote(ask=11.40, bid=11.30))
+    with db.tx() as c:                                          # the same day: one over the cost cap, one with no setup
+        c.execute("INSERT INTO long_trades(fade_id, symbol, session, status, created_at) VALUES (801,'CAP','2026-11-09',"
+                  "'costly','2026-11-09T16:00:00+00:00'), (802,'NONE','2026-11-09','none','2026-11-09T16:00:00+00:00')")
+    assert "Outside this count: 1 setups that never reached the offer check" in lb.over_check_line(db)
 
 
 def test_a_slow_vendor_uses_only_the_time_budget_and_the_rows_not_reached_stay_unread(db):

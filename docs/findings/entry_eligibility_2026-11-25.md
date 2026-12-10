@@ -79,3 +79,56 @@ proven). Owner, 2026-11-25: "Do not add a halt-feed dependency now." Neither is 
 Its definition is unchanged: the trades the book enters, priced from the bot's own decision. From this version the
 book enters no substitute, so none joins the sample; the two already in its sessions stay (BUUU flagged and not
 counted since 11-23, GLXG counted). Nothing is restated and the criteria are untouched.
+
+## 7. Odd lots: a specification question (2026-12-10)
+
+GMM 2026-12-09: the free feed's only print in the registered minute (09:39 ET) was an 82-share odd lot, the live
+book did not enter, and the official tape had 395 trades in that minute. Owner: "Does the registered entry require a
+round lot, or is that a last-price-reader limitation? Distinguish trade eligibility for detecting activity from bar
+construction and executable fills."
+
+**What the registration says.** `prereg_alert_fade_2026-11-01.md`: the entry is `entry_ts`, `entry` of the alert
+test: the first official one-minute bar at or after alert + 10 s, at that bar's open. It names a bar, not a trade.
+
+**How that bar is built** (measured, the vendor's official bars against the official trades of the same minute;
+`.claude/work/tools/odd31.py`, read-only, entry minutes only, no result read):
+
+| Minute | First official trade | First trade that is not an odd lot | Bar open | Bar volume |
+|---|---|---|---|---|
+| GMM 12-09 09:39 | 1.1396, 11 shares, odd lot | 1.13, 100 shares | **1.13** | 96,691 = every trade, odd lots included |
+| GLXG 11-24 12:59 | 1.02, 21 shares, odd lot | 1.015, 200 shares | **1.015** | 14,255 = every trade |
+| FAMI 12-09 10:27 | 0.65, 65 shares, odd lot | 0.65, 1,200 shares | 0.65 | 15,033 = every trade |
+
+And on the free feed: GMM's 09:39 minute, with one odd lot and nothing else, has no bar at all (the first bar is
+09:40); the same for GLXG's 12:59. In all three minutes every trade under 100 shares carried the odd-lot condition.
+Three minutes show the construction; they are not a survey, and the vendor's written specification of bar
+construction has not been read (`[VERIFY]`).
+
+**The three things kept apart.**
+
+| | Odd lot | Round lot |
+|---|---|---|
+| Activity: did the stock trade? | yes. It is a real trade on the tape; the book already uses it as evidence of earlier trading (`traded_between`) | yes |
+| Bar construction: does it set the bar's open, high, low, close, or make a bar exist? | no (measured above). It adds to volume and trade count only | yes |
+| Executable fill: does it show a 100-share order could trade at that price? | no. It shows that fewer than 100 shares traded there | it shows 100 or more did, once; still not a fill for us |
+
+**Answer.** The registered entry is the open of an official bar, and an official bar's open is its first trade that
+is not an odd lot. So the registration itself needs a bar-forming trade; that is not a limitation added by the live
+reader. The live reader ("latest trade", which moves on round lots only) applies the same kind of print on ONE
+exchange. The implementation does not differ from the specification in which prints count. It differs in how much
+of the tape it sees: on 12-09 the official minute had 215 trades of 100 shares or more and the one exchange had
+none. That is the data limitation, and the consolidated feed is its fix
+(`proposal_realtime_feed_shadow_2026-11-27.md`, measure M11 and section 11). No correction to the entry rule
+follows from this.
+
+**Not proposed as a rule.** Entering on an odd-lot print would price a short at a trade that forms no bar and shows
+no 100-share liquidity: a different entry from the registered one, a strategy change needing its own evaluation.
+
+**Proposed measurement, separately versioned, not built (`odd-lot-activity-v1`).** For every short alert that
+reaches the entry step and is not entered for want of a print: whether the free feed showed an odd-lot trade inside
+the registered minute (yes / no / not readable), beside what the official bars showed that night (already recorded
+as `entry_official`). Counts only, by stock-day; no price, no result, no outcome column read; reported in the
+existing entry-coverage line as one clause. What it would say: how often the one exchange's odd lots were the only
+sign of trading the book had. What it cannot say: what such entries would have made. It needs the owner's word
+before it is built; the consolidated-data trial's M11 answers the larger question on the full tape.
+

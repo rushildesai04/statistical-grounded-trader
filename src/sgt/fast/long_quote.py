@@ -35,9 +35,10 @@ from typing import Callable
 
 import pandas as pd
 
+from sgt.fast import live_feed
 from sgt.fast.fade_rule import ET
 
-VENUE = "IEX (one exchange)"
+VENUE = live_feed.label("venue")         # "IEX (one exchange)" on the free feed (the one setting, 2026-12-10)
 NOTE_MAX = 120
 Reader = Callable[[str], dict]      # symbol -> {"bid", "ask", "bid_size", "ask_size", "at"} or {"why": "..."}
 
@@ -72,7 +73,7 @@ PRICE_RULE = "long-offer-entry-v1 2026-12-09"
 # (the same section: after 30 offer-check decisions, the age distribution and what 60 s, 90 s and "stamped after the
 # candle's close" would each have refused).
 MAX_AGE_S, CLOCK_SLACK_S = 60.0, 5.0
-SOURCE = "IEX standing quote (one exchange, free feed)"
+SOURCE = live_feed.label("quote")        # "IEX standing quote (one exchange, free feed)" on the free feed
 
 
 def once(read: Reader | None) -> Reader | None:

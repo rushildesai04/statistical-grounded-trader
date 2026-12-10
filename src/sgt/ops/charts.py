@@ -265,12 +265,20 @@ def trade_view(t: dict, bars: pd.DataFrame, usd: float | None = None, side: str 
     # estimate carries. Text for the page; it changes no figure.
     offer_note = None
     if long and _num(t.get("ref_entry")) is not None:
+        # 2026-12-10 (owner: "Correct a demonstrated calculation or labeling defect; preserve original records"): a
+        # long priced from the offer BEFORE the cost correction ran (NUS #163) keeps the estimate its texts carried,
+        # and the page now states the same estimate on the corrected basis beside it. The stored row is untouched.
+        fixed = (None if est_costs.entry_paid(t.get("cost_rule")) else
+                 est_costs.net("long", t.get("symbol"), t.get("est_entry_at"), _num(t.get("est_entry")),
+                               _num(t.get("est_exit")), est_costs.OFFER_RULE))
         offer_note = (f"priced at the offer ${_num(t.get('est_entry')):.2f} (one exchange's displayed quote, not a "
                       f"fill); signal price ${_num(t.get('ref_entry')):.2f}. "
                       + ("The estimate takes off the exit half of the modeled spread only: the entry spread is in "
                          "the offer price." if est_costs.entry_paid(t.get("cost_rule")) else
                          "This estimate also takes off the modeled entry spread (booked before the correction of "
-                         "2026-12-09): the entry cost is counted twice in it.")
+                         "2026-12-09): the entry cost is counted twice in it."
+                         + ("" if fixed is None else f" On the corrected basis (exit half only) it is {fixed:+.2%}; "
+                            "the figure above is the one that was texted and is kept."))
                       + " The settled figure is the rule replay from the signal price on official bars.")
     markers = _marks(t, times, alert=alert, entered=entered, exited=exited, entry=entry, exit_px=exit_px,
                      settled=bool(settled), long=long)

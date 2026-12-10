@@ -473,3 +473,22 @@ def test_the_page_draws_a_priced_marker_at_its_price_and_a_rule_level_as_no_arro
     assert 'position: "inBar"' in page and "s.setData([{ time: m.time, value: m.price }])" in page
     assert 'm.kind === "alert" || m.kind === "seen" ? "circle" : m.rule ? "square"' in page
     assert "t.markers.filter(m => m.price == null)" in page                    # the rest stay on their candles
+
+
+def test_a_long_priced_at_the_offer_before_the_cost_correction_shows_the_corrected_figure_beside_the_texted_one():
+    """NUS #163, 2026-12-09: offer $5.20, stop $5.15, booked before ``long-offer-cost-v1`` ran, so its texted estimate
+    charged the modeled entry spread on top of an entry already at the offer. The page keeps that figure and states
+    the corrected one beside it (owner 2026-12-10: correct the labeling, preserve the original record)."""
+    from sgt.fast import est_costs
+
+    nus = {**LONG, "symbol": "NUS", "est_entry": 5.20, "ref_entry": 5.215, "est_exit": 5.15, "stop": 5.15,
+           "est_entry_at": "2026-12-09T14:49:00+00:00", "cost_rule": None}
+    v = charts.trade_view(nus, bars(px=5.2), side="long")
+    texted = est_costs.net("long", "NUS", nus["est_entry_at"], 5.20, 5.15, None)
+    fixed = est_costs.net("long", "NUS", nus["est_entry_at"], 5.20, 5.15, est_costs.OFFER_RULE)
+    assert fixed > texted and fixed - texted == pytest.approx(est_costs.parts("long", "NUS", nus["est_entry_at"], 5.20)["entry"])
+    assert v["ret"] == pytest.approx(texted)                            # the figure shown is still the texted one
+    assert "the entry cost is counted twice in it." in v["offer_note"]
+    assert f"On the corrected basis (exit half only) it is {fixed:+.2%}; the figure above is the one that was texted and is kept." in v["offer_note"]
+    after = charts.trade_view({**nus, "cost_rule": est_costs.OFFER_RULE}, bars(px=5.2), side="long")
+    assert "corrected basis" not in after["offer_note"] and after["ret"] == pytest.approx(fixed)
