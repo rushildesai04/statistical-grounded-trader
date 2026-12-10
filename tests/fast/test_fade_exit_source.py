@@ -91,7 +91,9 @@ def test_a_stale_exit_price_is_used_exactly_as_before_and_its_age_is_on_record(t
     fade.monitor(db, sent.append, q, now=now)
     fade.monitor(plain, sent_plain.append, lambda s, since=None: 9.0, now=now)
     r, p = row(db), row(plain)
-    old = [k for k in r if k not in NEW and k not in ("est_last_print_at", "est_print_at", "created_at")]
+    # 2026-12-10: the feed provenance of the entry and the exit carries the print's own time: a record, like NEW
+    old = [k for k in r if k not in NEW and k not in ("est_last_print_at", "est_print_at", "created_at", "entry_feed",
+                                                      "exit_feed")]
     assert {k: r[k] for k in old} == {k: p[k] for k in old}                  # nothing but the record differs
     assert (r["status"], r["reason"], r["est_exit"], r["est_exit_at"]) == ("est_closed", "60 min", 9.0, iso(now))
     # the same entry text. The exit texts (2026-12-08, the short wording) differ only in how the price is known:

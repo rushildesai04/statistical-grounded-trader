@@ -132,7 +132,7 @@ def iex_book(client: httpx.Client):
             num = lambda k: q[k] if isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) else None  # noqa: E731
             code = lambda k: q[k][:4] if isinstance(q.get(k), str) and q[k] else None  # noqa: E731 - exchange codes
             return {"bid": num("bp"), "ask": num("ap"), "bid_size": num("bs"), "ask_size": num("as"), "at": at.isoformat(),
-                    "ask_exchange": code("ax"), "bid_exchange": code("bx")}
+                    **{k: code(v) for k, v in (("ask_exchange", "ax"), ("bid_exchange", "bx")) if code(v)}}
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             log.warning("quote book %s failed: %s", symbol, type(exc).__name__)
             return {"why": f"the quote request failed ({type(exc).__name__})"}
