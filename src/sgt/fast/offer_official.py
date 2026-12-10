@@ -23,6 +23,7 @@ import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Callable
 
 from sgt.ops.store import OpsStore, iso, utcnow
@@ -35,6 +36,8 @@ SOURCE = "consolidated quote (official; read after the session)"
 STANDING = timedelta(seconds=60)
 AVAILABLE = timedelta(minutes=16)      # the official quotes are free once about 15 minutes old
 LOOKBACK_DAYS, STALE_DAYS, MAX_ROWS = 14, 3, 40
+BUDGET_S = 120.0                       # seconds for one pass: a slow vendor never holds the night's other steps;
+#                                        rows not reached are read on the next pass (nothing is written for them)
 INSIDE, AT_STOP, AT_TARGET = "inside the stop and the target", "at or under the stop", "at or above the target"
 NO_QUOTE = "no consolidated quote in the 60 s before the booking"
 NO_TIME = "no booking time on the pricing record"
@@ -95,12 +98,16 @@ def _put(db: OpsStore, rid: int, rec: dict) -> bool:
                          (json.dumps({"rule": RULE, **rec}), rid)).rowcount == 1
 
 
-def run(db: OpsStore, fetch: Fetch, now: datetime | None = None) -> list[str]:
+def run(db: OpsStore, fetch: Fetch, now: datetime | None = None, clock=monotonic) -> list[str]:
     """One nightly pass; returns a short word per row written. A row whose quotes cannot be read is left for the
-    next night; after STALE_DAYS it is written as not measured, with the reason."""
+    next night; after STALE_DAYS it is written as not measured, with the reason. The pass stops asking once
+    BUDGET_S has gone by: what it did not reach stays unread, for the next pass."""
     now = now or utcnow()
-    out = []
+    out, began = [], clock()
     for r in _due(db, (now.date() - timedelta(days=LOOKBACK_DAYS)).isoformat()):
+        if clock() - began > BUDGET_S:
+            log.warning("official quotes at long bookings: time budget used; the rest is left for the next pass")
+            break
         try:
             p = json.loads(r["priced"])
             booked = _at(p.get("booked_at")) if isinstance(p, dict) else None

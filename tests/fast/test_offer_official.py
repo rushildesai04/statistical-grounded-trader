@@ -172,3 +172,11 @@ def test_an_offer_the_market_also_had_beyond_the_target_is_counted_as_measured_a
             json.dumps({"rule": oo.RULE, "why": oo.NO_QUOTE}), None, "{junk", json.dumps({"rule": "other-v9", "where": oo.INSIDE})]
     assert "1 of the 2 measured had an offer inside their stop and target" in oo.clause(recs)
     assert "; 4 not measured." in oo.clause(recs) and oo.clause([]) == ""
+
+
+def test_a_slow_vendor_uses_only_the_time_budget_and_the_rows_not_reached_stay_unread(db):
+    a, b, c = bnai(db, "ONE"), bnai(db, "TWO"), bnai(db, "LATE")
+    ticks = iter([0.0, 10.0, oo.BUDGET_S + 11.0, oo.BUDGET_S + 12.0])       # the start, then before each row
+    assert oo.run(db, lambda *x: [q(1, 16.60, 16.66)], NIGHT, clock=lambda: next(ticks)) == [f"ONE {oo.INSIDE}"]
+    assert row(db, b)["priced_official"] is None and row(db, c)["priced_official"] is None
+    assert oo.run(db, lambda *x: [q(1, 16.60, 16.66)], NIGHT) == [f"TWO {oo.INSIDE}", f"LATE {oo.INSIDE}"]   # next pass
