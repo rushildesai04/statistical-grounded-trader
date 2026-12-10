@@ -151,6 +151,18 @@ def test_the_ledger_is_shared_between_handles_and_a_torn_or_missing_file_never_s
     assert oct((tmp_path / vb.NAME).stat().st_mode & 0o777) == "0o666"          # every user of the host can write it
 
 
+def test_the_ledger_is_found_in_the_runners_data_folder_whatever_the_working_directory(tmp_path):
+    home = tmp_path / "data"
+    (home / "reports" / "ops").mkdir(parents=True)
+    elsewhere = tmp_path / "app" / "reports" / "ops"            # does not exist: a shell started in /app
+    assert vb.ledger_path({"SGT_HOME": str(home)}, elsewhere) == home / "reports" / "ops" / vb.NAME
+    here = tmp_path / "cwd" / "reports" / "ops"
+    here.mkdir(parents=True)
+    assert vb.ledger_path({"SGT_HOME": str(home)}, here) == home / "reports" / "ops" / vb.NAME    # the data folder first
+    assert vb.ledger_path({}, here) == here / vb.NAME and vb.ledger_path({"SGT_HOME": str(tmp_path / "gone")}, here) == here / vb.NAME
+    assert vb.ledger_path({}, elsewhere) is None and vb.ledger_path({"SGT_HOME": "  "}, elsewhere) is None
+
+
 def test_the_transport_gates_only_the_vendors_data_host_and_records_its_headers():
     seen = []
 

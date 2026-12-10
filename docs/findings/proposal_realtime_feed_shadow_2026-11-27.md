@@ -731,6 +731,13 @@ of 2026-12-02: its own test allows it four imports and no more; it keeps its own
 use still shows in the vendor's remaining count, which the lower classes yield to). The vendor's limit is the vendor's: the module prevents our own processes from starving the books,
 not a refusal caused by anything else.
 
+First observation on the runner (2026-12-10, after the deploy of 16:13 ET, read-only): the vendor's header gave the
+limit (200); the candle re-check ran as a diagnostic beside the listener: 306 requests in 331 s, 169 of them waited
+and then went, none refused, peak minute on the host 73 requests (diagnostic 56, background 15, monitor 2), no
+vendor refusal. One gap found and fixed the same day: the ledger was looked for under the working directory, so a
+check started from another directory would have counted alone; it is now found through the data folder
+(`SGT_HOME`) first.
+
 ### 13.4 The one candle-open mismatch
 
 Classified in `docs/findings/entry_eligibility_2026-11-25.md`, section 7: GMM, 2026-12-09 09:30 ET, the opening
