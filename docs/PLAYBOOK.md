@@ -1426,9 +1426,9 @@ Each recent change against the same inputs, old rule and current, no result read
 - First-event rule (12-07): XHG. NEWS alert 12:05:21 qualified and holds the slot; the alert of 12:07:28 and eight
   later ones were recorded, not shorted. Before 12-07 the 12:07 alert would have gone on: no company news in the
   news feed at 12:08:04 (control: HUBC at 09:44 returns its headline, as recorded), official entry price $5.70,
-  70,000 shares listed, a free-feed round lot at 12:08:33 inside its minute. Its beta was never computed (the alert
-  was held before that step), so "would have been shorted" holds only if beta was under 3. An authorized change, and
-  the registration's own definition of the event.
+  70,000 shares listed, a free-feed round lot at 12:08:33 inside its minute, beta 1.68 in the session's cache. Every
+  gate of the rule before 12-07 passes: it would have been shorted. An authorized change, and the registration's own
+  definition of the event (a stock's first event of the day; a NEWS first event is never shorted).
 - Offer rule for longs (12-09): BNAI #164, not opened because the one exchange we read showed an offer of $19.04
   against a target of $18.17; the consolidated quote at that instant was 16.60 x 16.66, inside the setup. Before
   12-09 it would have been opened at $16.87. NUS #163: the same offer ($5.20) on both. An authorized rule meeting a
@@ -1441,7 +1441,7 @@ The one trade, NUS long #163, three records kept apart: live paper estimate -1.7
 shares shown for 96; stop $5.15 seen on a free-feed print at 09:53:02; charged the modeled round trip because it was
 booked before the cost correction ran: on the corrected basis -1.35%); settled rule replay -1.83% (entry $5.205 on
 the official 09:49 bar, stop in the 09:53 bar); execution model: bought at the official offer $5.20 (300 shown, 98
-wanted), sold $5.15, gross -0.96%.
+wanted), sold $5.15, -0.96% (its figure for that one trade).
 
 Corrected: the nightly entry-coverage line counted FAMI (and DCX, 11-27) as "eligibility missed", because the
 would-have replay prices every alert as if no gate had stopped it, the price band included. A print-skip whose
