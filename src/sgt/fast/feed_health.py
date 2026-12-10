@@ -1,4 +1,4 @@
-"""What the alert books do when the live market-data feed cannot be read (`feed-failure-v1`, 2026-12-10).
+"""What the alert books do when the live market-data feed cannot be read (`feed-failure-v2`, 2026-12-10).
 
 docs/findings/proposal_realtime_feed_shadow_2026-11-27.md, section 7 (owner 2026-11-27: "explicitly mark the position
 unmonitored and its outcome uncertain. No silent fallback or claim of protection."), and owner 2026-12-10: "Block
@@ -25,13 +25,31 @@ RECOVERY IS EXPLICIT: the feed is ``ok`` again only after RECOVER_PASSES probes 
 request of the configured feed per pass while it is away). A refused configuration never recovers by itself: it
 needs the setting changed and a restart. Nothing here reads another feed, closes a position, or books a price.
 
-The two thresholds are implementation choices of this version, named as that: they are not tuned on results and are
-listed for the owner's approval in the proposal's section 12.
+The two thresholds are implementation choices of this version, named as that: they are not tuned on results.
+Owner 2026-12-10 (decision F4): "approve two failed passes/two successful probes as the initial failure-state
+mechanism, provided success means fresh, valid data from the required feed, not merely HTTP success or a heartbeat.
+Distinguish valid quiet markets from missing or stale responses. Test recovery without duplicate actions or
+retrospective entries."
+
+VERSION 2 (2026-12-10, that proviso). A PROBE is one snapshot request of a reference stock (``PROBE_SYMBOL``) on the
+feed, and ``judge`` reads the answer itself, never the HTTP code alone:
+- ``fresh``: a well-formed trade and quote, and the newer of their own time stamps is at most FRESH_S old;
+- ``quiet``: well-formed, and the regular session is not open: an old stamp is then a quiet market, which is valid,
+  and its age is not judged;
+- ``stale``: well-formed, the regular session is open, and nothing newer than FRESH_S: the feed answers but is not
+  giving current data;
+- ``missing``: no answer, a refused or failed request, or an answer that is not a usable trade and quote.
+Only ``fresh`` and ``quiet`` are success. RECOVERY needs RECOVER_PASSES such probes in a row. And while the feed is
+``ok`` and the regular session is open, the same probe runs as a CANARY every CANARY_S (again on the very next pass
+after a bad one): a pass whose canary is ``stale`` or ``missing`` is a failed pass, whatever its other requests
+answered, so a feed that keeps saying HTTP 200 over frozen data is caught by the same two-pass rule. A single quiet
+STOCK is never judged: only the reference stock, only in regular hours.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from datetime import datetime
 from typing import Callable
@@ -39,16 +57,23 @@ from typing import Callable
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
-RULE = "feed-failure-v1 2026-12-10"
+RULE = "feed-failure-v2 2026-12-10"
 OK, UNAVAILABLE, REFUSED = "ok", "unavailable", "refused"
 FAILED_PASSES = 2            # failed passes in a row before the feed is called unavailable (M9: within two passes)
 RECOVER_PASSES = 2           # answered probes in a row before it is called back
 MAX_TEXTS = 4                # feed texts an ET day (a flapping feed cannot flood the phone; the report still says all)
 FLAG = "feed_state"          # JSON for the nightly report: {"state", "since", "why"}; "" when ok
 LAST_FLAG = "feed_last_outage"
+FRESH, QUIET, STALE, MISSING = "fresh", "quiet", "stale", "missing"
+GOOD = (FRESH, QUIET)
+PROBE_SYMBOL = "SPY"         # the reference stock a probe reads: it trades and quotes all through the regular session
+FRESH_S = 60.0               # regular session: the newer of its trade and quote stamps must be this recent
+AHEAD_S = 5.0                # a source stamp further than this ahead of our clock is not a usable answer
+CANARY_S = 30.0              # while ok, in the regular session: how often the probe runs as a canary
 FAIL_HTTP = (401, 403, 429)  # and every 5xx: the feed did not serve the request (a 404 / 422 is about one symbol)
 SKIP_REASON = "live feed unavailable at its entry: not entered (no other feed was read)"
 TABLES = ("fade_trades", "long_trades")
+_STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$")
 
 
 class Health:
@@ -78,25 +103,31 @@ class Health:
     def blocked(self) -> bool:
         return self.state != OK
 
-    def pass_done(self, now: datetime) -> str | None:
-        """Close one pass of a book. Returns "down" when this pass made the feed unavailable, else None."""
+    def pass_done(self, now: datetime, canary: tuple[str, str] | None = None) -> str | None:
+        """Close one pass of a book. ``canary``: this pass's probe verdict and its reason, when one ran. Returns
+        "down" when this pass made the feed unavailable, else None. A pass fails when every live request of it
+        failed, or when its canary was not fresh, valid data (whatever the HTTP codes said)."""
         with self._lock:
             ok, bad, self._ok, self._bad = self._ok, self._bad, 0, 0
             if self.state != OK:
                 return None
-            if bad and not ok:
+            stale = canary is not None and canary[0] not in GOOD
+            proved = canary is not None and canary[0] == FRESH
+            if stale or (bad and not ok):
                 self._failed += 1
                 if self._failed >= FAILED_PASSES:
-                    self.state, self.since, self.why, self._good = UNAVAILABLE, now, self._last_why, 0
+                    why = f"{canary[0]} data: {canary[1]}"[:80] if stale else self._last_why
+                    self.state, self.since, self.why, self._good = UNAVAILABLE, now, why, 0
                     return "down"
-            elif ok:
+            elif ok or proved:
                 self._failed = 0
-            if ok:
+            if (ok or proved) and not stale:
                 self.answered = True
             return None
 
     def probe_done(self, ok: bool, now: datetime) -> str | None:
-        """One probe while unavailable. Returns "up" when this probe brought the feed back, else None."""
+        """One probe while unavailable (``ok``: its verdict was fresh, valid data, or a valid quiet market). Returns
+        "up" when this probe brought the feed back, else None."""
         with self._lock:
             self._ok = self._bad = 0                      # a probe is not a book's request
             if self.state != UNAVAILABLE:
@@ -108,7 +139,41 @@ class Health:
             return None
 
 
-def watched(client, health: Health, feed: Callable[[], str]):
+def judge(status: int, body, now: datetime, regular: bool) -> tuple[str, str]:
+    """The verdict on one probe answer (a snapshot of PROBE_SYMBOL): (FRESH | QUIET | STALE | MISSING, why).
+    ``regular``: the regular session is open now (and has been for at least FRESH_S). External data: anything not
+    exactly as expected is MISSING, never a guess."""
+    if status != 200:
+        return MISSING, f"HTTP {status}"
+    if not isinstance(body, dict):
+        return MISSING, "the answer is not a record"
+    stamps = []
+    try:
+        t, q = body.get("latestTrade"), body.get("latestQuote")
+        if not isinstance(t, dict) or not isinstance(q, dict):
+            return MISSING, "no trade or no quote in the answer"
+        px, bid, ask = float(t.get("p")), float(q.get("bp")), float(q.get("ap"))
+        if not (px > 0 and bid > 0 and ask >= bid):
+            return MISSING, "the trade or the quote is not a usable price"
+        for item in (t, q):
+            raw = str(item.get("t"))
+            m = _STAMP.match(raw)
+            if not m:
+                return MISSING, "a time stamp cannot be read"
+            stamps.append(datetime.fromisoformat(m.group(1) + (m.group(2) or "")[:7] + "+00:00"))
+    except (TypeError, ValueError):
+        return MISSING, "the answer cannot be read"
+    age = (now - max(stamps)).total_seconds()
+    if age < -AHEAD_S:
+        return MISSING, f"a source stamp is {-age:.0f} s ahead of our clock"
+    if not regular:
+        return QUIET, "the regular session is not open: the answer is well-formed and its age is not judged"
+    if age > FRESH_S:
+        return STALE, f"the newest {PROBE_SYMBOL} trade or quote is {age:.0f} s old in the regular session"
+    return FRESH, f"{max(age, 0.0):.0f} s old"
+
+
+def watched(client, health: Health, feed: Callable[[], object]):
     """``client`` with every LIVE request's outcome noted on ``health``. A live request is a GET under /v2/stocks
     that names the configured live feed; the official-tape reads and the news reads are not live reads and are not
     counted. The request itself is passed through unchanged: nothing is retried and nothing is asked elsewhere."""
@@ -119,7 +184,9 @@ def watched(client, health: Health, feed: Callable[[], str]):
         def get(self, path, *a, **kw):
             params = kw.get("params") or {}
             try:
-                live = str(path).startswith("/v2/stocks") and params.get("feed") == feed()
+                want = feed()                              # one feed, or every feed some role reads
+                want = (want,) if isinstance(want, str) else tuple(want)
+                live = str(path).startswith("/v2/stocks") and params.get("feed") in want
             except ValueError:                             # a refused configuration: nothing is a live read
                 live = False
             try:
@@ -207,11 +274,15 @@ class Guard:
     small request of the configured feed and says whether it answered; ``send(text)`` is the failure texts' sender.
     Every database step is tried on its own: a failure of one is logged and never stops the others."""
 
-    def __init__(self, db: OpsStore, health: Health, *, probe: Callable[[], bool], send: Callable[[str], object],
+    def __init__(self, db: OpsStore, health: Health, *, probe: Callable[[], object], send: Callable[[str], object],
                  skip_entries: Callable[[OpsStore, datetime], object] | None = None,
-                 heartbeat: Callable[[datetime], object] | None = None) -> None:
+                 heartbeat: Callable[[datetime], object] | None = None,
+                 regular: Callable[[datetime], bool] | None = None) -> None:
         self.db, self.health, self.probe, self.send = db, health, probe, send
-        self.skip_entries, self.heartbeat = skip_entries, heartbeat
+        self.skip_entries, self.heartbeat, self.regular = skip_entries, heartbeat, regular
+        self._canary_at: datetime | None = None           # when the canary last ran, and whether it was bad
+        self._canary_bad = False
+        self.last_probe: tuple[str, str] | None = None    # the last probe's verdict and reason (for the log)
         self._told = None                                 # the state the owner was last told about
         self._stale = True                                # spans left open by an earlier process: closed on proof
 
@@ -232,10 +303,37 @@ class Guard:
         self._try("text count", self.db.set_flag, key, str(n + 1))
         self._try("text", self.send, text)
 
+    def _probe(self) -> tuple[str, str]:
+        """One probe, as a verdict. A probe that raised, or returned nothing usable, is MISSING."""
+        got = self._try("probe", self.probe)
+        if isinstance(got, tuple) and len(got) == 2 and got[0] in (FRESH, QUIET, STALE, MISSING):
+            v = (got[0], str(got[1]))
+        elif got is True:                                 # a plain yes from a caller that judges for itself
+            v = (FRESH, "")
+        else:
+            v = (MISSING, "no usable answer")
+        self.last_probe = v
+        return v
+
+    def _canary(self, now: datetime) -> tuple[str, str] | None:
+        """While ok and the regular session is open: the probe, every CANARY_S, and again on the pass after a bad
+        one. None when no canary ran in this pass."""
+        if self.regular is None or not self._try("session check", self.regular, now):
+            self._canary_at, self._canary_bad = None, False
+            return None
+        due = self._canary_at is None or (now - self._canary_at).total_seconds() >= CANARY_S
+        if not (due or self._canary_bad):
+            return None
+        v = self._probe()
+        self._canary_at, self._canary_bad = now, v[0] not in GOOD
+        if self._canary_bad:
+            log.warning("feed guard: the canary was %s (%s)", v[0], v[1])
+        return v
+
     def step(self, now: datetime | None = None) -> bool:
         now = now or utcnow()
         h = self.health
-        turned = h.pass_done(now)
+        turned = h.pass_done(now, self._canary(now) if h.state == OK else None)
         if h.state == OK:
             # a span left open by an earlier process is closed only once THIS process has had a live request
             # answered: being started is not evidence that the feed is there
@@ -262,15 +360,16 @@ class Guard:
             self._try("flag", self.db.set_flag, LAST_FLAG, json.dumps({"state": h.state, "since": since, "why": h.why}))
             self._try("audit", lambda: self.db.audit("feed_down", state=h.state, since=since, why=h.why, marked=marked))
             head = ("the configured feed may not be read (the setting is refused)" if h.state == REFUSED else
-                    f"the feed stopped answering ({h.why or 'no answer'})")
+                    f"the feed is not giving current data ({h.why or 'no answer'})")
             self._text("[SGT] 🚨 Live market data unavailable: " + head + ". No new paper trade is opened. "
                        + ("Open and NOT monitored until it is back (no exit check, outcome uncertain): "
                           + ", ".join(marked) + ". " if marked else "No paper position is open. ")
                        + "No other feed is read in its place."
                        + (" It needs the setting changed and a restart." if h.state == REFUSED else ""), now)
         if h.state == UNAVAILABLE:
-            ok = bool(self._try("probe", self.probe))
+            ok = self._probe()[0] in GOOD                    # fresh, valid data (or a valid quiet market): never a code
             if h.probe_done(ok, now) == "up":
+                self._canary_at, self._canary_bad = now, False
                 return self.step(now)                        # reconcile and tell in the same pass
         return True
 

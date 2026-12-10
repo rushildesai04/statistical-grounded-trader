@@ -24,6 +24,7 @@ from sgt.core.secrets import get_secret
 from sgt.core.types import Bar
 from sgt.config import get_settings
 from sgt.intraday.calendar import SessionCalendar, default_calendar
+from sgt.ops import vendor_budget
 
 log = logging.getLogger(__name__)
 _UTC = timezone.utc
@@ -103,7 +104,7 @@ class AlpacaHistoricalBars(HistoricalBarSource):
         self.feed = feed or settings.alpaca_feed
         self.base_url = settings.alpaca_data_url.rstrip("/")
         self.timeout = settings.http_timeout_s
-        self._client = client or httpx.Client(timeout=self.timeout)
+        self._client = client or vendor_budget.client(vendor_budget.BACKGROUND, timeout=self.timeout)
         self._owns_client = client is None
         self._cal = calendar or default_calendar()
         self._sleep = sleep

@@ -1482,6 +1482,32 @@ Built and deployed with the trial capture still inactive and nothing bought
   depth effects". Fees are small at these sizes (checked against the broker's schedule); depth is not: 14 of the 16
   counted shorts assumed a fill larger than the quote showed.
 
+### 2026-12-10 (Thu), afternoon: feed decisions F1 to F4, and four measurement gaps closed
+
+Not a loss review: the owner's decisions on the feed questions and the gaps his review named. Details:
+`docs/findings/proposal_realtime_feed_shadow_2026-11-27.md` section 13, `execution_depth_2026-12-10.md`,
+`entry_eligibility_2026-11-25.md` section 7.
+
+- **Decisions.** F1: a stop booked late from the official tape stays, as a labelled accounting assumption (never
+  protection), with the live observation, the detection time and the state change kept. F2: the short's delayed
+  first print on the full tape waits for the trial. F3: the long book's setup candles stay on the free feed through
+  its registered review; setup, entry quote and stop monitoring are separate roles, each with its own feed,
+  authorization and record. F4: two failed passes / two good probes approved, where "good" is fresh valid data
+  (a snapshot of SPY, newer than 60 s in the regular session), not an HTTP code.
+- **The trial can now answer its latency criterion.** Looks every second for 20 s after each minute's end place a
+  candle's arrival to about a second on either side of the 15 s bound; the vendor's clock is checked against ours.
+  The threshold is unchanged. No blocker beyond the entitlement.
+- **One request budget for the host.** Monitoring is never held; jobs yield at 60% of the vendor's limit and
+  diagnostics at 30%; a vendor refusal holds the lower classes. The lesson is general: a shared external allowance
+  is budgeted in one place, never paced tool by tool.
+- **The one candle-open mismatch** (GMM 12-09 09:30 ET) was the opening cross: the candle was right, our comparison
+  list wrong (it excludes opening prints; the vendor's table and both tape plans include them). General correctness
+  of bar construction is still not claimed.
+- **Depth is a readiness blocker for the short book.** At $1,250 an order, 10 of the 16 counted shorts were larger
+  than the displayed bid at the entry, 6 had shares with no displayed exit, 2 were fully displayed on both sides.
+  The frozen model's +$58 on those 16 is -$126 on the part the quote showed on both sides (description of 16
+  trades, not a test). The reading `exec-depth-v1` is for review; the registered baseline is unchanged.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

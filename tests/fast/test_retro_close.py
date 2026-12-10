@@ -122,6 +122,33 @@ def test_the_decision_line_says_the_booking_was_retrospective_and_what_it_change
                             "gross_before": 0.025, "gross_after": 0.0125}
 
 
+def test_a_stop_booked_from_the_official_tape_is_labelled_an_accounting_assumption_and_keeps_its_evidence(db):
+    """Owner's decision F1 (2026-12-10): "retain delayed official-stop reconstruction as a labeled accounting
+    assumption. Preserve the original live observations, detection time, and state-transition evidence. Never
+    describe it as protective execution." It also runs while the live feed is unavailable: the line says so."""
+    from sgt.fast import feed_health
+
+    rid = iccm(db)
+    feed_health.mark(db, at("10:10:00"), "unavailable: HTTP 503")           # the live feed stopped; the position is blind
+    sent = []
+    assert tc.check(db, sent.append, tape, now=at("10:17:10")) == 1          # the official-tape check still books the stop
+    f = json.loads([x for x in decisions(db, "est_closed") if x["ref"] == rid][0]["facts"])
+    assert f["assumption"] == tc.ASSUMPTION and f["assumption"].startswith("accounting assumption")
+    assert "nothing was protected" in f["assumption"] and "no order was working" in f["assumption"]
+    assert f["unmonitored"] == "the live feed was unavailable and the position was unmonitored when this was booked"
+    assert f["decided_at"] == iso(at("10:17:10")) and f["official_tape_read_at"] == iso(at("10:17:10"))   # detection time
+    assert (f["was_last"], f["was_last_print_at"]) == (1.08, iso(at("10:13:53")))                         # live observation
+    assert f["effects"]["position_state"] == "open -> closed at decided_at"                               # state transition
+    r = row(db, rid)
+    assert json.loads(r["exit_rev"])["replaced"]["est_last"] == 1.08 and feed_health.spans(r["unmonitored"])[0]["to"] is None
+    text = sent[0].lower()
+    assert "unmonitored" in text and "protect" not in text and "capped" not in text
+    # a position that never was unmonitored carries no such note; one that was, earlier, says for how long
+    assert tc.unmonitored_note({"unmonitored": None}) is None
+    done = json.dumps({"spans": [{"from": iso(at("10:10:00")), "to": iso(at("10:13:00")), "blind_s": 180.0}]})
+    assert tc.unmonitored_note({"unmonitored": done}) == "the position had been unmonitored for 3 min earlier (live feed unavailable)"
+
+
 def test_a_correction_of_a_trade_already_closed_live_changes_no_state_the_gates_read(db):
     rid = iccm(db, "est_closed", "60 min", 1.19, at("10:51:08"))
     assert fade.exposure(db) == (0, 0.0) and long_book.short_open(db, "ICCM", DAY) is False

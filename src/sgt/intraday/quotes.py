@@ -30,6 +30,7 @@ from sgt.core.secrets import get_secret
 from sgt.db.models import Base
 from sgt.intraday.calendar import SessionCalendar, default_calendar
 from sgt.intraday.sources import DataSourceAuthError, DataSourceError
+from sgt.ops import vendor_budget
 
 from sqlalchemy import DateTime, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -176,7 +177,7 @@ class AlpacaQuotes:
         self.feed = feed or settings.alpaca_feed
         self.base_url = settings.alpaca_data_url.rstrip("/")
         self.timeout = settings.http_timeout_s
-        self._client = client or httpx.Client(timeout=self.timeout)
+        self._client = client or vendor_budget.client(vendor_budget.BACKGROUND, timeout=self.timeout)
         self._owns_client = client is None
         self._sleep = sleep
         self._max_pages = max_pages

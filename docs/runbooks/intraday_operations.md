@@ -213,27 +213,57 @@ Removing it is the owner's decision to put the recorder back on, and takes effec
 recorder off by hand: `fly ssh console -a sgt-runner -C "touch /data/sgt/reports/feed_shadow/OFF"` (no restart;
 nothing else is touched).
 
-## When the live market-data feed fails (2026-12-10, `feed-failure-v1`)
+## When the live market-data feed fails (2026-12-10, `feed-failure-v2`)
 
-What the books do by themselves (`sgt.fast.feed_health`): after two passes in a row whose live requests all failed,
-no paper trade is opened, each open paper position is marked UNMONITORED (no exit check, nothing closed or priced),
-and one text goes out ("Live market data unavailable ..."). No other feed is read. When two probes in a row answer,
-the books resume and a second text says which positions were unmonitored and for how long; their exit texts and the
-nightly "feed" line say the estimates are uncertain.
+What the books do by themselves (`sgt.fast.feed_health`): after two failed passes in a row, no paper trade is
+opened, each open paper position is marked UNMONITORED (no exit check, nothing closed or priced), and one text goes
+out ("Live market data unavailable ..."). No other feed is read. A pass fails when every live request of it failed,
+or when its canary (one snapshot of SPY on the feed, every 30 s in the regular session) shows the feed answering
+with nothing newer than 60 s, or not answering usably: HTTP 200 over stale data is a failure. Outside the regular
+session an old stamp is a quiet market and is not judged. When two probes in a row show fresh, valid data (or a
+valid quiet market), the books resume and a second text says which positions were unmonitored and for how long;
+their exit texts and the nightly "feed" line say the estimates are uncertain. The official-tape stop check keeps
+running through an outage (it reads the tape's delayed candles): a stop it books then is an accounting assumption
+at a rule price, labelled as that on its decision line, never protection.
 
 | You see | It means | Do |
 |---|---|---|
-| "Live market data unavailable: the feed stopped answering (HTTP 429 / 5xx / no answer)" | the vendor is not serving the configured feed | nothing: recovery is automatic and texted. If it lasts, check the vendor's status page |
+| "Live market data unavailable: the feed is not giving current data (HTTP 429 / 5xx / stale data: ... / no answer)" | the vendor is not serving the configured feed, or is serving stale data | nothing: recovery is automatic and texted. If it lasts, check the vendor's status page |
 | "... the configured feed may not be read (the setting is refused)" | `SGT_LIVE_FEED` asks for the consolidated feed before the switch is authorized, or is not a feed | remove the variable where it was set (the runner's secrets or `deploy/fly/fly.toml`) and restart inside a deploy window with no alert trade open. Nothing recovers by itself |
-| nightly line "feed (feed-failure-v1): ... Positions unmonitored today" | the day's outage and the trades it touched | read those trades' settled figures, not their live estimates |
+| nightly line "feed (feed-failure-v2): ... Positions unmonitored today" | the day's outage and the trades it touched | read those trades' settled figures, not their live estimates |
 
 State on the runner: flag `feed_state` (empty = answering), `feed_last_outage`, audit events `feed_down` / `feed_back`,
-`unmonitored` on the trade rows. The listener's log line at start: "live feed for the alert books: iex (iex-v0)", or
-"live feed REFUSED: ...".
+`unmonitored` on the trade rows. The listener's log line at start: "live feed for the alert books: iex (iex-v0); by
+role: short iex-v0, long setup iex-v0 (pinned), long entry quote iex-v0, long stop iex-v0, context iex-v0", or
+"live feed REFUSED: ...". Each role has its own setting (`SGT_LIVE_FEED_<ROLE>`) and its own authorization in
+`sgt.fast.live_feed`; the long book's setup candles are pinned to the free feed until its registered review ends.
 
 Trial evaluator (reads only): `python /app/scripts/feed_trial_eval.py report` (add `--rehearsal` to read every
 measure before the trial is complete; the output then says it is a rehearsal). It uses the listener's keys and sends
-one request a second. Run it outside 09:25 to 16:10 ET.
+one request a second, on the diagnostic class of the request budget below. Run it outside 09:25 to 16:10 ET.
+
+## The vendor's request allowance is shared (2026-12-10, `vendor-budget-v1`)
+
+The data vendor counts requests per minute for the account's keys (200 on the plan on record). The listener, the
+scheduled jobs and anything run by hand use the same keys, so every process on the runner builds its client through
+`sgt.ops.vendor_budget`, which keeps one ledger (`reports/ops/vendor_budget.json`):
+
+| Class | Who | What happens at the ceiling |
+|---|---|---|
+| `monitor` | the two books and the official-tape stop check | nothing: never held, only counted |
+| `background` | research loops, settle, the execution model, charts, the pre-open check, model books | waits up to 20 s for the minute to move, then that one request fails (the job's own handling sees a failed request) |
+| `diagnostic` | evaluators, the trial capture, the depth reading, checks by hand | waits up to 45 s, then fails; held 60 s after any vendor refusal; no ledger, no request |
+
+Ceilings: jobs send while the host's last 60 s are under 60% of the limit, diagnostics under 30%; both also yield
+when the vendor's own remaining count is low (another machine on the same keys shows there). After a vendor
+refusal (HTTP 429) jobs are held until the vendor's reset time and diagnostics for a minute. A book's refused read
+is not retried: its next pass is the retry, and two failed passes are a feed outage (section above).
+
+- See it: `python /app/scripts/vendor_budget.py` (limit, last 60 s by class, today's peak minute, held and refused).
+- A check by hand on the runner must use `vendor_budget.client("diagnostic", ...)` (or `fade_live.data_client(
+  vendor_budget.DIAGNOSTIC)`), never a bare `httpx` client: a bare client is not held and can cost the books a look.
+- The nightly report carries a "vendor requests" line only on a day something was refused or held back.
+- Depth reading for review: `python /app/scripts/exec_depth.py report --rows` (outside 09:25 to 16:10 ET).
 
 ## The texts the owner receives (format of 2026-12-08)
 

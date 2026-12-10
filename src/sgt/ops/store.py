@@ -385,7 +385,10 @@ class OpsStore:
             try:
                 from sgt.fast import live_feed
 
-                facts["live_feed"] = live_feed.stamp().get("id") or live_feed.requested()
+                if book == "long":                 # the long book's three inputs, identified apart (decision F3)
+                    facts["live_feed"] = live_feed.stamp(role="long")["roles"]
+                else:
+                    facts["live_feed"] = live_feed.stamp(role=live_feed.SHORT).get("id") or live_feed.requested(live_feed.SHORT)
             except Exception:  # noqa: BLE001 - a label: it must never cost the decision line
                 logging.getLogger(__name__).exception("decision record: feed label not built")
         try:

@@ -147,7 +147,8 @@ def spy_trade_time() -> datetime | None:
     from sgt.fast import live_feed
 
     with data_client() as c:                     # the feed the books will read today (the one setting, 2026-12-10)
-        r = c.get("/v2/stocks/SPY/trades/latest", params={"feed": live_feed.feed()})
+        live_feed.check()                        # every role's feed, validated together (a refusal is this check's text)
+        r = c.get("/v2/stocks/SPY/trades/latest", params={"feed": live_feed.feed(live_feed.CONTEXT)})
         r.raise_for_status()
         t = (r.json() or {}).get("trade") or {}
     return pd.Timestamp(str(t.get("t"))).to_pydatetime(warn=False) if t.get("t") else None

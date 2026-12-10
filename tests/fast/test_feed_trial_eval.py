@@ -9,6 +9,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from email.utils import format_datetime
 
 from sgt.fast import feed_trial, feed_trial_eval as ev
 
@@ -171,7 +172,9 @@ def test_m2_times_the_first_look_that_held_a_closed_candle_as_an_interval():
                         (at(4, 16), [0, 1, 2]), (at(4, 31), [0, 1, 2, 3])])
     r = measure(run([session(ps)]), "M2")
     assert (r["n"], r["within"], r["interval_straddles"], r["proved_later"]) == (3, 1, 1, 1)
-    assert r["status"] == "fail" and r["cases"][0]["held_after_s"] == [16.0, 31.0]
+    # the lower bound is when the look before was SENT (0.2 s before it was received): the latest moment that
+    # look can vouch the candle was not there
+    assert r["status"] == "fail" and r["cases"][0]["held_after_s"] == [15.8, 31.0]
     assert r["missing"]["closed before the first look"] == 1       # minute 0 closed before anybody looked: not measured
     assert r["tight_share_reported"] == pytest.approx(1 / 3, abs=1e-4)
 
@@ -436,5 +439,118 @@ def test_the_official_reader_is_paced_bounded_and_a_failed_read_is_missing_never
                                          Resp(200, {"trades": {"ABCD": [tr(1, 1, 11.0, size=5, conds=["I"]), tr(1, 5, 10.0),
                                                                        tr(1, 20, 10.3), tr(1, 40, 9.8)]}})]),
                                  clock=lambda: 0.0, sleep=lambda s: None), D, ["ABCD"], at(1), at(2))
-    assert "candles compared: 1 (of them 1 had at least one print that is not price-setting)" in lines[1]
-    assert "open 1, high 1, low 1, close 1" in lines[2] and "open 0, high 0, low 1, close 1" in lines[3]
+    assert "candles compared: 1 (of them 1 had at least one print that does not set a candle's price)" in lines[1]
+    assert "vendor's documented minute-candle table" in lines[2] and "open 1, high 1, low 1, close 1" in lines[2]
+    assert "frozen one-list reading" in lines[3] and "open 1, high 1, low 1, close 1" in lines[3]
+    assert "open 0, high 0, low 1, close 1" in lines[4]
+
+
+def test_an_opening_cross_sets_the_candles_open_under_the_vendors_table_and_not_under_the_frozen_list():
+    """The one mismatch of 205 candles (GMM, tape C, 2026-12-09 09:30 ET), as a fixture: the opening cross
+    ("@", "O", "X") is the candle's open; the official-open duplicate ("@", "Q") and the odd lots are not."""
+    prints = [dict(tr(1, 0, 0.97, size=2294, conds=["@", "O", "X"]), z="C"), dict(tr(1, 0, 0.97, size=2294, conds=["@", "Q"]), z="C"),
+              dict(tr(1, 0, 0.97, size=1, conds=["@", "4", "I"]), z="C"), dict(tr(1, 0, 0.9775, size=16, conds=["@", "I"]), z="C"),
+              dict(tr(1, 1, 0.9661, conds=["@"]), z="C"), dict(tr(1, 2, 0.9547, conds=["@"]), z="C"),
+              dict(tr(1, 30, 0.9884, conds=["@", "F"]), z="C"), dict(tr(1, 50, 0.9839, conds=["@"]), z="C")]
+    assert [t["p"] for t in ev.bar_setting(prints)][:2] == [0.97, 0.9661]       # the vendor's candle rule: the cross counts
+    assert [t["p"] for t in ev.price_setting(prints)][0] == 0.9661              # the frozen list leaves it out
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import feed_trial_eval as cli
+
+    class Resp:
+        def __init__(self, code, body):
+            self.status_code, self._b = code, body
+
+        def json(self):
+            return self._b
+
+    class Client:
+        def __init__(self, answers):
+            self.answers = list(answers)
+
+        def get(self, path, params=None):
+            return self.answers.pop(0)
+    lines = cli.candles(cli.Tape(Client([Resp(200, {"bars": {"GMM": [bar(1, o=0.97, h=0.9884, lo=0.9547, c=0.9839)]}}),
+                                         Resp(200, {"trades": {"GMM": prints}})]),
+                                 clock=lambda: 0.0, sleep=lambda s: None), D, ["GMM"], at(1), at(2))
+    assert "open 1, high 1, low 1, close 1" in lines[2] and "open 0, high 1, low 1, close 1" in lines[3]
+    assert not any("open differs" in x for x in lines)
+
+
+def test_the_vendors_minute_candle_table_is_read_per_tape():
+    from sgt.fast import print_rules as pr
+    assert pr.vendor_bar("C", ["@", "O", "X"]) and pr.vendor_bar("A", [" ", "O"]) and pr.vendor_bar("C", ["@", "6"])
+    assert pr.vendor_bar("C", ["@", "T"]) and pr.vendor_bar("A", ["T"])           # extended hours DO update a minute candle
+    assert not pr.vendor_bar("C", ["@", "I"]) and not pr.vendor_bar("A", [" ", "I"])   # odd lots never
+    assert pr.vendor_bar("C", ["@", "B"]) and not pr.vendor_bar("A", ["B"])       # B: bunched on C, average price on A / B
+    assert not pr.vendor_bar("C", ["@", "W"]) and not pr.vendor_bar("C", ["@", "G"]) and not pr.vendor_bar("C", ["@", "Q"])
+    for code in ("Z", "P", "4", "9", "M", "C", "N", "R", "U", "V", "H", "7"):
+        assert not pr.vendor_bar("A", [code]) and not pr.vendor_bar("C", ["@", code]), code
+    assert not pr.vendor_bar(None, ["B"]) and not pr.vendor_bar("", ["W"]) and pr.vendor_bar(None, ["@", "F"])   # unknown tape: stricter
+    assert pr.vendor_bar("C", []) and pr.vendor_bar("A", None)
+
+
+# ---- capture v2: the minute-end looks make the 15 s bound decidable ---------------------------------------------------
+
+def look(n, minute, sent_s, held, symbol="ABCD", took=0.15, date_skew=0.0):
+    """One minute-end look for the candle of ``minute`` (which ends at at(minute + 1)), sent ``sent_s`` after its end."""
+    sent = at(minute + 1) + timedelta(seconds=sent_s)
+    got = sent + timedelta(seconds=took)
+    r = read(ev.FULL_ID, "bars", got, {symbol: [bar(minute)] if held else []}, sent=sent)
+    r["server_date"] = format_datetime((got - timedelta(seconds=date_skew)).replace(microsecond=0), usegmt=True)
+    return {"look": n, "minute": iso(at(minute)), "symbols": [symbol], "reads": [r]}
+
+
+def v2(candles):
+    """A capture v2 session: a pass before each minute's end, then looks each second: {minute: arrival second}."""
+    s = session(looks("ABCD", [(at(0, 50), [])]))
+    n = 0
+    for minute, arrives in candles.items():
+        for k in range(20):
+            sent_s = 0.3 + k
+            n += 1
+            held = arrives is not None and sent_s + 0.15 >= arrives
+            s.looks.append(look(n, minute, sent_s, held))
+            if held:
+                break
+    return s
+
+
+def test_m2_with_minute_end_looks_places_each_candle_within_about_a_second_on_either_side_of_the_bound():
+    r = measure(run([v2({1: 0.2, 2: 3.7, 3: 13.9, 4: 16.2})]), "M2")
+    assert (r["n"], r["within"], r["interval_straddles"], r["proved_later"]) == (4, 3, 0, 1)
+    assert r["interval_width_s"]["widest"] <= 1.2 and r["cases"][0]["held_after_s"] == [15.3, 16.4]
+    assert r["status"] == "fail"                                 # 1 of 4 proved later: far above 0.5%
+    r = measure(run([v2({m: 1.0 + (m % 7) for m in range(1, 300)})]), "M2")      # 299 candles, all inside 8 s
+    assert r["status"] == "pass" and r["interval_straddles"] == 0 and r["share_within"] == 1.0
+    # a candle that arrives inside the one look that contains the bound is still undecided, and counted as that
+    r = measure(run([v2({1: 15.1})]), "M2")
+    assert (r["within"], r["interval_straddles"], r["proved_later"]) == (0, 1, 0) and r["status"] == "not decidable"
+    # a candle that never arrives in the 20 s of looks and shows at the next pass is PROVED later, not undecided
+    s = v2({1: None})
+    s.passes += looks("ABCD", [(at(2, 35), [1])], n0=2)
+    r = measure(run([s]), "M2")
+    assert (r["n"], r["proved_later"], r["interval_straddles"]) == (1, 1, 0) and r["cases"][0]["held_after_s"][0] == 19.3
+
+
+def test_m2_checks_the_receipt_clock_against_the_vendors_date_header_and_will_not_decide_on_a_clock_that_disagrees():
+    ok = v2({1: 2.0, 2: 3.0})
+    r = measure(run([ok]), "M2")
+    assert r["clock"]["ok"] is True and r["clock"]["checked"] >= 2 and r["status"] == "pass"
+    off = v2({1: 2.0, 2: 3.0})
+    for lk in off.looks:                                         # our clock reads 6 s later than the vendor's
+        lk["reads"][0]["server_date"] = format_datetime(
+            (ev._t(lk["reads"][0]["received"]) - timedelta(seconds=6)).replace(microsecond=0), usegmt=True)
+    r = measure(run([off]), "M2")
+    assert r["clock"]["ok"] is False and r["status"] == "not decidable" and "clock" in r["note"]
+    plain = measure(run([session(looks("ABCD", [(at(1, 30), [0]), (at(2, 4), [0, 1])]))]), "M2")     # a v1 capture: no header
+    assert plain["clock"]["ok"] is None and plain["clock"]["checked"] == 0 and plain["status"] == "pass"
+    assert ev.CLOCK_TOL_S == 2.0
+
+
+def test_the_minute_end_looks_count_in_the_request_load():
+    s = v2({1: 5.0})
+    r = measure(run([s], plan_limit=10_000), "M10")
+    assert r["peak_requests_a_minute"] >= 5

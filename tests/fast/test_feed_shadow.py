@@ -889,5 +889,5 @@ def test_the_last_session_comes_from_the_exchange_calendar():
 
 def test_the_listener_wires_the_tap_around_the_long_books_reader_only():
     src = (Path(__file__).resolve().parents[2] / "scripts" / "fade_live.py").read_text()
-    assert src.count("feed_shadow.tap(") == 1 and "feed_shadow.tap(feed_shadow.start(), lambda sym, now: live_bars(lc, sym, now))" in src
+    assert src.count("feed_shadow.tap(") == 1 and "feed_shadow.tap(feed_shadow.start(), lambda sym, now: live_bars(lc, sym, now, live_feed.LONG_SETUP))" in src
     assert timedelta(minutes=1) == fs.BAR and datetime.now(timezone.utc).tzinfo is not None
