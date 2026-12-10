@@ -24,7 +24,7 @@ from typing import Callable
 
 import pandas as pd
 
-from sgt.fast import brief, calc_v1, est_costs, fade, long_quote, long_shadow, news
+from sgt.fast import brief, calc_v1, est_costs, fade, long_quote, long_shadow, news, offer_official
 from sgt.fast import patterns as pt
 from sgt.fast.fade_texts import live_note, stop_lines
 from sgt.fast.fade import ET
@@ -1595,7 +1595,8 @@ def over_check_line(db: OpsStore) -> str | None:
     it opened and how many it recorded instead, by class, and what the replayed ones' orders came to on official
     candles. A count beside the book; it is in no total and no review, and it never changes the rule."""
     with db.read() as c:
-        rows = [dict(r) for r in c.execute("SELECT session, net, not_opened FROM long_trades WHERE not_opened IS NOT NULL")]
+        rows = [dict(r) for r in c.execute("SELECT session, net, not_opened, priced_official FROM long_trades WHERE "
+                                           "not_opened IS NOT NULL")]
         rows = [(r, not_opened(r["not_opened"])) for r in rows]
         rows = [(r, w) for r, w in rows if w]
         if not rows:
@@ -1611,6 +1612,9 @@ def over_check_line(db: OpsStore) -> str | None:
     # was already over when it was found, so "expired" never hides which check recorded it. Said only once one exists.
     tag = long_quote.PRICE_RULE.split()[0]
     at_offer = [w for _, w in rows if w.get("version") == tag]
+    # 2026-12-10 (BNAI 12-09): what the full market's quote showed at those bookings, once the night's pass has read
+    # it (``offer_official``). A count beside the funnel: it changes no class and no sample.
+    official = offer_official.clause([r["priced_official"] for r, w in rows if w.get("version") == tag])
     funnel = ""
     if at_offer:
         no_quote = sum(w["class"] == UNPRICEABLE for w in at_offer)
@@ -1619,7 +1623,7 @@ def over_check_line(db: OpsStore) -> str | None:
     return (f"long entry check since {since[5:]} ({ENTRY_RULE.split()[0]}): {opened} opened, {len(rows)} recorded only "
             f"({by}){scored}. The recorded ones are in no total and do not join the registered sample" + (
                 f".{funnel} Each stays in this count and is replayed nightly; the registered sample is made of trades "
-                "that were opened" if funnel else ""))
+                f"that were opened.{official}" if funnel else ""))
 
 
 def stop_seen_line(db: OpsStore) -> str | None:

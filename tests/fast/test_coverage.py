@@ -124,3 +124,37 @@ def test_the_count_never_reads_a_result_column(db, monkeypatch):
     assert "fade_trades" in sql
     for word in ("net", "gross", "wh_net", "rule_net", "dec_net", "est_exit", "cover", "est_entry", "usd"):
         assert f" {word}" not in sql.replace(",", " ") and f"{word}," not in sql
+
+
+def test_a_print_skip_whose_official_entry_price_is_outside_the_band_is_the_price_gate_not_a_missed_entry(db):
+    """2026-12-10 (FAMI 12-09 at $0.65, DCX 11-27 at $0.89): the would-have replay prices every alert as if no gate had
+    stopped it, the price band included. The registered rule does not enter under $1 or above $50 on any tape, so
+    such a skip is not eligibility the feed cost us. The band's own limits are inside it."""
+    alert(db, "FAMI", "skipped", fade.NO_PRINT_REASON, wh_entry=0.65)
+    alert(db, "DCX", "skipped", fade.SUBSTITUTE_REASON, entry_official=TRADED, wh_entry=0.89)
+    alert(db, "HIGH", "skipped", fade.NO_PRINT_REASON, wh_entry=50.01)
+    alert(db, "GMM", "skipped", fade.SUBSTITUTE_REASON, entry_official=TRADED, wh_entry=1.13)
+    alert(db, "LOW", "skipped", fade.NO_PRINT_REASON, wh_entry=fade.PRICE_MIN)
+    alert(db, "TOP", "skipped", fade.NO_PRINT_REASON, wh_entry=fade.PRICE_MAX)
+    k = cov.counts(db, D)
+    assert dict(k["gates"]) == {"price": 3} and k["gated"] == 3
+    assert dict(k["skips"]) == {cov.FEED_MINUTE: 1, cov.FEED_LATER: 2} and k["entry_step"] == 3
+    assert k["in_hours"] == k["gated"] + k["entry_step"] == 6
+    line = cov.line(db, D)
+    assert "a gate stopped 3 (price 3)" in line
+    assert "eligibility missed (the registered replay entered, our feed had no print) 3" in line
+
+
+def test_a_stock_with_a_gate_refusal_and_an_off_band_print_skip_is_one_gated_stock_day(db):
+    alert(db, "BOTH", "filtered", fade.REPEAT_REASON)
+    alert(db, "BOTH", "skipped", fade.NO_PRINT_REASON, wh_entry=0.65)
+    k = cov.counts(db, D)
+    assert k["stock_days"] == 1 and k["gated"] == 1 and k["entry_step"] == 0
+
+
+def test_the_classifier_reads_the_band_flag_only_for_a_print_skip():
+    assert cov.classify({"status": "skipped", "reason": fade.NO_PRINT_REASON, "off_band": 1, "replayed": 1}) == (3, "price")
+    assert cov.classify({"status": "skipped", "reason": fade.NO_PRINT_REASON, "off_band": 0, "replayed": 1}) == (
+        2, cov.FEED_LATER)
+    assert cov.classify({"status": "skipped", "reason": "alert received late", "off_band": 1}) == (2, "alert received late")
+    assert cov.classify({"status": "filtered", "reason": fade.NEWS_REASON, "off_band": 1}) == (3, "news")

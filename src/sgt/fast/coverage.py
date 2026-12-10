@@ -6,10 +6,17 @@ The owner: "Keep a compact rolling count of entry-step opportunities, entries, a
 stock-day. Separate missing-feed skips from genuinely absent trading, unavailable borrow, and other gates. Reuse
 existing records; do not build another dashboard."
 
-This module reads the rows the books already write and returns one line for the nightly report. It reads no price
-and no result: only statuses, reasons, and whether the nightly registered replay found an entry bar
-(``wh_entry IS NOT NULL``, ``wh_note``, ``entry_official``; sgt.fast.would_have, sgt.fast.exec_check). It decides
+This module reads the rows the books already write and returns one line for the nightly report. It reads no result
+and takes no price out of the database: only statuses, reasons, whether the nightly replay found an entry bar
+(``wh_entry IS NOT NULL``, ``wh_note``, ``entry_official``; sgt.fast.would_have, sgt.fast.exec_check), and whether
+that bar's price was inside the rule's own $1-50 band (a yes / no computed in the query, 2026-12-10). It decides
 nothing and changes no gate.
+
+Correction of 2026-12-10: the would-have replay prices every alert as if no gate had stopped it, the price band
+included. Until this date a print-skip with such an entry was counted as missed eligibility whatever its price:
+FAMI 2026-12-09 (official entry bar $0.65) and DCX 2026-11-27 ($0.89) were counted as missed entries, and the
+registered rule enters neither. They are the price gate now. Five of the 18 print-skips with an official entry bar
+recorded up to 2026-12-09 were outside the band.
 
 The unit is the stock-day, and a stock-day is put in ONE class: the furthest any of its alerts got that session
 (entered, else stopped at the entry step, else a gate, else alerted only outside the entry hours). A stock alerted
@@ -68,6 +75,11 @@ def classify(r: dict) -> tuple[int, str]:
         return 1, WAITING
     if status == "skipped":
         if reason in PRINT_SKIPS:
+            if r.get("off_band"):
+                # 2026-12-10 (FAMI 12-09, DCX 11-27): the nightly would-have replay prices every alert "as if no gate
+                # had stopped it", the price band included. A print-skip whose official entry bar was outside $1-50 is
+                # an alert the registered rule does not enter on any tape: the price gate, not a missed entry.
+                return 3, "price"
             if (r.get("entry_official") or "").startswith("official tape traded in the registered entry minute"):
                 return 2, FEED_MINUTE
             if r.get("replayed"):
@@ -99,8 +111,10 @@ def counts(db: OpsStore, day: date, n: int = SESSIONS) -> dict | None:
             return None
         marks = ",".join("?" * len(sessions))
         rows = [dict(r) for r in c.execute(
-            "SELECT session, symbol, status, reason, entry_official, wh_note, wh_entry IS NOT NULL AS replayed "
-            f"FROM fade_trades WHERE session IN ({marks})", sessions)]              # noqa: S608 - placeholders only
+            "SELECT session, symbol, status, reason, entry_official, wh_note, wh_entry IS NOT NULL AS replayed, "
+            "(wh_entry IS NOT NULL AND (wh_entry < ? OR wh_entry > ?)) AS off_band "       # the band, never the price
+            f"FROM fade_trades WHERE session IN ({marks})",                          # noqa: S608 - placeholders only
+            (fade.PRICE_MIN, fade.PRICE_MAX, *sessions))]
         longs = Counter(r[0] for r in c.execute(
             f"SELECT status FROM long_trades WHERE session IN ({marks})", sessions))   # noqa: S608
     best: dict[tuple[str, str], tuple[int, int, str]] = {}

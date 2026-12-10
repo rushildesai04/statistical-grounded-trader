@@ -1221,6 +1221,18 @@ def cmd_settle() -> int:
         print("execution check: " + (", ".join(ec) or "nothing new"))
     except Exception:  # noqa: BLE001 - a measurement; never blocks the settlement
         log.exception("execution check failed")
+    try:                                         # 2026-12-10: the consolidated quote at each offer-priced booking
+        from sgt.fast import offer_official     # (a measurement; LAST and inside a time budget, so a slow vendor delays nothing)
+        from sgt.intraday.quotes import AlpacaQuotes
+
+        oq = AlpacaQuotes(feed="sip", max_pages=3)
+        try:
+            oo = offer_official.run(db, oq.fetch_quotes)
+        finally:
+            oq.close()
+        print("full-market quote at long bookings: " + (", ".join(oo) or "nothing due"))
+    except Exception:  # noqa: BLE001 - a measurement; never blocks the rest of the settlement
+        log.exception("full-market quote at long bookings failed")
     return 0
 
 
