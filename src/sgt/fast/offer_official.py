@@ -153,17 +153,44 @@ def read(v) -> dict:
     return d if isinstance(d, dict) and str(d.get("rule") or "").startswith(RULE.split()[0]) else {}
 
 
-def clause(records: list) -> str:
-    """The sentence the nightly long entry check adds about the setups the OFFER check recorded and did not open:
-    how many of them the full market's offer would have left inside their own stop and target. ``records``: the
-    ``priced_official`` value of each such row (None = not read yet). Counts only."""
-    if not records:
+def _missing(d: dict, raw) -> str:
+    if raw is None:
+        return "not read yet"
+    why = str(d.get("why") or "")
+    return ("no standing quote" if why == NO_QUOTE else "no booking time" if why == NO_TIME else
+            "quotes could not be read" if why.startswith("official quotes could not be read") else "unreadable record")
+
+
+def clause(decisions: list[dict], outside: int = 0) -> str:
+    """The sentences the nightly long entry check adds about the offer check's bookings and the consolidated quote.
+
+    ``decisions``: one dict per long row that carries a pricing record, ``{"opened": bool, "official": the row's
+    priced_official value or None}``. ``outside``: setups found since the offer rule began that never reached the
+    offer check (no booking quote exists for them). Counts only, and the population is said first (owner
+    2026-12-10: "so '1 of 1 measured' cannot be mistaken for a complete opportunity count"): how many decisions
+    there were, how many have a consolidated quote, how many are missing and why. A setup the one exchange's offer
+    kept out while the consolidated offer was inside its stop and target is a QUOTE-SOURCE REJECTION: the quote we
+    read differed from the market. It is not a demonstrated protection and not proof the trade would have made money."""
+    if not decisions:
         return ""
-    got = [read(v) for v in records]
-    measured = [d for d in got if d.get("where")]
-    inside = sum(d["where"] == INSIDE for d in measured)
-    rest = len(got) - len(measured)
-    return (f" By the full market's quote at the same instant (official, readable only after the session; "
-            f"{RULE.split()[0]}): {inside} of the {len(measured)} measured had an offer inside their stop and "
-            "target, so the one exchange we can read, not the market, kept those out"
-            + (f"; {rest} not measured" if rest else "") + ". A measurement of the feed, not a fill")
+    got = [(bool(d.get("opened")), read(d.get("official")), d.get("official")) for d in decisions]
+    measured = [(o, r) for o, r, _ in got if r.get("where")]
+    missing: dict[str, int] = {}
+    for _, r, raw in got:
+        if not r.get("where"):
+            k = _missing(r, raw)
+            missing[k] = missing.get(k, 0) + 1
+    opened, recorded = sum(o for o, _, _ in got), sum(not o for o, _, _ in got)
+    rec_m = [r for o, r in measured if not o]
+    open_m = [r for o, r in measured if o]
+    miss = ("; missing " + str(len(got) - len(measured)) + " (" + ", ".join(f"{k} {v}" for k, v in sorted(missing.items()))
+            + ")") if missing else "; missing 0"
+    return (f" Consolidated quote at the offer check's bookings (official, readable only after the session; "
+            f"{RULE.split()[0]}): {len(got)} offer-check decisions ({opened} opened, {recorded} recorded only); "
+            f"consolidated quote read for {len(measured)} of {len(got)}{miss}. Recorded only and measured "
+            f"{len(rec_m)}: {sum(r['where'] == INSIDE for r in rec_m)} had a consolidated offer inside their stop "
+            "and target (quote-source rejections: the one exchange we read differed from the market; not a "
+            "demonstrated protection, and not proof the trade would have made money). Opened and measured "
+            f"{len(open_m)}: {sum(r['where'] == INSIDE for r in open_m)} with the consolidated offer inside the "
+            f"setup. Outside this count: {outside} setups that never reached the offer check (no booking quote "
+            "exists for them). A measurement of the feed, not a fill")

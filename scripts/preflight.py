@@ -144,8 +144,10 @@ def spy_trade_time() -> datetime | None:
     import pandas as pd
     from fade_live import data_client
 
-    with data_client() as c:
-        r = c.get("/v2/stocks/SPY/trades/latest", params={"feed": "iex"})
+    from sgt.fast import live_feed
+
+    with data_client() as c:                     # the feed the books will read today (the one setting, 2026-12-10)
+        r = c.get("/v2/stocks/SPY/trades/latest", params={"feed": live_feed.feed()})
         r.raise_for_status()
         t = (r.json() or {}).get("trade") or {}
     return pd.Timestamp(str(t.get("t"))).to_pydatetime(warn=False) if t.get("t") else None
