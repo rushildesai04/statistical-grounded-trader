@@ -69,6 +69,35 @@ shares, closed at the stop $5.15 (a level the paper book assumes, not a sale).
 
 The row keeps the basis it was texted on. Tonight's settle replaces the estimate with the rule replay either way.
 
+### 1.3a The same trade on every basis, and what each figure includes (added 2026-12-10)
+
+Owner 2026-12-10: "Its $5.20 to $5.15 price move is approximately -0.96%, matching the reported execution-model
+result. State explicitly whether that model figure includes costs and identify every included or omitted component."
+
+| Record | Entry | Exit | Price move | Cost taken off | Figure |
+|---|---|---|---|---|---|
+| Live paper estimate, as texted | $5.20, the one exchange's offer | $5.15, the stop level | -0.96% | 0.770%: both halves of the modeled spread | **-1.73%** (texted "1.7%") |
+| The same, corrected basis | $5.20 | $5.15 | -0.96% | 0.385%: the exit half only | -1.35% |
+| Settled rule replay (registered) | $5.205, the signal price on the official 09:49 bar | $5.15 | -1.06% | 0.770%: the modeled round trip | **-1.83%** |
+| Execution model (official quotes) | $5.20, the consolidated offer 1 s after the decision | $5.15 | -0.96% | none as a separate term | **-0.96%** |
+
+The execution model's -0.96% is a figure AFTER the costs that model contains, and for a long those are all inside
+its two prices (`exec_model.long`: its cost term is 0.0, so its "gross" and "net" are the same number):
+
+- included: the entry spread (it buys at the offer, 0.19% wide at that moment); one second from decision to order;
+  the exit at the quote one second after the first official trade at or under the stop, never better than the stop.
+  Here the bid was still at or above $5.15, so the sale is booked at the stop and no exit spread shows;
+- omitted: commission (the model assumes none); the sell-side regulatory fees (`[VERIFY]` current rates; of the
+  order of a few cents on a $505 sale); market impact and queue position; any fill worse than the top of book
+  (the 98 shares wanted were inside the 300 shown); a halt or a gap through the stop beyond what the quote shows.
+
+So the three figures differ by convention, not by arithmetic error: the texted estimate charges a modeled round
+trip on an entry already at the offer (the double count, corrected for rows booked after 16:18 ET on 12-09); the
+replay enters half a cent higher and charges its registered round trip; the model reads the spread off the quotes
+it fills at. The one defect is the first, and it is a labeling defect on this row only: NUS was booked before the
+correction ran. The row keeps what was texted; the trade card now states "-1.35% on the corrected basis" beside it
+(`charts.trade_view`). No stored figure is changed.
+
 ### 1.4 Two figures that must not be read as one
 
 Since v1 a long has two different numbers that used to be nearly the same:
@@ -193,13 +222,24 @@ is thin, "the offer we can see" can be far from the offer a routed order would m
 setup the rule before 2026-12-09 would have opened at its signal price ($16.87). The book cannot know this while it
 decides: the consolidated quote is not on the free feed.
 
+How BNAI is recorded (owner 2026-12-10): a **quote-source rejection that differed from the consolidated market**.
+It is not a demonstrated protection (the check did not keep a bad entry out), and it is not proof the trade would
+have made money (no result enters this record; a displayed consolidated offer is not a fill either).
+
 What was built (`sgt.fast.offer_official`, `offer-official-v1`; a measurement, no rule): every night, for each long
 row with a pricing record, the consolidated quote that stood at the booking (the last one stamped in the 60 s before
 it; an older one is "no standing quote", never used as current) is written once beside the pricing record
-(`long_trades.priced_official`) with where its offer lay against the setup's own stop and target. The nightly "long
-entry check" line then says, of the setups the offer check recorded, how many the full market's offer would have
-left inside their stop and target. It opens nothing, changes no class, no sample and no total, and reads no result.
-It does not say a real order would have filled.
+(`long_trades.priced_official`) with where its offer lay against the setup's own stop and target. It opens nothing,
+changes no class, no sample and no total, and reads no result. It does not say a real order would have filled.
+
+The nightly "long entry check" line states the population before any result of the comparison (2026-12-10, owner:
+"so '1 of 1 measured' cannot be mistaken for a complete opportunity count"): the number of offer-check decisions
+(opened, recorded only); how many have a consolidated quote; how many are missing, by reason (not read yet, no
+standing quote in the 60 s before the booking, quotes could not be read, no booking time); then, of the recorded
+ones measured, how many had a consolidated offer inside their stop and target; and the count of setups that never
+reached the offer check (over the cost cap, already over, our own short open), for which no booking quote exists.
+As of 2026-12-10 00:00 ET: 2 decisions (1 opened, 1 recorded only), 2 read, 0 missing. Two decisions are the whole
+record so far: the rule began on 2026-12-09, and no long before it has a booking quote of this kind.
 
 What it is for: the size of what the one-exchange quote costs the long book, in counts, for the decision on
 full-market data (section 7, D6).
@@ -365,6 +405,11 @@ Added 2026-12-10 (after BNAI, section 2.5):
 | # | Question | Choices | Recommended |
 |---|---|---|---|
 | D6 | the offer rule prices from one exchange's quote, which on a thin book is not the market's offer | A: keep the rule as decided; the setup stays recorded, and the nightly line now counts how many the full market's offer would have left inside the setup. B: real-time full-market quotes for the booking (the cause; needs the vendor's answer on the plan, then a spending decision). C: when the one exchange's offer is outside the setup, book at the signal price as before 12-09 (reverses "do not substitute the old candle close" and needs a new number for "outside") | A now, and B as the data-access milestone. Not C |
+
+D6 decided, 2026-12-10 ~00:10 ET: "keep current offer-based eligibility temporarily, and prioritize the real-time
+consolidated-data trial. Do not substitute the signal price when the observed offer is outside the setup." Applied:
+nothing in the rule changes; the readers now follow one feed setting and the activation path is in
+`proposal_realtime_feed_shadow_2026-11-27.md`, section 11.
 
 ### 7.1 Decided by the owner (2026-12-09, afternoon)
 
