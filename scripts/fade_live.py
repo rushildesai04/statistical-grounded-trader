@@ -42,7 +42,7 @@ from sgt.fast import fade, filings, live_feed, news, reddit, scanner, signals, s
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
 from sgt.ops.sms import Sms
-from sgt.ops.store import OpsStore, utcnow
+from sgt.ops.store import OpsStore, iso, utcnow
 from sgt.pilot import fade_real
 from sgt.pilot.runtime import PilotHandle
 from telegram_alert_test import attach_trades, primary_events
@@ -102,7 +102,8 @@ def iex_last(client: httpx.Client):
             at = pd.Timestamp(str(t.get("t", ""))).to_pydatetime(warn=False)   # nanosecond ISO from Alpaca
             if at.tzinfo is None:
                 return {"why": "the print carries no time"}
-            return {"px": float(p), "at": at.isoformat()}
+            x = t.get("x")                               # the print's exchange code (feed provenance, 2026-12-10)
+            return {"px": float(p), "at": at.isoformat(), **({"x": x[:4]} if isinstance(x, str) and x else {})}
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             log.warning("last print %s failed: %s", symbol, type(exc).__name__)
             return {"why": f"the request failed ({type(exc).__name__})"}
@@ -129,7 +130,9 @@ def iex_book(client: httpx.Client):
             if at.tzinfo is None:
                 return {"why": "the quote carries no time"}
             num = lambda k: q[k] if isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) else None  # noqa: E731
-            return {"bid": num("bp"), "ask": num("ap"), "bid_size": num("bs"), "ask_size": num("as"), "at": at.isoformat()}
+            code = lambda k: q[k][:4] if isinstance(q.get(k), str) and q[k] else None  # noqa: E731 - exchange codes
+            return {"bid": num("bp"), "ask": num("ap"), "bid_size": num("bs"), "ask_size": num("as"), "at": at.isoformat(),
+                    "ask_exchange": code("ax"), "bid_exchange": code("bx")}
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             log.warning("quote book %s failed: %s", symbol, type(exc).__name__)
             return {"why": f"the quote request failed ({type(exc).__name__})"}
@@ -166,6 +169,8 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc)):
                 note["why"] = "the feed's last print carries no time"
                 return None
             note["at"] = at.isoformat()
+            if isinstance(t.get("x"), str) and t["x"]:
+                note["x"] = t["x"][:4]          # the print's exchange code (feed provenance, 2026-12-10)
             if since is not None and at < since:
                 # no print yet in the tested entry bar (e.g. halted right after the alert). The free feed's "last
                 # print" is its last ROUND-LOT print: odd lots do not move it (GLXG 2026-11-24).
@@ -266,10 +271,14 @@ def iex_context(client: httpx.Client, db: OpsStore | None = None):
     def ctx(symbol: str) -> dict:
         if not _SYMBOL.match(symbol):
             return {}
-        r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": live_feed.feed()})
-        if r.status_code != 200:
+        try:                                     # 2026-12-10: a failed read is "no context", never an exception
+            r = client.get(f"/v2/stocks/{symbol}/snapshot", params={"feed": live_feed.feed()})
+            if r.status_code != 200:
+                return {}
+            j = r.json() if isinstance(r.json(), dict) else {}
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("context %s failed: %s", symbol, type(exc).__name__)
             return {}
-        j = r.json() if isinstance(r.json(), dict) else {}
         day, prev = j.get("dailyBar") or {}, j.get("prevDailyBar") or {}
         px = float((j.get("latestTrade") or {}).get("p") or 0)
         o, h, vw, v = (float(day.get(k) or 0) for k in ("o", "h", "vw", "v"))
@@ -499,8 +508,11 @@ def scan_bars(client: httpx.Client, symbols: list[str], start: datetime) -> dict
     out: dict[str, list] = {}
     token, pages = None, 0
     while symbols and pages < SCAN_PAGES:
-        params = {"symbols": ",".join(symbols), "timeframe": "1Min", "start": start.isoformat(),
-                  "feed": live_feed.feed(), "limit": 10000}
+        try:
+            params = {"symbols": ",".join(symbols), "timeframe": "1Min", "start": start.isoformat(),
+                      "feed": live_feed.feed(), "limit": 10000}
+        except live_feed.LiveFeedError:          # a refused configuration: nothing is read
+            break
         if token:
             params["page_token"] = token
         try:
@@ -665,10 +677,32 @@ async def run() -> int:
     # 2026-12-10: the one live-feed setting, read once and said at start. A feed that may not be read (not a feed,
     # or the consolidated feed before the switch is authorized) raises here: the listener does not start, and no
     # other feed is read in its place (``sgt.fast.live_feed``; the pre-open check texts the same refusal).
-    log.warning("live feed for the alert books: %s (%s)", live_feed.feed(), live_feed.ident())
+    from sgt.fast import feed_health
+    from sgt.ops import sms as sms_mod
+
+    health = feed_health.Health()
+    try:
+        log.warning("live feed for the alert books: %s (%s)", live_feed.feed(), live_feed.ident())
+    except live_feed.LiveFeedError as exc:
+        # 2026-12-10 (owner: "Refusing an unauthorized SIP setting must not silently strand existing positions or
+        # stop unrelated monitoring"): the listener STARTS. Entry readiness is failed (no paper trade is opened, no
+        # feed is read, none in place of the refused one); the alert record, the position-state reconciliation
+        # (open positions marked unmonitored) and the failure text all run (``feed_health.Guard``).
+        log.error("live feed REFUSED: %s", exc)
+        health.refuse(str(exc), utcnow())
     send = CappedSms(db)
-    dc, ac = data_client(), asset_client()
+    dc, ac = feed_health.watched(data_client(), health, live_feed.feed), asset_client()
     quote, context = iex_quote(dc), iex_context(dc, db)
+
+    def feed_probe() -> bool:                    # one small request of the configured feed; no other feed, ever
+        try:
+            r = dc.get("/v2/stocks/SPY/trades/latest", params={"feed": live_feed.feed()})
+            return r.status_code == 200
+        except (httpx.HTTPError, ValueError):
+            return False
+
+    feed_guard = feed_health.Guard(db, health, probe=feed_probe, send=sms_mod.notify, skip_entries=fade.feed_skip,
+                                   heartbeat=lambda at: db.set_flag("fade_heartbeat", iso(at)))
 
     def news_check(symbol: str, at: datetime) -> dict | None:      # amendment F6: company news at entry (None = unknown)
         return live_news(dc, symbol, at)
@@ -779,6 +813,10 @@ async def run() -> int:
     short_pace, long_pace = own_thread.Pace(ops_dir, "short book", TICK), own_thread.Pace(ops_dir, "long book", LONG_EVERY)
 
     def short_pass() -> None:                  # the pace is taken at every stop check, not once a pass
+        # 2026-12-10 (feed-failure-v1): reconciliation and the failure text run every pass on the database alone;
+        # while the feed cannot be read the book's own pass (entries and exit checks) does not run at all.
+        if feed_guard.step():
+            return
         fade.monitor(db, send, quote, None, book.lookup, context, news_check, beta_check, rec.up_since,
                      short_pace.sweep)
 
@@ -816,12 +854,13 @@ async def run() -> int:
     async def scan_loop():
         while True:
             try:
-                await asyncio.to_thread(scan_tick, sc, db, scan_quote, scan_state, None, scan_send)
+                if not health.blocked():         # 2026-12-10: nothing is opened while the feed cannot be read
+                    await asyncio.to_thread(scan_tick, sc, db, scan_quote, scan_state, None, scan_send)
             except Exception:  # noqa: BLE001 - the experiment must never stop the listener; logged
                 log.exception("scanner failed")
             await asyncio.sleep(SCAN_EVERY)
 
-    lc = data_client()                          # live paper long book (option A "longs first"): own connection/loop
+    lc = feed_health.watched(data_client(), health, live_feed.feed)   # live paper long book: own connection/loop
     long_send = CappedSms(db, "long_text", MAX_LONG_TEXTS_DAY, "long")
     arm_send = CappedSms(db, "armed_text", MAX_ARMED_TEXTS_DAY, "armed long setup")
 
@@ -846,6 +885,8 @@ async def run() -> int:
         long_bars = feed_shadow.tap(feed_shadow.start(), lambda sym, now: live_bars(lc, sym, now))
 
         def long_pass() -> None:
+            if health.blocked():                 # 2026-12-10: no long is opened and no exit is checked while the
+                return                           # feed cannot be read; the short loop's guard reconciles and tells
             long_tick(db, long_bars, long_send,
                       None, arm_send, None, rec.up_since, long_pace.sweep)   # armed text. No text for the trend-hold exit
 

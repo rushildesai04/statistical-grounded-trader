@@ -138,6 +138,12 @@ COLUMNS = {
         # (``entry_elig``), on what evidence at that moment (``entry_evidence``), under which version of the live
         # entry rule (``entry_rule``), and what the official bars showed afterwards (``entry_official``, nightly).
         "entry_elig": "TEXT", "entry_evidence": "TEXT", "entry_rule": "TEXT", "entry_official": "TEXT",
+        # 2026-12-10 (owner: feed provenance on every new trade; feed-failure behaviour). ``feed``: JSON written when
+        # the row is made (``live_feed.stamp``: requested feed, its identifier, version, time). ``entry_feed`` /
+        # ``exit_feed``: the same at the entry and at the exit, with the exchange code and time of the print that
+        # priced it. ``unmonitored``: JSON spans during which the live feed could not be read while this position was
+        # open (``sgt.fast.feed_health``). All NULL on earlier rows: unknown, never backfilled.
+        "feed": "TEXT", "entry_feed": "TEXT", "exit_feed": "TEXT", "unmonitored": "TEXT",
         # 2026-11-25 (amendment_stop_arithmetic, option A): ``calc`` names the arithmetic that made the settled
         # figures of this row ("binary-v0", the registered one; empty on rows settled before the label existed, which
         # are binary-v0 too). The ``*_v1`` columns hold the SAME replay under price-decimal-v1, written beside it by
@@ -210,6 +216,9 @@ COLUMNS = {
         # 16.66): the consolidated quote that stood at the booking, read after the session and written once beside
         # the pricing record (JSON; ``sgt.fast.offer_official``). A measurement of the feed: it changes nothing else.
         "priced_official": "TEXT",
+        # 2026-12-10: as on fade_trades. The long's entry provenance is inside ``priced`` ("feed", with the exchange
+        # code of each side of the quote); an exit priced from a print carries it inside ``stop_seen``.
+        "feed": "TEXT", "unmonitored": "TEXT",
         # 2026-11-25 (BNAI: booked 8.255, the break candle's close, 13.6 s after it closed, while the offer was
         # 8.39): what the booked price IS (JSON: its basis, the time it refers to, how old it was when booked, and
         # the free feed's last trade at that moment when it could be read). A label on the live estimate; the
@@ -370,6 +379,15 @@ class OpsStore:
         original time and is put back by ``decide_replay`` (the nightly health check runs it). Only when the spool
         cannot be written either is the line lost: logged as an error and counted in ``decide_lost``. Nothing here
         is silent: ``decision_health`` compares the record with the books' own rows every night."""
+        if book in ("short", "long") and "live_feed" not in facts:
+            # 2026-12-10 (owner: feed provenance on every relevant decision): which feed the live path could read
+            # when this was decided. A record only; None while the configured feed is refused.
+            try:
+                from sgt.fast import live_feed
+
+                facts["live_feed"] = live_feed.stamp().get("id") or live_feed.requested()
+            except Exception:  # noqa: BLE001 - a label: it must never cost the decision line
+                logging.getLogger(__name__).exception("decision record: feed label not built")
         try:
             line = [utcnow().isoformat(), book, ref, symbol, state_from, state_to,
                     None if reason is None else str(reason)[:300],

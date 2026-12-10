@@ -43,8 +43,9 @@ LABELS = {
 }
 
 
-class LiveFeedError(RuntimeError):
-    """The configured live feed cannot be used: not a feed, or the consolidated feed before its authorization."""
+class LiveFeedError(ValueError):
+    """The configured live feed cannot be used: not a feed, or the consolidated feed before its authorization. A
+    ``ValueError``: a reader that meets it treats it as a request that could not be made, never as a price."""
 
 
 def read(env=None) -> str:
@@ -78,3 +79,33 @@ def label(kind: str) -> str:
         return LABELS[feed()][kind]
     except LiveFeedError:
         return LABELS[FREE][kind]
+
+
+PROVENANCE = "feed-provenance-v1 2026-12-10"
+
+
+def requested() -> str:
+    """What the configuration asks for, as written (for records): the feed, or the refused value with that said."""
+    raw = str(os.environ.get(ENV) or FREE).strip().lower()[:20]
+    try:
+        return feed()
+    except LiveFeedError:
+        return f"{raw} (refused)"
+
+
+def stamp(at=None, **actual) -> dict:
+    """The feed provenance of one record (owner 2026-12-10: "requested feed, actual source, version, and
+    timestamps"): what was requested, the identifier of the feed that can be read (None while the configuration is
+    refused: nothing is read then), this record's version, when it was written, and whatever the vendor's answer
+    itself said about its source (``actual``: the exchange code of a print or of each side of a quote, the print's
+    own time). The vendor's answer does not name its feed, so the requested feed is never restated as "actual".
+    Rows written before this version carry no stamp: unknown, and never backfilled."""
+    try:
+        ident_ = IDS[feed()]
+    except LiveFeedError:
+        ident_ = None
+    out = {"rule": PROVENANCE, "requested": requested(), "id": ident_}
+    if at is not None:
+        out["at"] = at if isinstance(at, str) else at.isoformat()
+    out.update({k: v for k, v in actual.items() if v is not None})
+    return out

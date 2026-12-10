@@ -272,9 +272,9 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
         else:
             db_dup = False
             rid = c.execute("INSERT INTO fade_trades(symbol, session, alert_type, posted_at, channel, message_id, status,"
-                            " reason, weight, created_at, via, recovered_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            " reason, weight, created_at, via, recovered_at, feed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (a.symbol, session, a.alert_type, iso(a.posted_at), a.channel, a.message_id, status, reason,
-                             w, iso(now), a.via, iso(rec) if rec else None)).lastrowid
+                             w, iso(now), a.via, iso(rec) if rec else None, _feed_json(now))).lastrowid
             alert_log.put(c, k, a.posted_at, now, a.via, rec, status, reason, rid)
             event_q = (first_event.mark(c, rid, a.symbol, session, a.posted_at, now)
                        if a.alert_type == "news" and status == "filtered" and reason == NEWS_REASON else None)
@@ -744,7 +744,8 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
             return                                    # recorded, never shorted; no text (as every skip)
         elig = ELIG_EXEMPT + exempt
     if _set(db, r["id"], "pending", status="open", est_entry=px, est_last=px, est_entry_at=iso(now), entry_elig=elig,
-            entry_rule=ENTRY_RULE, est_last_print_at=_print_at(saw, px), **when):
+            entry_rule=ENTRY_RULE, est_last_print_at=_print_at(saw, px),
+            entry_feed=_feed_json(now, print_exchange=saw.get("x"), print_at=_print_at(saw, px)), **when):
         out = _exit_at(r["session"], now)[0].astimezone(ET)
         if r["reason"] == VETO:
             _veto_text(db, send, r, px, now, out, context, print_age_s=_age_s(now, when.get("est_print_at")))
@@ -1025,7 +1026,9 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
     loose = bool(saw.get("at")) and not _bound(saw, px)      # a time on record that nothing ties to this price
     source = (exit_source_safe(now, src, last, _print_at(saw, px), unbound=loose) if fresh else
               exit_source_safe(now, src, last, held, carried=True, why=why_none))
-    if _set(db, r["id"], "open", status="est_closed", est_exit=exit_px, est_exit_at=iso(now), reason=why, **source):
+    if _set(db, r["id"], "open", status="est_closed", est_exit=exit_px, est_exit_at=iso(now), reason=why,
+            exit_feed=_feed_json(now, print_exchange=saw.get("x") if fresh else None,
+                                 print_at=_print_at(saw, px) if fresh else None), **source):
         with db.tx() as c:                    # a NO after the exit is answered "already closed", never acted on
             c.execute("UPDATE approvals SET status='expired', decided_at=?, result='trade closed' WHERE strategy=? "
                       "AND kind='fadeexit' AND status='pending'", (iso(now), f"fade:{r['id']}"))
@@ -1041,7 +1044,8 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
                 stop=entry * (1 + STOP), age_s=source.get("exit_src_age_s"),
                 observed=source.get("exit_src_note") == AT_OBSERVED, carried=not fresh,
                 day=brief.day_words("shorts", day["closed"][0], day["closed"][1] * v, day["open"][0],
-                                    day["open"][1] * v), link=chartserver.link()),
+                                    day["open"][1] * v), link=chartserver.link(),
+                blind_min=_blind_min(r)),
             lambda: out_text(r, entry, exit_px, why, usd, day["closed"][1] * v, day["closed"][0], cost=cost,
                              src=source, open_day=(day["open"][0], day["open"][1] * v)),
             f"short exit {r['symbol']}", note=_fell_back(db),
@@ -1075,6 +1079,52 @@ def _high_beta(db: OpsStore, r, b: float | None) -> bool:
         return True
     _set(db, r["id"], "pending", beta=b)
     return False
+
+
+def _blind_min(r) -> float | None:
+    """Minutes this position was unmonitored for want of a feed (``feed_health``); None when it never was."""
+    try:
+        from sgt.fast import feed_health
+
+        return feed_health.blind_minutes(r["unmonitored"] if "unmonitored" in r.keys() else None)
+    except Exception:  # noqa: BLE001 - a sentence of a text: never the text itself
+        log.exception("unmonitored span of fade %s not read", r["id"])
+        return None
+
+
+def _feed_json(now: datetime, **actual) -> str | None:
+    """The feed provenance of a row or of one of its steps, as JSON (``live_feed.stamp``; owner 2026-12-10). A record:
+    failing to build it never changes what the book does (None, logged)."""
+    try:
+        from sgt.fast import live_feed
+
+        return json.dumps(live_feed.stamp(now, **actual))
+    except Exception:  # noqa: BLE001 - a record only
+        log.exception("feed provenance not built")
+        return None
+
+
+FEED_REASON = "live feed unavailable at its entry: not entered (no other feed was read)"    # = feed_health.SKIP_REASON
+
+
+def feed_skip(db: OpsStore, now: datetime) -> int:
+    """While the live feed cannot be read (``sgt.fast.feed_health``): an alert still waiting to enter whose
+    registered entry minute has ended is recorded as not entered, for that reason, instead of waiting and later being
+    called "no trade print" (which would be a statement about the market that nobody observed). An alert still
+    inside its minute waits: the feed may be back in time. Reads no feed. Returns the number recorded."""
+    with db.read() as c:
+        rows = [dict(r) for r in c.execute("SELECT id, posted_at FROM fade_trades WHERE status='pending'")]
+    n = 0
+    for r in rows:
+        try:
+            late = now >= entry_start(datetime.fromisoformat(r["posted_at"])) + ENTRY_MINUTE
+        except (TypeError, ValueError):
+            late = True
+        if late and _set(db, r["id"], "pending", status="skipped", reason=FEED_REASON, entry_elig=ELIG_UNKNOWN,
+                         entry_evidence="the live feed could not be read through this alert's registered entry minute",
+                         entry_rule=ENTRY_RULE):
+            n += 1
+    return n
 
 
 def _set(db: OpsStore, rid: int, expect: str, **cols) -> bool:
