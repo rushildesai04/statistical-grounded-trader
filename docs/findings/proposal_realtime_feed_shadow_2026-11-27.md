@@ -648,7 +648,12 @@ inactive (no `ON` file) until the owner's word.
 Two numbers in F4 are new implementation choices, set before any observation and named as that: the 60 s freshness
 window and the 30 s canary interval. The reference stock's trade and quote on one exchange move many times a minute
 in the regular session; the first live session shows the ages actually seen (the canary logs a bad verdict with its
-age). They are not tuned on trading results.
+age). They are not tuned on trading results. Known limit (independent review, 2026-12-10): the probe reads the
+vendor's snapshot endpoint while the books read its latest-trade and latest-quote endpoints, so a fault of the
+snapshot endpoint alone lasting two passes (about 10 s) would be called an outage while the books' own reads still
+answer. That errs toward stopping entries, not toward trading blind; whether it happens is seen in the canary's log
+lines from the first session on. Checked before deploy against six real snapshots of the free feed (15:24 ET):
+fresh six times, the newest stamp under 3 s old.
 
 ### 13.2 The candle-delivery criterion (M2) can now be decided
 
@@ -721,8 +726,9 @@ measured anything; the listener's own peak rate was not measured before this cha
 after deploy. A process that builds its own client without the module is not held by it (a gate test fails if a
 file on the runner's paths does; named in that test as not yet moved are twenty hand-run studies and backfills, and
 a few once-a-day jobs that make a handful of single requests: the forward paper book, the passive rebalance, the SMS
-control, the first intraday engine's scanner and broker; their use still shows in the vendor's remaining count,
-which the lower classes yield to). The vendor's limit is the vendor's: the module prevents our own processes from starving the books,
+control, the first intraday engine's scanner and broker, and the options recorder (isolated by the owner's approval
+of 2026-12-02: its own test allows it four imports and no more; it keeps its own spacing and request bound). Their
+use still shows in the vendor's remaining count, which the lower classes yield to). The vendor's limit is the vendor's: the module prevents our own processes from starving the books,
 not a refusal caused by anything else.
 
 ### 13.4 The one candle-open mismatch

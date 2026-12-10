@@ -191,7 +191,10 @@ NOT_YET = {"scripts/earnings_midcap_study.py", "scripts/options_ideas_test.py", 
            "scripts/orb_sip_study.py", "scripts/fresh_names_study.py", "scripts/long_feed_replay_study.py",
            "scripts/letf_close_study.py", "scripts/long_setup_tape_check.py", "scripts/megacap_study.py",
            "scripts/early_alert_forward.py", "scripts/fade_price_test_study.py", "scripts/intrabar_study.py",
-           "src/sgt/signals_live/broker.py", "src/sgt/scanner/live_gappers.py"}
+           "src/sgt/signals_live/broker.py", "src/sgt/scanner/live_gappers.py",
+           # the options recorder is ISOLATED by the owner's approval of 2026-12-02 (its own test allows it four
+           # imports and no more); it keeps its own spacing and its own bound on requests, once a session
+           "src/sgt/options/recorder.py"}
 
 
 # The asynchronous polling source of the first intraday engine (not scheduled on the runner): the budget's transport
