@@ -250,6 +250,13 @@ def mismatch(book: str, path: Path = LEDGER, outside=(), today: str | None = Non
 
 
 FEASIBILITY = "execution feasibility not established"
+# Owner 2026-12-10: "Label execution-model costs precisely. Use 'net of modeled spread and delay; excludes listed fees,
+# impact, and depth effects' where applicable. A quote-based price is not proof of a fill." What the model's figure
+# holds (``exec_model``): it fills at the standing quote one second after the decision, so the spread is in its
+# prices; a short's figure also takes off an ASSUMED 0.5% locate; a long's has no separate cost term. What it leaves
+# out: regulatory and other listed fees, market impact, and any fill worse than the top of the book (depth).
+COSTS = ("net of modeled spread and delay (shorts also net of an assumed 0.5% locate); excludes listed fees, impact, "
+         "and depth effects; a quote-based price is not proof of a fill")
 
 
 def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = None) -> str | None:
@@ -289,5 +296,5 @@ def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = N
     # Owner 2026-12-09: "Use 'execution feasibility not established' while broker approval, order feasibility, or
     # costs are unresolved." "Listed shares and a positive replay never establish an executable edge." The ledger's
     # registered name ("executable baseline": the trades with no exclusion flag) stays; the label says what it is not.
-    return f"executable baseline since {REVIEW_FROM[5:]}{through} (a model, not fills; {FEASIBILITY}; a research " \
-        "ledger, not stop protection): " + "; ".join(parts) if parts else None
+    return f"executable baseline since {REVIEW_FROM[5:]}{through} (a model, not fills; {COSTS}; {FEASIBILITY}; a " \
+        "research ledger, not stop protection): " + "; ".join(parts) if parts else None
