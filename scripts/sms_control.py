@@ -568,6 +568,7 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/fade_brain")),
                                   digest.challenger_research(Path("reports/fade_tod")),
                                   digest.challenger_research(Path("reports/learning")),
+                                  digest.challenger_research(Path("reports/lock10_shadow")),
                                   options_line(now.date()), coverage_line(db, now.date()),
                                   trial_line(now.date())])
     # 2026-12-08 (owner: "the current texts are overwhelming"): the full report above goes to the site's report page,

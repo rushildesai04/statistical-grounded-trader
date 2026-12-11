@@ -159,6 +159,8 @@ if [ "${1:-}" = "job" ]; then
     fadetod)   run reports/fade_tod/run.log python /app/scripts/fade_tod_study.py shadow ;;
     fadeconfsize) run reports/fade_confsize/run.log python /app/scripts/fade_confsize_study.py shadow ;;
     fadepricesize) run reports/fade_pricesize/run.log python /app/scripts/fade_pricesize_study.py shadow ;;
+    lock10shadow) mkdir -p reports/lock10_shadow
+               run reports/lock10_shadow/run.log python /app/scripts/lock10_shadow.py record ;;
     analyst) run reports/insights/run.log python /app/scripts/trade_analyst.py ;;
     fadevol) run reports/fade_calmskip/run.log python /app/scripts/fade_volsize_study.py shadow ;;
     megacapoverlay) run reports/megacap_overlay/run.log python /app/scripts/megacap_overlay.py shadow ;;

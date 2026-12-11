@@ -266,6 +266,24 @@ is not retried: its next pass is the retry, and two failed passes are a feed out
 - The nightly report carries a "vendor requests" line only on a day something was refused or held back.
 - Depth reading for review: `python /app/scripts/exec_depth.py report --rows` (outside 09:25 to 16:10 ET).
 
+## LOCK-10 exit shadow (2026-12-10, `lock10-shadow-v1`)
+
+Owner decision D9-A; registration `docs/findings/prereg_lock10_shadow_2026-12-10.md`. A record, not a rule: job
+`lock10shadow` at 21:45 ET scores the forward record's events posted after 2026-12-10 20:08:39 ET with the unchanged
+60-minute rule and the unchanged LOCK-10 exit, on the consolidated candles (research view) and on the free feed's
+candles (what the live data could have shown). It writes only `reports/lock10_shadow/`.
+
+| what you see | what it means | what to do |
+|---|---|---|
+| nightly line "LOCK-10 shadow (record only): N events since the 12-10 approval ..." | counts only, by design; outcomes are not printed before the reading | nothing |
+| "... K waiting for candles" | the forward record or the free-feed read was not ready for K events; they are tried again the next night (three days, then the free-feed side is recorded as a failed read) | nothing unless it repeats for days |
+| failed-job text "LOCK-10 exit shadow record" with `Frozen` in `reports/lock10_shadow/run.log` | `sgt.fast.exits` or the LOCK-10 parameters changed; the recorder refuses to follow | restore the exit code, or amend the registration with a date and update `lock_shadow.IMPL`; never edit rows |
+| line "LOCK-10 shadow read at the 300-alert point: ..." | the forward record reached 300 trades; `evaluation.json` was written once and recording stopped | read `reports/lock10_shadow/evaluation.json`; any rule change is the owner's decision |
+
+`python scripts/lock10_shadow.py status` prints counts. There is no command that prints outcomes before the
+reading, and `events.jsonl` is not to be summarised by hand before it. To stop the record early: remove the crontab
+line in a normal deploy; the file stays.
+
 ## The texts the owner receives (format of 2026-12-08)
 
 Owner, 2026-12-08: "I should understand each message in approximately ten seconds." Every text answers: what happened,
