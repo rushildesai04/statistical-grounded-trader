@@ -1508,6 +1508,43 @@ Not a loss review: the owner's decisions on the feed questions and the gaps his 
   The frozen model's +$58 on those 16 is -$126 on the part the quote showed on both sides (description of 16
   trades, not a test). The reading `exec-depth-v1` is for review; the registered baseline is unchanged.
 
+### 2026-12-10 (Thu), evening: the day's four shorts audited at the decision level (BIOA, YXT, APUS loss; TOPP gain); one prospective exit shadow
+
+Loss review asked by the owner; full record `docs/findings/trade_audit_2026-12-10.md`. Built on `73f610d`. Paper
+shorts at 1.25% of the book each (drift guard at a quarter), 20% stop, 60 minutes.
+
+- **Three records, kept apart.** Live paper (free-feed reference prices, net of the modeled cost): -$375.08. Settled
+  and booked (registered entry, consolidated candles): BIOA -13.7%, YXT -21.2% (stop), APUS -7.2%, TOPP +12.3% =
+  -$356.28; this is the figure the night's text carried. Execution model (sold at the bid, covered at the ask, one
+  second after each decision): -15.8%, -15.5%, -9.8%, +12.8% = -$339.19 on the same notionals, a model figure.
+  A points total and a dollar total are never set side by side from different records (corrected that night: an
+  earlier "-24.8 points" was the settled record's gross, beside a live-record dollar figure).
+- **Why each was entered.** The base-rate rule and its gates; no trade-specific evidence is required or read, and
+  the card's context (social, filings, chart read) decides nothing. This describes the rule. It is not shown to be
+  the cause of the forward shortfall: a base-rate rule needs no individual prediction to be profitable.
+- **By cause.** BIOA: accurate momentum alert, the stock rose all hour, stop never reached, timer exit on time: the
+  loss the rule allows, none added by detection. APUS: break of the day's high with a public catalyst that the news
+  gate's definition does not read; reference entry above the consolidated ask; continued upward. YXT: fell 19.7%
+  after the entry, held about 35 minutes, then rose through the stop in four minutes; the free feed (28 of 61 minute
+  candles) never showed the crossing and the consolidated-tape check booked it (an accounting assumption). Whether
+  YXT is a stop at all depends on the entry: stopped at any entry at or under about $1.19, not stopped at the quoted
+  bid $1.20. TOPP: same rule, the weakest displayed context of the four, fell from the entry minute.
+- **Feasibility.** Three of four not shortable at the paper broker (stock-loan fees 56%, 484%, 525% a year);
+  displayed bid under the order for APUS and TOPP. For those: execution feasibility not established.
+- **Defects.** None found; nothing changed in the trading path. The long setups on BIOA and TOPP were blocked by the
+  open short (rule of 11-20): BIOA's reached its target, TOPP's would have stopped.
+- **Earlier research, cited by net result.** Profit-locking exits earned less than holding in training and held-out
+  with intervals excluding zero while ending fewer trades on the stop; time cuts and the EMA exit were not
+  separable from holding either way; none is disproven in general (one source, candle replays, 2025-01 to 2026-10).
+- **Withdrawn.** "Three losers in four is about a 30% event": it assumed independent trades and a stable win rate.
+- **Decision D9-A (owner, 20:08:39 ET).** One prospective diagnostic shadow, `lock10-shadow-v1`: LOCK-10 unchanged
+  beside the 60-minute rule on forward-record events posted after the approval, paired, counts only until the
+  forward record reaches 300 (202 now), consolidated-candle reading kept apart from what the free feed could have
+  shown, isolated from every book. Registration `prereg_lock10_shadow_2026-12-10.md`. The four trades of this day
+  are exploratory and excluded (on them LOCK-10 differs from holding on YXT +27.0 points and TOPP -2.0, nothing
+  else). Expected reading at 300 with about 98 events: insufficient evidence unless the difference is large.
+- **Counts.** Registered short review 20 of 50 (early look at 25); forward record 202 of 300.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

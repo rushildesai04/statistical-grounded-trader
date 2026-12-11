@@ -78,8 +78,9 @@ candle every minute this is the clock; on a thin tape it is known a few minutes 
 - Earlier reconstruction: the audit of 2026-12-10 applied the 2026-11-17 exits to that day's four trades. That is
   exploratory, stays labelled so, and is not part of this record. No other pre-approval forward event has been or
   will be scored with LOCK-10.
-- The forward record holds 194 trades on 2026-12-09. Its decision point of 300 is unchanged. About 100 events will
-  fall after the boundary by then; the reading must not be presented as 300 untouched events.
+- The forward record holds 202 trades after the 2026-12-10 session, all before the boundary. Its decision point of
+  300 is unchanged. About 98 events will fall after the boundary by then; the reading must not be presented as 300
+  untouched events.
 
 ## 4. Costs and execution assumptions (identical on both exits)
 
