@@ -54,6 +54,10 @@ Verified three ways, all in `tests/fast/test_lock_shadow.py`, none of which chan
    and a 10% bounce off the running low fires although the session later trades far lower.
 4. Mutation check, run once by hand on 2026-12-10: making the code read the hour's eventual low makes 1 to 3 fail.
 
+Independent review (adv-code-reviewer, 2026-12-10, commit `2559a1f`): graded Sound; look-ahead verdict "confirmed
+causal" after tracing `simulate` line by line; two low findings, both taken (the tripwire in section 6; a test on the
+timestamp type the forward record hands over).
+
 In addition every recorded row carries `causal`: the same call on the candles cut off at the exit candle returns
 the same result. A row where that is false is counted and named in the evaluation.
 
@@ -125,8 +129,10 @@ On the first night the forward record holds 300 or more trades, the recorder wri
 - "LOCK-10 ahead": the lower end of the paired per-session 90% interval is above zero AND LOCK-10's 1st-percentile
   trade is no more than 5 points worse than the baseline's (the 2026-11-17 gate, one variant so no correction).
 - "LOCK-10 behind": the upper end of that interval is below zero.
-- "insufficient evidence": anything else, and always when fewer than 10 sessions are recorded (a session bootstrap
-  on fewer is not meaningful; the floor is a technical one).
+- "insufficient evidence": anything else; always when fewer than 10 sessions are recorded (a session bootstrap on
+  fewer is not meaningful; the floor is a technical one); and always when any recorded result failed the `causal`
+  check or any row's baseline differs from the forward record's own figure, because the comparison is then not the
+  registered one (added on the independent review of 2026-12-10, before any event was recorded).
 
 What to expect, from the development table only: the paired difference per trade had a standard deviation of 10.1
 points (2,345 events). With about 100 events the 90% interval is roughly plus or minus 1.7 points a trade before

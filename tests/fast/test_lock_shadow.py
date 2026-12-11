@@ -180,6 +180,8 @@ def test_only_events_posted_after_the_approval_are_eligible():
                                                     "2026-12-11T01:08:39.590Z", "2026-12-11T14:31:00Z"],
                                                    format="ISO8601")})
     assert list(ls.eligible(ev).symbol) == ["NEXT"]         # the four trades of 12-10 and the approval instant: out
+    assert str(ev.posted_at.dtype).startswith("datetime64")  # the type the forward record hands over (review F2)
+    assert list(ls.eligible(ev.assign(posted_at=ev.posted_at.astype(str))).symbol) == ["NEXT"]
     old = ls.row(event(), frame([10.0] * 70), None, "ok", pd.Timestamp("2026-12-11T02:00Z"))
     old["posted_at"] = "2026-12-10T14:38:00+00:00"
     assert ls.evaluate([old])["n"] == 0                     # an earlier row could not enter the reading either
@@ -250,6 +252,14 @@ def test_the_verdict_needs_the_paired_interval_and_the_tail():
     assert behind["verdict"] == ls.BEHIND and behind["paired"]["interval90"][1] < 0
     ahead = ls.evaluate([_row(i, s, *STOP_AVOIDED) for i, s in enumerate(days)])
     assert ahead["verdict"] == ls.AHEAD and ahead["paired"]["interval90"][0] > 0
+    rows = [_row(i, s, *STOP_AVOIDED) for i, s in enumerate(days)]
+    rows[3]["official"]["lock"]["causal"] = False           # a tripwire row: nothing is concluded, whatever the interval
+    tripped = ls.evaluate(rows)
+    assert tripped["verdict"] == ls.INSUFFICIENT and tripped["not_causal"] == 1 and "look-ahead" in tripped["why"]
+    rows[3]["official"]["lock"]["causal"] = True
+    rows[5]["net_record"] = rows[5]["net_base"] + 0.01     # the baseline is not the forward record's own figure
+    tripped = ls.evaluate(rows)
+    assert tripped["verdict"] == ls.INSUFFICIENT and tripped["record_mismatch"] == 1
     mixed = ls.evaluate([_row(i, s, *(WINNER_CUT if i % 2 else STOP_AVOIDED)) for i, s in enumerate(days)])
     assert mixed["verdict"] == ls.INSUFFICIENT
     line = ls.verdict_line(mixed)

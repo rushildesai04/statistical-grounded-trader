@@ -228,6 +228,12 @@ def evaluate(rows: list[dict]) -> dict:
                       "lock_gross_official_same_rows": float(np.mean([o for _, o in both])) if both else None},
         "clustering": {"symbols": int(sym.size), "most_events_one_symbol": int(sym.iloc[0])},
         "not_a_criterion": {"win_base": float((b > 0).mean()), "win_lock": float((k > 0).mean())}})
+    # Tripwires first (review 2026-12-10, F1): a row that failed the look-ahead check, or a baseline that is not the
+    # forward record's own figure, means the comparison is not the registered one. Nothing is concluded from it.
+    if out["not_causal"] or out["record_mismatch"]:
+        return {**out, "verdict": INSUFFICIENT,
+                "why": f"{out['not_causal']} result(s) failed the look-ahead check and {out['record_mismatch']} "
+                       "row(s) differ from the forward record: the comparison is not the registered one"}
     if len(sessions) < MIN_SESSIONS:
         return {**out, "verdict": INSUFFICIENT, "why": f"{len(sessions)} sessions, under the floor of {MIN_SESSIONS}"}
     if lo > 0 and tk["p01"] >= tb["p01"] - TAIL_PP:
