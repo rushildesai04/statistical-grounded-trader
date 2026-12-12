@@ -32,6 +32,27 @@ OK_PAGE = b"Received. You can close this tab and return to the terminal."
 DUP_PAGE = b"Already received. You can close this tab."
 NO_PAGE = b"Refused: this is not the sign-in this setup is waiting for. Return to the terminal."
 NO_STATE = "the redirect carried a code but not this sign-in's state, so it was refused"
+# 2026-12-12 (the first real Schwab sign-in): the browser's certificate warning used to appear when the broker sent it
+# back here, AFTER the broker had issued its short-lived code, so the time spent on the warning came out of the code's
+# life. The sign-in now starts HERE: the browser is opened at ``START_PATH`` on this listener, the owner accepts the
+# warning, and the listener answers with a redirect to the broker's own sign-in page (``start_url``, fixed by the
+# caller). When the broker sends the browser back, the certificate is already accepted and the code is taken at once.
+START_PATH = "/sgt-start"
+
+
+def start_address(redirect_uri: str) -> str | None:
+    """Where the browser is opened first for a callback this machine serves over https; None for any other."""
+    port = loopback_port(redirect_uri)
+    return f"https://{LOOPBACK}:{port}{START_PATH}" if port is not None else None
+
+
+class _Quiet(ThreadingHTTPServer):
+    """The listener's server. A connection the browser drops (its certificate warning does exactly that, before the
+    owner chooses to continue) is expected: nothing about it is printed. The standard server prints a traceback."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):  # noqa: D102 - nothing is written anywhere about a request
+        pass
 
 
 @dataclass
@@ -72,7 +93,7 @@ def make_cert(folder: Path) -> tuple[Path, Path]:
 
 
 def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on_ready=None, tls: bool | None = None,
-                  require_state: bool = True, stateless_grace_s: float = 10.0) -> Result:
+                  require_state: bool = True, stateless_grace_s: float = 10.0, start_url: str | None = None) -> Result:
     """Listen for the redirect and return its authorization code. ``on_ready()`` is called once the listener is
     bound (open the browser there). TLS follows the address's scheme (https: a certificate made for this run; http:
     none), unless ``tls`` says otherwise (tests). Never raises for a bad request."""
@@ -104,6 +125,14 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
             u = urlparse(self.path)
             q = parse_qs(u.query)
             code, back, err = (q.get(k, [None])[0] for k in ("code", "state", "error"))
+            if start_url and u.path == START_PATH and path != START_PATH:
+                # the first stop of the sign-in (see START_PATH): on to the broker's own page, and nothing else
+                self.send_response(302)
+                self.send_header("Location", start_url)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
             if (u.path or "/") != path:
                 return self._say(404, b"Not found.")
             try:
@@ -130,8 +159,7 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
             return self._say(200, OK_PAGE)
 
     try:
-        server = ThreadingHTTPServer((LOOPBACK, port), Handler)
-        server.daemon_threads = True
+        server = _Quiet((LOOPBACK, port), Handler)
     except OSError as exc:
         return Result(None, f"port {port} on this machine is in use ({type(exc).__name__})")
     with tempfile.TemporaryDirectory() as tmp:

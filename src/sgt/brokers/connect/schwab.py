@@ -184,10 +184,13 @@ def connect(store: Secrets, http: ReadOnlyHttp, *, ask: Callable[[str], str], sa
     url = authorize_url(store.get("schwab_app_key"), redirect, state)
     code = None
     if cb.loopback_port(redirect) is not None:
-        say(f"Opening Schwab's sign-in page. After you approve, Schwab sends your browser to {redirect}; this "
-            f"machine receives it. Your browser will warn once about that address's certificate: that is expected "
-            f"(it is this machine), choose to continue.")
-        got = wait(redirect, state, on_ready=lambda: open_browser(url))
+        # 2026-12-12: the browser goes to this machine's own address first, so its certificate warning is accepted
+        # before Schwab issues its short-lived code (``callback.START_PATH``)
+        say(f"Your browser opens this machine's own address first ({redirect}) and warns about its certificate: that is "
+            f"expected (it is this machine), choose to continue (Chrome: Advanced, then Proceed to 127.0.0.1; Safari: "
+            f"Show Details, then visit this website). It then goes on to Schwab's sign-in page by itself. After you "
+            f"approve there, Schwab sends the browser back here and this machine receives it.")
+        got = wait(redirect, state, on_ready=lambda: open_browser(cb.start_address(redirect)), start_url=url)
         code = got.code
         if code is None:
             say(f"No sign-in was received: {got.reason}.")
