@@ -68,7 +68,7 @@ def test_webull_stages_and_the_token_is_stored_only_when_webull_marks_it_normal(
     assert [p for _m, _h, p, _k, _t in server.seen] == [webull.P_CREATE, webull.P_CHECK, webull.P_CHECK]
     assert all(h == PROD_HOST for _m, h, _p, _k, _t in server.seen)
     text = " ".join(said)
-    assert "approve the API token request" in text and TOKEN not in text and "WS" * 16 not in text
+    assert "OpenAPI Notifications -> the newest message -> Check Now -> Authorize" in text and TOKEN not in text and "WS" * 16 not in text
     assert webull.status(store, NOW).stage == core.CONNECTED
     late = datetime(2027, 1, 1, tzinfo=timezone.utc)
     assert webull.status(MemorySecrets({**KEYS, "webull_access_token": TOKEN, "webull_token_expires": "1797000000000"}), late).stage == core.EXPIRED
@@ -320,7 +320,8 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     text = "\n".join(out)
     assert len(asked) == 3 and hidden == [] and store.values == {}                        # offered; nothing signed in or stored
     assert not [q for q in asked if q.startswith("Open ")]                                # a page is never a question
-    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]
+    assert opened == ["https://developer.schwab.com", "https://developer.webull.com",
+                      "https://robinhood.com/us/en/support/articles/agentic-trading-overview/"]
     assert text.count("in your browser.") == 3 and "Cloud runner links" not in text       # no way to the runner: not asked
     opened.clear()
     out_quiet: list[str] = []
@@ -345,7 +346,8 @@ def test_the_guided_pass_does_nothing_without_a_typed_yes_and_one_brokers_failur
     assert bs.main(["setup"], confirm=lambda q: "Y", **kw) == 1
     text = "\n".join(out)
     assert tried == ["schwab", "webull", "robinhood"] and "K" * 40 not in text
-    assert opened == ["https://developer.schwab.com", "https://developer.webull.com", "https://robinhood.com"]
+    assert opened == ["https://developer.schwab.com", "https://developer.webull.com",
+                      "https://robinhood.com/us/en/support/articles/agentic-trading-overview/"]
     opened.clear()
     assert "schwab: stopped (RuntimeError); nothing was stored for it in this step. The others continue." in text
     # a connected broker is checked read-only, never signed in again

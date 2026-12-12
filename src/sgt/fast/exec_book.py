@@ -202,11 +202,22 @@ def _verdict(book: str, sample: list[tuple[str, float]], final: bool) -> dict:
     return {"state": state, "n": len(nets), "mean": mean, "lower": low, "sessions": len({d for d, _ in sample})}
 
 
+def _made(i: object) -> tuple[int, int, str]:
+    """A trade id's place in the order the trades were made. 2026-12-12: the ids are the books' row numbers, and the
+    sample used to be ordered by their TEXT, which is their numeric order only while every id has the same number of
+    digits: within one session "1000" would have been read before "998". No recorded order changes (every id in the
+    review so far has three digits); this keeps "the first 25" and "the first 50" the first ones made when the row
+    numbers reach 1000. An id that is not a whole number keeps its text order, after the numbered ones."""
+    if isinstance(i, int) and not isinstance(i, bool):
+        return (0, i, "")
+    return (0, int(i), "") if isinstance(i, str) and i.isascii() and i.isdigit() else (1, 0, str(i))
+
+
 def _sample(book: str, path: Path = LEDGER) -> list[tuple[str, object, float]]:
     """The registered sample of ``book`` as (session, id, modeled result), in the order the trades were made."""
     s = sorted(((str(r.get("session")), r["id"], _num((r.get("model") or {}).get("net"))) for r in rows(path)
                 if r["book"] == book and r.get("label") == "MODELED" and str(r.get("session") or "") >= REVIEW_FROM),
-               key=lambda x: (x[0], str(x[1])))
+               key=lambda x: (x[0], _made(x[1])))
     return [x for x in s if x[2] is not None]
 
 

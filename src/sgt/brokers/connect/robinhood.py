@@ -12,8 +12,14 @@ What is official, as read on Robinhood's own pages and endpoint on 2026-12-04:
   Robinhood's pages say it can read "all accounts, positions, balances, and transaction history" and that an agent
   "can only place trades in your Robinhood Agentic account".
 
-What is NOT documented, and is therefore said, not assumed: whether a self-written program (not an AI assistant) is
-an intended client; how long tokens live; whether a read-only grant exists. The owner must have switched Agentic
+Read again 2026-12-12: the support pages now call the account an "MCP account", cover equities, options and crypto,
+no longer carry the beta label, and name the supported clients: Claude Code, Claude Desktop, ChatGPT, Codex, Cursor,
+Grok, Perplexity, OpenClaw, Replit, AWS Quick, Poke "and any localhost platform". A program on the owner's own Mac is
+a localhost platform; an unattended program on a rented server is not named.
+
+What is NOT documented, and is therefore said, not assumed: whether an unattended server program is an intended
+client; how long tokens live; whether a read-only grant exists (the pages describe none: the one control is trade
+approvals, off by default for MCP accounts). The owner must have switched Agentic
 Trading on in their own Robinhood account (their agreement, their act) before a sign-in can succeed.
 
 What this module does with it: registers itself as a public client, runs the sign-in in the owner's browser,
@@ -66,8 +72,16 @@ ENVIRONMENT = "live (Robinhood has no paper environment); beta interface"
 REVIEWED_READS = ("get_portfolio", "get_option_positions")
 TOOL_NAME = r"[a-z0-9_]{1,64}"
 CLIENT_NAME = "personal account connectivity check"
-NEXT = ("Switch on Agentic Trading in your Robinhood account if you have not (Robinhood's own terms; your decision), "
-        "then run: broker_setup.py connect robinhood")
+# 2026-12-12 (Robinhood's own pages, read that day): the support article "Onboarding an external agent" says "you must
+# open a dedicated Robinhood MCP account" (needs "a primary individual investing account in good standing"), that the
+# sign-in itself prompts for it, and names the supported clients: several AI apps "and any localhost platform". This
+# command is a localhost program on the owner's Mac. The consent sentence on robinhood.com/us/en/agents/external-agents:
+# "By creating an MCP Account, you authorize third-party AI agents to view your account data and execute trades on
+# your behalf." That consent is the owner's; nothing here gives it.
+NEXT = ("Run: broker_setup.py connect robinhood   Your browser opens Robinhood's own sign-in. Robinhood then asks you to "
+        "open a dedicated MCP account (it needs a primary individual investing account in good standing) and to accept "
+        "its consent: \"By creating an MCP Account, you authorize third-party AI agents to view your account data and "
+        "execute trades on your behalf.\" Accepting or declining is yours; this program only reads, and only on this Mac")
 ROTATING = ("robinhood_refresh_token", "robinhood_token_issued_at")
 
 

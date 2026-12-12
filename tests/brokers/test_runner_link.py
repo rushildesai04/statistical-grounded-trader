@@ -75,7 +75,7 @@ def test_a_hand_over_is_exactly_the_brokers_own_names_or_it_is_refused_whole():
 
 def test_robinhood_gets_no_runner_link_and_the_reason_is_what_its_own_pages_document():
     built, why = runner.SUPPORT["robinhood"]
-    assert built is False and "not a documented client" in why and "desktop" in why
+    assert built is False and "not a documented client" in why and "any localhost platform" in why   # read 2026-12-12
     assert runner.NAMES["robinhood"] == () and runner.bundle_from(MemorySecrets({"robinhood_refresh_token": "R" * 40}), "robinhood") == (None, why)
     assert runner.SUPPORT["schwab"][0] and runner.SUPPORT["webull"][0] and "every 7 days" in runner.SUPPORT["schwab"][1]
     assert "own server" in runner.STORAGE["webull"] and "NOT verified" in runner.STORAGE["schwab"]
@@ -359,10 +359,21 @@ def test_the_runner_call_sends_the_hand_over_on_standard_input_and_returns_only_
     assert (rc, out) == (0, "broker link: schwab: LINKED and verified")              # no address, no account, no noise
     assert seen["cmd"] == ["/usr/local/bin/fly", "ssh", "console", "-a", "sgt-runner", "-C", "/app/deploy/entrypoint.sh brokerlink adopt schwab"]
     assert json.loads(seen["kw"]["input"]) == schwab_bundle() and no_secret(" ".join(seen["cmd"]))
-    Done.stdout = "Error: not logged in\n"
-    Done.returncode = 0
+    Done.stdout, Done.stderr, Done.returncode = "something else entirely\n", "", 0
     rc, out = bs.runner_call(["state"])
     assert rc == 1 and out.startswith("broker link: the runner gave no answer")
+    # 2026-12-12: the fly command's own failures are named, with the command that clears them, and none of its text
+    for stdout, stderr, words in (
+            ("Error: not logged in\n", "", "is not signed in to Fly"),
+            ("", "Error: your flyctl session has expired. Run `fly auth login` to log in again (someone@example.com)", "Run: fly auth login"),
+            ("", "Error: No access token available. Please login with 'flyctl auth login'", "is not signed in to Fly"),
+            ("", 'Error: tunnel unavailable: Error contacting Fly.io API when probing "personal": timed out', "Run: fly agent restart")):
+        Done.stdout, Done.stderr, Done.returncode = stdout, stderr, 1
+        rc, out = bs.runner_call(["adopt", "schwab"], json.dumps(schwab_bundle()))
+        assert rc == 1 and out.startswith(bs.NOT_REACHED) and words in out and "nothing was sent" in out
+        assert "example.com" not in out and "personal" not in out and "\n" not in out
+    Done.stdout, Done.stderr, Done.returncode = "broker link: schwab: LINKED and verified\n", "Error: tunnel unavailable", 0
+    assert bs.runner_call(["state"]) == (0, "broker link: schwab: LINKED and verified")     # the runner's own answer wins
     monkeypatch.setattr(bs.shutil, "which", lambda name: None)
     monkeypatch.setattr(bs.os.path, "exists", lambda p: False)
     assert bs.runner_call(["state"])[0] == 127
@@ -681,6 +692,49 @@ def test_the_mac_notes_a_hand_over_before_it_sends_and_an_unanswered_one_is_unre
     assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=already) is True
     assert store.get(runner.PENDING.format("schwab")) is None and store.get("schwab_refresh_token") is None
     assert store.get(runner.MARK.format("schwab")) == NOW.isoformat()
+
+
+def test_a_hand_over_that_never_reached_the_runner_is_not_unresolved_and_the_sign_in_stays_usable():
+    bs, out = setup_cmd(), []
+    store = mac_store()
+    answer = bs.FLY_FAILURES[0][1]
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=lambda a, s=None: (1, answer)) is False
+    text = "\n".join(out)
+    assert "fly auth login" in text and "NOT handed over: the runner was never reached" in text and "NOT KNOWN" not in text
+    assert store.get(runner.PENDING.format("schwab")) is None and store.get("schwab_refresh_token") == REFRESH
+    st = {s.broker: s for s in bs.statuses(store, NOW)}["schwab"]
+    assert st.stage != bs.UNRESOLVED and no_secret(text)
+    # an EARLIER hand-over that is still unanswered stays unresolved when the repeat cannot reach the runner
+    earlier = "2026-12-06T10:00:00+00:00"
+    store.put(runner.PENDING.format("schwab"), earlier)
+    out.clear()
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=lambda a, s=None: (1, answer)) is False
+    assert store.get(runner.PENDING.format("schwab")) == earlier and "still unanswered" in "\n".join(out)
+    assert {s.broker: s for s in bs.statuses(store, NOW)}["schwab"].stage == bs.UNRESOLVED
+    store.delete(runner.PENDING.format("schwab"))
+    out.clear()
+    assert bs.main(["runner"], store=store, say=out.append, call=lambda a, s=None: (1, bs.FLY_FAILURES[1][1])) == 1
+    assert "fly agent restart" in "\n".join(out)
+
+
+def test_the_callback_option_stores_the_registered_address_for_schwab_only():
+    bs, out = setup_cmd(), []
+    store = MemorySecrets()
+    assert bs.main(["status", "--callback", "https://127.0.0.1"], store=store, say=out.append) == 2
+    assert bs.main(["connect", "webull", "--callback", "https://127.0.0.1"], store=store, say=out.append) == 2
+    assert bs.main(["connect", "schwab", "--callback", "http://127.0.0.1:8182"], store=store, say=out.append) == 2
+    assert store.values == {} and "Callback not stored" in "\n".join(out)
+    out.clear()
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return "has a space"                                              # stops at the first hidden prompt: nothing else runs
+    assert bs.main(["connect", "schwab", "--callback", "https://127.0.0.1"], store=store, say=out.append, ask=ask,
+                   open_browser=lambda u: None) == 1
+    assert store.values == {"schwab_callback_url": "https://127.0.0.1"} and len(asked) == 1
+    text = "\n".join(out)
+    assert "App already approved" in text and "--callback <that URL>" in text       # the next step names both cases
 
 
 def test_a_sign_in_the_runner_holds_unverified_leaves_the_mac_and_is_said_to_be_unverified():

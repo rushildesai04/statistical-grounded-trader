@@ -44,7 +44,11 @@ PORTAL = "https://developer.schwab.com"
 ROTATING = ("schwab_refresh_token", "schwab_refresh_issued_at", "schwab_login_at")
 APP = ("schwab_app_key", "schwab_app_secret")
 SOON = timedelta(hours=36)
-APP_STEPS = (f"At {PORTAL} (sign in with your Schwab login): register as an individual developer and create an app for "
+READY_STEPS = (f"App already approved (the portal shows it as Ready For Use)? Run: broker_setup.py connect schwab   and "
+               f"paste its key, then its secret, at the two hidden prompts (portal: Dashboard, Apps, your app). The app's "
+               f"registered callback must be exactly {DEFAULT_CALLBACK}; if the portal shows another, do not edit it "
+               f"there (an edit sends the app back to review): add --callback <that URL> to the command. No app yet: ")
+APP_STEPS = (READY_STEPS + f"at {PORTAL} (sign in with your Schwab login): register as an individual developer and create an app for "
              f"the Trader API. Product: the one that covers account reads (community documentation names it 'Accounts "
              f"and Trading Production' and says it covers market data too; that is not verified here, the portal refuses "
              f"automated reading, so read each product's own description there and add the market-data product only if quotes are not in "
@@ -85,6 +89,24 @@ def status(store: Secrets, now: datetime | None = None) -> Status:
                   "Run: broker_setup.py connect schwab" if soon else "", until.isoformat())
 
 
+def registered_callback(raw: str) -> str:
+    """The callback URL as registered on the owner's Schwab app (not a secret), checked before it is stored: Schwab
+    accepts only https, and the address must be exactly the registered one, so nothing is normalised. The loopback
+    address with a port is received by this machine; any other https address works through the pasted-address
+    fallback. The error never repeats the value."""
+    v = (raw or "").strip()
+    u = urlparse(v)
+    if not v or len(v) > 200 or any(c.isspace() or not c.isprintable() for c in v) or u.scheme != "https" \
+            or not u.hostname or u.fragment or u.username or u.password or u.query:
+        raise ValueError("not a usable callback address (it must be the https address registered on the app, with "
+                         "no query, fragment, sign-in part or spaces)")
+    try:
+        u.port
+    except ValueError:
+        raise ValueError("not a usable callback address (its port is not a number)") from None
+    return v
+
+
 def authorize_url(app_key: str, redirect_uri: str, state: str) -> str:
     return f"{SCHWAB_BASE_URL}{AUTHORIZE_PATH}?" + urlencode({"client_id": app_key, "redirect_uri": redirect_uri,
                                                                "response_type": "code", "state": state})
@@ -113,7 +135,8 @@ def exchange(http: ReadOnlyHttp, store: Secrets, code: str, redirect_uri: str, n
         return f"Schwab did not answer ({body}); nothing was stored. Start the sign-in again"
     if status_code in (400, 401):
         return (f"Schwab refused the sign-in (HTTP {status_code}): the code was already used or has expired, or the "
-                f"app's key, secret or callback address do not match the app. Nothing was stored")
+                f"app's key, secret or callback address do not match the app. Nothing was stored. If the key or secret "
+                f"was mistyped: broker_setup.py disconnect schwab --forget-app, then connect schwab again")
     if status_code != 200 or not isinstance(body, dict) or not body.get("refresh_token") or not body.get("access_token"):
         return f"Schwab's answer was not usable (HTTP {status_code}); nothing was stored"
     at = (now or datetime.now(timezone.utc)).isoformat()
@@ -155,6 +178,8 @@ def connect(store: Secrets, http: ReadOnlyHttp, *, ask: Callable[[str], str], sa
                 say(f"Not stored: {exc}.")
                 return False
     redirect = store.get("schwab_callback_url") or DEFAULT_CALLBACK
+    say(f"Callback address in use: {redirect} (it must be exactly the one registered on your Schwab app; another: "
+        f"broker_setup.py connect schwab --callback <that URL>).")
     state = pysecrets.token_urlsafe(24)
     url = authorize_url(store.get("schwab_app_key"), redirect, state)
     code = None
@@ -167,8 +192,9 @@ def connect(store: Secrets, http: ReadOnlyHttp, *, ask: Callable[[str], str], sa
         if code is None:
             say(f"No sign-in was received: {got.reason}.")
     if code is None:
-        say("Fallback: sign in in the browser, then copy the FULL address of the page you land on and paste it at "
-            "the prompt below (input is hidden; it is not shown or kept).")
+        say("Fallback: sign in in the browser, then copy the FULL address of the page you land on (the page itself may "
+            "fail to load: the address is what matters) and paste it at the prompt below right away: the code in it is "
+            "short-lived (input is hidden; it is not shown or kept).")
         open_browser(url)
         try:
             code = code_from_pasted(ask("Redirected address: "), state)
@@ -183,10 +209,15 @@ def connect(store: Secrets, http: ReadOnlyHttp, *, ask: Callable[[str], str], sa
     return True
 
 
-def _token(store: Secrets, client=None) -> tuple[str | None, str]:
+def _token(store: Secrets, client=None, now: datetime | None = None) -> tuple[str | None, str]:
     """A fresh access token (kept in memory only), or (None, why). Taken through the ONE token manager every Schwab
     process uses (``sgt.brokers.schwab_auth``): it holds the cross-process lock and stores a rotated refresh token
-    before the new access token is used, so this check can never spend a token another process is using."""
+    before the new access token is used, so this check can never spend a token another process is using.
+
+    2026-12-12: the manager judges the 7 days at ``now``, the same moment ``status`` judged them at. It used to read
+    the machine's clock on its own, so the two could disagree, and the tests of this path (fixed dates) began to fail
+    on the day those dates became seven days old."""
+    clock = (lambda: now) if now is not None else None
     import asyncio
     import re
 
@@ -196,8 +227,9 @@ def _token(store: Secrets, client=None) -> tuple[str | None, str]:
     async def go() -> tuple[str | None, str]:
         # The real keychain: the manager's own secret wiring (it also knows the file store of a headless host).
         # Anything else (tests): the store handed in.
-        mgr = (SchwabTokenManager(client=client) if isinstance(store, KeychainSecrets) else
-               SchwabTokenManager(client=client, secret_get=lambda n, required=True: store.get(n), secret_set=store.put))
+        mgr = (SchwabTokenManager(client=client, clock=clock) if isinstance(store, KeychainSecrets) else
+               SchwabTokenManager(client=client, clock=clock, secret_get=lambda n, required=True: store.get(n),
+                                  secret_set=store.put))
         try:
             return await mgr.access_token(), ""
         except BrokerAuthError as exc:
@@ -221,7 +253,7 @@ def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symb
     st = status(store, now)
     if st.stage not in (CONNECTED,):
         return st
-    token, why = _token(store, token_client)
+    token, why = _token(store, token_client, now)
     if token is None:
         if why.startswith("refused"):
             return Status(NAME, REFUSED, st.environment, f"Schwab rejected the stored sign-in: {why}. It was revoked, "

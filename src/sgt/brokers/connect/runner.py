@@ -48,9 +48,10 @@ What each broker supports, as read on its own pages on 2026-12-05 (``SUPPORT``):
   or your own server, and keep the credentials there." Whether a rented cloud machine that runs only the owner's code
   is their "own server" is the owner's reading of their agreement, not this program's: the hand-over shows the
   sentence and asks.
-- Robinhood: its help pages document one way in, an AI platform's connector to the agent endpoint, authenticated on a
-  desktop device. A self-written program running unattended on a server is not a documented client of that beta, so
-  no runner link is built for it: ``handover robinhood`` says so and sends nothing.
+- Robinhood (read again 2026-12-12): its support pages name the supported clients, a list of AI apps "and any
+  localhost platform". A program on the owner's Mac is that; a program running unattended on a rented server is not a
+  documented client, so no runner link is built for it: ``handover robinhood`` says so and sends nothing. Its
+  Customer Agreement (section 29) requires Robinhood's written consent for other API use.
 """
 from __future__ import annotations
 
@@ -83,9 +84,10 @@ SUPPORT: dict[str, tuple[bool, str]] = {
     "webull": (True, "the token is approved once in the Webull App and Webull says it can be used \"on another "
                      "server\"; it stays valid while it is used at least every 15 days, which the runner's twice-daily "
                      "check does (each check is one moment, not a standing connection)"),
-    "robinhood": (False, "Robinhood documents one way in: an AI platform's connector, authenticated on a desktop "
-                         "device. An unattended program on a server is not a documented client of that beta, so no "
-                         "runner link is built. The Mac check (broker_setup.py verify robinhood) is what exists"),
+    "robinhood": (False, "Robinhood's pages name the supported clients: a list of AI apps \"and any localhost "
+                         "platform\". An unattended program on a rented server is not a documented client, so no "
+                         "runner link is built; asking Robinhood's support for another platform is the documented "
+                         "route. The Mac check (broker_setup.py connect / verify robinhood) is what exists"),
 }
 # What the owner is shown, and asked to confirm, before a sign-in leaves the Mac. The quoted sentences are the
 # broker's own (read 2026-12-05); nothing here decides what the owner's agreement allows.

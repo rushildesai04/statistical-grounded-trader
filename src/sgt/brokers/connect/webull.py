@@ -49,9 +49,18 @@ P_CREATE, P_CHECK = "/auth/tokens/create", "/auth/tokens/check"
 TOKEN_CALLS = (P_CREATE, P_CHECK)       # the only paths this module sends through the client's generic ``call``
 POLL_S, APPROVE_S = 5.0, 300.0
 ENV = {False: "live", True: "sandbox (simulated; quotes 15 minutes delayed)"}
-APP_STEPS = ("In Webull (web): your avatar -> Developer Console -> Access Credentials -> API Keys -> Apply for API "
-             "Service (needs an opened Webull brokerage account; review takes 1 to 2 business days). When approved, "
-             "Generate Key: the key and secret are shown ONCE. Then run: broker_setup.py connect webull")
+# 2026-12-12 (Webull's own pages, read that day; developer.webull.com/apis/docs/authentication/IndividualApplicationAPI/
+# and webull.com/help/faq/10512): the application needs an opened brokerage account with "a minimum net account value of
+# $100" and is "reviewed based on your risk profile and trading history"; "a confirmation email will be sent"; the
+# form after approval has four entries and no callback or redirect field.
+APP_STEPS = ("At www.webull.com (signed in): your avatar -> Developer Console -> Access Credentials -> API Keys -> Apply "
+             "for API Service (needs an opened Webull brokerage account with at least $100 net value; review 1 to 2 "
+             "business days; Webull emails the result, and the status is on that API Keys page). When approved: Register "
+             "an API Application there (Application Name: any; API Permissions: Market Data and Trading, the only "
+             "choice; IP address segments: leave empty; Enable 2FA Verification: leave on; there is no callback field), "
+             "then Generate Key (Webull asks for an SMS code and your trading password): the key and secret are shown "
+             "ONCE. Then run: broker_setup.py connect webull   and approve the token in the Webull App within 5 "
+             "minutes (Menu -> Messages -> OpenAPI Notifications -> Check Now -> Authorize)")
 SANDBOX_STEPS = ("In the Developer Console switch to paperTrade -> Apply for OpenAPI for PaperTrade (approved in a "
                  "few minutes), generate its key. Then run: broker_setup.py connect webull --sandbox")
 Factory = Callable[..., WebullClient]
@@ -129,7 +138,8 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
                 return False
             waited = 0.0
             if tok["status"] != "NORMAL":
-                say("Open the Webull App on your phone and approve the API token request (you have 5 minutes). Waiting…")
+                say("Open the Webull App on your phone: Menu -> Messages -> OpenAPI Notifications -> the newest message -> "
+                    "Check Now -> Authorize (you have 5 minutes). Waiting…")
             while tok["status"] != "NORMAL" and waited < approve_s:
                 await sleep(POLL_S)
                 waited += POLL_S

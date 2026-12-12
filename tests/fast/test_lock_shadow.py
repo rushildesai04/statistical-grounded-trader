@@ -342,6 +342,86 @@ def test_a_changed_exit_records_nothing(tmp_path, monkeypatch):
     assert not (tmp_path / "out").exists()
 
 
+# --- the status check: counts, dates, completion, errors; never an outcome (owner 2026-12-12) ------------------------------
+
+def _two_records(tmp_path, n_forward=206):
+    """The same two events recorded twice with opposite results: A falls and gives a signal, B rises all hour."""
+    job, ev, fwd, store, f = _setup(tmp_path, n_forward)
+    now = datetime(2026, 12, 11, 21, 45, tzinfo=job.ET)
+    up = frame([10.0 + 0.05 * i for i in range(70)])
+    job.record(ev, fwd, store, lambda s, a, b: bars(f, s), tmp_path / "A", now)
+    other = fwd.assign(net=-0.2137, gross=-0.2)
+    job.record(ev, other, SimpleNamespace(read=lambda sym, a, b: bars(up, sym)), lambda s, a, b: bars(up, s), tmp_path / "B", now)
+    fwd.to_csv(tmp_path / "forward.csv", index=False)
+    for d in ("A", "B"):
+        (tmp_path / d / "shadow_summary.json").write_text(json.dumps(
+            {"asof": "2026-12-11 21:45 ET", "n": 2, "line": "x", "rule": ls.RULE, "through": "2026-12-11"}))
+    return job, now
+
+
+def test_different_outcomes_give_the_same_status_bytes(tmp_path):
+    job, now = _two_records(tmp_path)
+    a, b = (tmp_path / "A" / "events.jsonl").read_text(), (tmp_path / "B" / "events.jsonl").read_text()
+    assert a != b and [json.loads(x)["official"]["lock"]["how"] for x in a.splitlines()] != \
+        [json.loads(x)["official"]["lock"]["how"] for x in b.splitlines()]                # the records really differ
+    va, vb = (job.status_view(tmp_path / d, tmp_path / "forward.csv") for d in ("A", "B"))
+    assert va == vb and job.status_text(va) == job.status_text(vb)
+    assert va == {"rule": ls.RULE, "state": job.RECORDING, "closed_on": None, "events": 2, "sessions": 1,
+                  "first_session": "2026-12-11", "last_session": "2026-12-11", "through_session": "2026-12-11",
+                  "last_run": "2026-12-11 21:45 ET", "forward_n": 206, "review_n": 300,
+                  "boundary": "2026-12-10 20:08:39 ET", "errors": []}
+    text = job.status_text(va)
+    assert "%" not in text and "signal" not in text and "0.083" not in text and "0.2137" not in text
+    assert "outcomes: none shown here" in text and text.endswith("errors: none")
+
+
+def test_the_status_stays_outcome_free_after_the_reading_is_written(tmp_path):
+    job, now = _two_records(tmp_path, n_forward=300)
+    ea, eb_ = (job.close_out(tmp_path / d, 300, now) for d in ("A", "B"))
+    assert ea != eb_                                                                      # two different readings
+    va, vb = (job.status_view(tmp_path / d, tmp_path / "forward.csv") for d in ("A", "B"))
+    assert va == vb and va["state"] == job.CLOSED and va["closed_on"] == "2026-12-11"
+    assert ls.INSUFFICIENT not in job.status_text(va) and "verdict" not in job.status_text(va)
+
+
+def test_status_values_are_counts_strict_dates_or_fixed_sentences(tmp_path):
+    job, now = _two_records(tmp_path)
+    out = tmp_path / "A"
+    with open(out / "events.jsonl", "a") as fh:                       # a damaged line and a line whose date field holds text
+        fh.write("not json\n" + json.dumps({"symbol": "ZZZZ", "session": "LOCK won +12.5%"}) + "\n")
+    (out / "shadow_summary.json").write_text(json.dumps({"asof": "LOCK +9.6 points", "through": "win 70%", "line": "x"}))
+    v = job.status_view(out, tmp_path / "missing.csv")
+    assert v["events"] == 2 and v["last_run"] is None and v["through_session"] is None and v["forward_n"] is None
+    assert v["errors"] == ["events file: 2 line(s) without a readable session date", "forward record unreadable"]
+    text = job.status_text(v)
+    assert "12.5" not in text and "9.6" not in text and "70%" not in text and "ZZZZ" not in text
+    assert set(v) == {"rule", "state", "closed_on", "events", "sessions", "first_session", "last_session",
+                      "through_session", "last_run", "forward_n", "review_n", "boundary", "errors"}
+
+
+def test_a_changed_exit_is_an_error_in_the_status_not_a_crash(tmp_path, monkeypatch):
+    job, now = _two_records(tmp_path)
+    monkeypatch.setattr(ls, "IMPL", "0" * 64)
+    v = job.status_view(tmp_path / "A", tmp_path / "forward.csv")
+    assert v["errors"] == ["the exit code differs from the registration: nothing is recorded until that is resolved"]
+
+
+def test_the_nightly_count_carries_the_session_it_runs_through():
+    import lock10_shadow as job
+
+    fwd = pd.DataFrame({"session": ["2026-12-10", "2026-12-11"], "gross": 0.1})
+    assert job.through_session(date(2026, 12, 11), fwd) == "2026-12-11"
+    assert job.through_session(date(2026, 12, 14), fwd) == "2026-12-11"       # no later forward-record trade yet
+    assert job.through_session(date(2026, 12, 10), fwd) == "2026-12-10"       # never past the last complete session
+    assert job.through_session(date(2026, 12, 11), fwd.iloc[:0]) is None
+    line = job.labelled(ls.count_line(10, 0, 212), "2026-12-11")
+    assert line == ("LOCK-10 shadow (record only), through session 2026-12-11: 10 events since the 12-10 approval; "
+                    "read once at the 300-alert point (forward record 212/300).")
+    assert len(job.labelled(ls.count_line(98, 12, 299), "2026-12-31")) <= 300 and "%" not in line
+    assert job.labelled(ls.count_line(10, 0, 212), None) == ls.count_line(10, 0, 212)
+    assert job.labelled("LOCK-10 shadow read at the 300-alert point: x", "2026-12-11").startswith("LOCK-10 shadow read")
+
+
 # --- isolation ------------------------------------------------------------------------------------------------------------------
 
 def _imports(path: Path) -> set[str]:
@@ -358,7 +438,7 @@ def test_the_shadow_touches_no_order_position_size_cohort_or_sealed_code_and_not
     assert _imports(ROOT / "src/sgt/fast/lock_shadow.py") == {
         "__future__", "hashlib", "inspect", "dataclasses", "numpy", "pandas", "sgt.fast"}
     assert _imports(ROOT / "scripts/lock10_shadow.py") == {
-        "__future__", "argparse", "json", "os", "datetime", "pathlib", "pandas", "alert_fade_forward",
+        "__future__", "argparse", "json", "os", "re", "datetime", "pathlib", "pandas", "alert_fade_forward",
         "megacap_forward", "sgt.fast", "sgt.intraday.sources", "sgt.intraday.store", "telegram_alert_test"}
     src = (ROOT / "scripts/lock10_shadow.py").read_text()
     for word in ("ops.db", "sealed", "exec_model", "fade_live", "OpsStore", "sqlite3"):
