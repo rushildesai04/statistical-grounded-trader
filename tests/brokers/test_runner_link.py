@@ -704,6 +704,14 @@ def test_a_hand_over_that_never_reached_the_runner_is_not_unresolved_and_the_sig
     assert store.get(runner.PENDING.format("schwab")) is None and store.get("schwab_refresh_token") == REFRESH
     st = {s.broker: s for s in bs.statuses(store, NOW)}["schwab"]
     assert st.stage != bs.UNRESOLVED and no_secret(text)
+    # an EARLIER hand-over that is still unanswered stays unresolved when the repeat cannot reach the runner
+    earlier = "2026-12-06T10:00:00+00:00"
+    store.put(runner.PENDING.format("schwab"), earlier)
+    out.clear()
+    assert bs.handover("schwab", store, NOW, say=out.append, confirm=lambda q: "y", call=lambda a, s=None: (1, answer)) is False
+    assert store.get(runner.PENDING.format("schwab")) == earlier and "still unanswered" in "\n".join(out)
+    assert {s.broker: s for s in bs.statuses(store, NOW)}["schwab"].stage == bs.UNRESOLVED
+    store.delete(runner.PENDING.format("schwab"))
     out.clear()
     assert bs.main(["runner"], store=store, say=out.append, call=lambda a, s=None: (1, bs.FLY_FAILURES[1][1])) == 1
     assert "fly agent restart" in "\n".join(out)

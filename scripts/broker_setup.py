@@ -162,6 +162,7 @@ def handover(broker: str, store, now, *, say, confirm, call=runner_call) -> bool
         say(f"  not sent. The {broker} sign-in stays on this Mac only.")
         return False
     pending = runner.PENDING.format(broker)
+    earlier = store.get(pending)             # an earlier hand-over whose answer never came (this run is its repeat)
     store.put(pending, now.isoformat())      # noted BEFORE anything leaves: an answer that never arrives is then known
     rc, out = call(["adopt", broker], json.dumps(got))
     say("  " + out.replace("\n", "\n  "))
@@ -182,7 +183,13 @@ def handover(broker: str, store, now, *, say, confirm, call=runner_call) -> bool
                 f"at its next run; see it with: broker_setup.py runner. If it stays unverified: connect {broker} again.")
         return linked
     if out.startswith(NOT_REACHED):
-        # the fly command failed on this Mac before a session existed: the sign-in never left it
+        # the fly command failed on this Mac before a session existed: THIS attempt sent nothing. An earlier
+        # hand-over that is still unanswered stays exactly as unresolved as it was
+        if earlier:
+            store.put(pending, earlier)
+            say(f"  NOT sent: the runner was never reached this time. The earlier hand-over is still unanswered, so the "
+                f"{broker} sign-in on this Mac stays unused. Clear the cause above, then: broker_setup.py handover {broker}")
+            return False
         store.delete(pending)
         say(f"  NOT handed over: the runner was never reached, so nothing left this Mac and it keeps its {broker} "
             f"sign-in, usable as before. Clear the cause above, then: broker_setup.py handover {broker}")
