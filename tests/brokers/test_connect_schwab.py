@@ -97,7 +97,9 @@ def run_connect(store, server, *, typed=(), redirect_with=None, wait=None):
 
     def fake_wait(redirect, state, on_ready=None, **k):
         on_ready()
-        url = opened[-1]
+        assert opened.pop() == cb.start_address(redirect)      # the browser is opened at this machine's own address first
+        url = k["start_url"]                                   # ... which sends it on to Schwab's page
+        opened.append(url)
         assert parse_qs(urlparse(url).query)["state"] == [state]
         return redirect_with(state) if redirect_with else cb.Result(None, "no sign-in arrived within 300 s")
     ok = schwab.connect(store, http_for(server), ask=ask, say=said.append, open_browser=opened.append, wait=wait or fake_wait, now=NOW)
@@ -155,11 +157,15 @@ def test_the_registered_callback_is_checked_and_stored_exactly_and_used_for_the_
     store, server = MemorySecrets({**APP, "schwab_callback_url": "https://127.0.0.1:9443/cb"}), Schwab()
     seen = {}
 
-    def wait(redirect, state, on_ready=None):
+    def wait(redirect, state, on_ready=None, start_url=None):
         seen["redirect"] = redirect
         on_ready()
+        assert opened.pop() == "https://127.0.0.1:9443/sgt-start"
+        opened.append(start_url)
         return cb.Result("CODE123", "received")
-    ok, said, opened, _p = run_connect(store, server, wait=wait)
+    opened = []
+    said = []
+    ok = schwab.connect(store, http_for(server), ask=lambda p: "", say=said.append, open_browser=opened.append, wait=wait, now=NOW)
     assert ok and seen["redirect"] == "https://127.0.0.1:9443/cb" and "redirect_uri=https%3A%2F%2F127.0.0.1%3A9443%2Fcb" in opened[0]
     assert "Callback address in use: https://127.0.0.1:9443/cb" in " ".join(said)
     # an address this machine cannot receive (no port) goes straight to the hidden paste
@@ -201,6 +207,61 @@ def test_a_redirect_without_the_state_ends_the_wait_at_once_and_is_still_refused
     assert get(f"http://127.0.0.1:{port}/?code=ABC&state=other")[0] == 400 and get(f"http://127.0.0.1:{port}/")[0] == 400
     t.join(10)
     assert out["r"].code is None and out["r"].reason.startswith("no sign-in arrived") and out["r"].refused == 2
+
+
+def test_the_sign_in_starts_at_this_machine_so_the_certificate_warning_comes_before_the_brokers_code():
+    assert cb.start_address("https://127.0.0.1:8182") == "https://127.0.0.1:8182/sgt-start"
+    assert cb.start_address("https://127.0.0.1") is None and cb.start_address("https://example.org:8182") is None
+    port = cb.free_port()
+    out, ready = {}, threading.Event()
+    go = "https://api.schwabapi.com/v1/oauth/authorize?client_id=K&state=STATE"
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"http://127.0.0.1:{port}/", "STATE", timeout_s=20,
+                                                                         on_ready=ready.set, tls=False, start_url=go)))
+    t.start()
+    assert ready.wait(5)
+
+    class NoFollow(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    try:
+        urllib.request.build_opener(NoFollow).open(f"http://127.0.0.1:{port}/sgt-start", timeout=5)
+        raise AssertionError("no redirect")
+    except urllib.error.HTTPError as e:
+        assert e.code == 302 and e.headers["Location"] == go and e.headers["Cache-Control"] == "no-store"
+    assert get(f"http://127.0.0.1:{port}/other")[0] == 404
+    assert get(f"http://127.0.0.1:{port}/?code=REAL&state=STATE")[0] == 200       # the broker's return is taken as before
+    t.join(10)
+    assert out["r"].code == "REAL" and out["r"].refused == 0
+    # without a start address the path is not served at all
+    port = cb.free_port()
+    ready.clear()
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"http://127.0.0.1:{port}/", "STATE", timeout_s=2,
+                                                                         on_ready=ready.set, tls=False)))
+    t.start()
+    assert ready.wait(5) and get(f"http://127.0.0.1:{port}/sgt-start")[0] == 404
+    t.join(10)
+
+
+def test_a_browser_that_drops_the_connection_at_the_certificate_warning_prints_nothing(capfd):
+    import ssl
+
+    port = cb.free_port()
+    out, ready = {}, threading.Event()
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"https://127.0.0.1:{port}", "STATE", timeout_s=20,
+                                                                         on_ready=ready.set, start_url="https://example.org/go")))
+    t.start()
+    assert ready.wait(20)
+    for _ in range(2):                                         # what a browser does before the owner chooses to continue
+        with pytest.raises((ssl.SSLError, urllib.error.URLError)):
+            urllib.request.urlopen(f"https://127.0.0.1:{port}/sgt-start", timeout=5)       # noqa: S310 - loopback, test only
+    trusting = ssl.create_default_context()
+    trusting.check_hostname, trusting.verify_mode = False, ssl.CERT_NONE                   # the owner chose to continue
+    with urllib.request.urlopen(f"https://127.0.0.1:{port}/?code=REAL&state=STATE", timeout=5, context=trusting) as r:  # noqa: S310
+        assert r.status == 200
+    t.join(15)
+    assert out["r"].code == "REAL"
+    err = capfd.readouterr().err
+    assert "Traceback" not in err and "Exception occurred" not in err
 
 
 def test_a_bad_app_credential_is_refused_at_the_prompt_and_never_echoed():
@@ -355,6 +416,31 @@ def test_broker_text_is_made_printable_and_the_capability_record_refuses_secrets
     assert not list(tmp_path.glob("*.json"))
     with pytest.raises(ValueError):
         core.clean_secret("", "x")
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", None])
+def test_a_compressed_answer_is_read_not_reported_as_no_answer(encoding):
+    import gzip
+    import zlib
+
+    body = json.dumps({"access_token": ACCESS, "refresh_token": REFRESH, "expires_in": 1800}).encode()
+    wire = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda b: b}[encoding](body)
+
+    def server(request):
+        h = {"Content-Type": "application/json", **({"Content-Encoding": encoding} if encoding else {})}
+        return httpx.Response(200, headers=h, content=wire)
+    http = http_for(server)
+    assert http.post_token(schwab.TOKEN_PATH, headers={"Authorization": "Basic x"}, data={"grant_type": "authorization_code"}) == \
+        (200, {"access_token": ACCESS, "refresh_token": REFRESH, "expires_in": 1800})
+    assert http.get("/trader/v1/accounts/accountNumbers", headers={})[0] == 200
+    # the whole sign-in against a server that compresses its token answer, as a real one does
+    store = MemorySecrets(APP)
+    ok, said, _o, _p = run_connect(store, server, redirect_with=lambda state: cb.Result("CODE123", "received"))
+    assert ok and store.get("schwab_refresh_token") == REFRESH and "did not answer" not in " ".join(said)
+    # a compressed answer past the size limit is still dropped while it is read
+    big = gzip.compress(b"0" * (core.MAX_BYTES + 10))
+    http = http_for(lambda request: httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=big))
+    assert http.get("/x", headers={})[0] == 413
 
 
 def test_the_http_helper_refuses_a_path_that_could_name_another_host_and_drops_an_oversized_answer():
