@@ -1545,6 +1545,45 @@ shorts at 1.25% of the book each (drift guard at a quarter), 20% stop, 60 minute
   else). Expected reading at 300 with about 98 events: insufficient evidence unless the difference is large.
 - **Counts.** Registered short review 20 of 50 (early look at 25); forward record 202 of 300.
 
+### 2026-12-11 (Fri): GVH short audited at the decision level; three corrections to how reviews are argued
+
+Loss review asked by the owner and corrected by him the same afternoon; full record
+`docs/findings/trade_audit_2026-12-11_gvh.md`. Built on `d762eae`. The only short entered that day; paper, 1.25%.
+
+- **Three records, kept apart.** Live paper $1.07 to $1.105: -4.50% net, -$53.65. Execution model (bid in, ask out,
+  one second after each decision) $1.08 to $1.10: -2.35% net, -$28.01, a model figure. Settled and booked $1.045 to
+  $1.1301: -9.38% net, -$111.67 (the night's text).
+- **The path has legs.** Earlier spike and pullback; a second rise through the entry (halt 32 seconds after it); a
+  favorable decline to 14.0% under the reference, held near 5% under for half an hour; a second rally to 16.8%
+  against, stop not reached. It is not described as rising throughout.
+- **Entry.** The alert was accurate. Its usefulness as a short signal was the rule's historical average and nothing
+  else; the card's context decided nothing. The news gate's answer is "no news found by our provider": the stock had
+  a press release the provider did not return, and the channel's own NEWS alert came nine seconds after the entry.
+- **Decline.** Nothing measured before the 11:33 candle separated a pause before a rally from a pause before a
+  further fall. A cover at $1.02 (+5.1% net of the assumed locate) was displayed in size at 11:24 and 11:30; the
+  $0.92 low is a print, not an available cover. Borrow not established: execution feasibility not established.
+- **LOCK-10, unchanged definition, two tapes.** On the consolidated candles (a historical full-tape view, 15
+  minutes late for the live system): signal at the 11:20 close, +0.22% net beside the rule's -9.38%. On the free
+  feed, which is what the live system observes: never armed, "not seen" (0.56% of the hour's volume).
+- **Early inspection, recorded.** That LOCK-10 outcome was read before the registered reading at 300, on the
+  owner's request. A frozen definition preserves comparability; it does not make the look irrelevant. Recorded in
+  `lock10_shadow_early_inspection_2026-12-11.md`; endpoint and criteria unchanged; no further looks, tuning or
+  selective reporting. First scheduled run verified by counts only: 10 events, forward record 212 of 300.
+- **Live against settled.** Equal counts of higher and lower do not show absence of bias. Over 60 settled shorts
+  the paired difference (settled minus live gross) is +0.10 points a trade, standard deviation 5.91, 95% interval
+  about -1.4 to +1.6: direction varies, a bias of about 1.5 points either way is not excluded. Not a study.
+- **Selection and management are judged on their registered samples.** A condition need not separate every loser
+  from every winner; "no condition shared by the losses and absent from the gain" on five trades rejects nothing.
+  The catalyst-post question (provider found no news, three or more catalyst posts against none) is amendment A2
+  of `prereg_fade_x_2026-11-08.md`, read on net results at 300 or more fades with 60 a group (25 and 15 now, not
+  read). The channel-news gate is closed as failed and is not re-tested under another name. The exit question is
+  the LOCK-10 shadow. No rule proposed, no variant added.
+- **Defects.** None found; nothing changed in the trading path. The card's "up 62% today" used the free feed's
+  prior close ($0.6601 on 100 shares; consolidated $0.6999 gives 53%): display context, the known one-exchange
+  limit.
+- **Counts.** Registered short review 21 of 50 (early look at 25); forward record 212 of 300. The keys still do not
+  read the real-time consolidated tape (checked 21:52 ET).
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
