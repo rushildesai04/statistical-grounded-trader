@@ -7,18 +7,18 @@ entered only on the broker's own page or app. Never paste a key, a code or a tok
 
 ## The one flow
 
-`python scripts/broker_setup.py setup` walks Schwab, Webull, Robinhood in order. It checks a connected broker (read-only), offers the next step of one that can move forward now and does it only on a typed `y`, and leaves one that waits on the broker's approval with its next step. A broker that fails never stops the others. It ends with the one checklist. `python scripts/broker_setup.py preflight` is what can be checked before any key exists: Robinhood's published sign-in metadata (observed served and usable 2026-12-05 11:19 ET); Schwab and Webull cannot be checked without your app key, and no made-up key is sent.
+`python scripts/broker_setup.py setup` walks Schwab, Webull, Robinhood in order (the checklist below runs the same steps one broker at a time). It checks a connected broker (read-only), offers the next step of one that can move forward now and does it only on a typed `y`, and leaves one that waits on the broker's approval with its next step. A broker that fails never stops the others. It ends with the one checklist. `python scripts/broker_setup.py preflight` is what can be checked before any key exists: Robinhood's published sign-in metadata (observed served and usable 2026-12-05 11:19 ET); Schwab and Webull cannot be checked without your app key, and no made-up key is sent.
 
-## What each broker officially offers (checked 2026-12-04)
+## What each broker officially offers (checked 2026-12-04; Webull and Robinhood read again 2026-12-12)
 
 | | Schwab | Webull | Robinhood |
 |---|---|---|---|
-| Official interface for your own account | Trader API (developer portal) | OpenAPI (Developer Console) | no REST API for stocks or options; an agent endpoint in beta since 2026-05-27 (open protocol, standard sign-in); a crypto-only API |
-| What you must do first | create a developer app and wait for approval (days) | apply for API service (1 to 2 business days), generate a key (shown once) | switch on Agentic Trading in your account (its terms are yours to accept) |
-| Sign-in | your browser, Schwab's page; again every 7 days | approve a token in the Webull App within 5 minutes; valid while used at least every 15 days | your browser, Robinhood's page; lifetime not documented |
+| Official interface for your own account | Trader API (developer portal) | OpenAPI (Developer Console) | no REST API for stocks or options; an agent endpoint ("Robinhood Trading MCP", launched in beta 2026-05-27; the current pages no longer say beta; open protocol, standard sign-in; equities, options and crypto) |
+| What you must do first | create a developer app and wait for approval (days). Owner 2026-12-12: the app is approved | apply for API service (needs an opened brokerage account with at least $100 net value; "reviewed based on your risk profile and trading history"; 1 to 2 business days), register an application, generate a key (shown once) | open a dedicated MCP account when the sign-in prompts for it ("you must have a primary individual investing account in good standing"); its consent is yours to accept: "By creating an MCP Account, you authorize third-party AI agents to view your account data and execute trades on your behalf." |
+| Sign-in | your browser, Schwab's page; again every 7 days | approve a token in the Webull App within 5 minutes (Menu, Messages, OpenAPI Notifications, Check Now, Authorize); valid while used at least every 15 days | your browser, Robinhood's page; lifetime not documented |
 | Read-only key or grant | not verified (the portal refuses automated reading) | none: every key carries trading; read-only is enforced in our code | none: the published sign-in metadata names one scope, so the grant is NOT read-only. Our code calls two reviewed read tools by exact name, each marked read-only by the endpoint, with no arguments, and refuses every other tool call before it is sent |
 | Paper or sandbox | none | yes (paperTrade): own keys, quotes 15 minutes delayed | none |
-| Market data through it | quotes, option chains (real time needs the exchange agreements on your login) | needs paid non-display subscriptions for the API (price not published) | quote tools listed; entitlement and freshness not stated |
+| Market data through it | quotes, option chains (real time needs the exchange agreements on your login) | needs a paid subscription "specifically enabled for OpenAPI usage" (avatar, Advanced Quotes, OpenAPI Advanced Quotes; price not published; not bought here) | "real-time equity quotes and prior close for up to 20 symbols" as a tool; our check does not call it |
 | Short availability or locate | flags on a quote at most (seen only when verified); never a locate | none documented | none listed |
 | Cost of the interface | not verified | "no extra charges for accessing the API" | not stated |
 | Where the keys may run | not verified | "your own computer or your own server"; not third-party hosted services | not stated |
@@ -73,28 +73,30 @@ What each broker supports (its own pages, read 2026-12-05):
 | | Schwab | Webull | Robinhood |
 |---|---|---|---|
 | Runner link | built | built | not built |
-| Why | browser sign-in every 7 days is Schwab's rule (community-documented; Schwab's portal refuses automated reading, so its own text is not quoted) | FAQ: "A token is not bound to a machine or IP address. You can verify it on one machine and use it on another server, or after your IP address changes."; "A token becomes invalid after 15 consecutive days without any API call."; FAQ: "Individual developers do not need to set up an IP whitelist." The application form still offers optional IP segments: leave them empty, or the runner's address must be in them | help pages document one way in: an AI platform's connector to the agent endpoint, authenticated on a desktop device. An unattended program on a server is not a documented client |
+| Why | browser sign-in every 7 days is Schwab's rule (community-documented; Schwab's portal refuses automated reading, so its own text is not quoted) | FAQ: "A token is not bound to a machine or IP address. You can verify it on one machine and use it on another server, or after your IP address changes."; "A token becomes invalid after 15 consecutive days without any API call."; FAQ: "Individual developers do not need to set up an IP whitelist." The application form still offers optional IP segments: leave them empty, or the runner's address must be in them | read again 2026-12-12: the support page names the supported clients (Claude Code, Claude Desktop, ChatGPT, Codex, Cursor, Grok, Perplexity, OpenClaw, Replit, AWS Quick, Poke) "and any localhost platform". A program on your Mac is a localhost platform; an unattended program on a rented server is not a documented client, and the Customer Agreement (section 29, revised 2026-11-02) requires Robinhood's written consent for other API use. The earlier "desktop device" note belongs to the banking connector and is not confirmed for trading |
 | Storage rule | not verified: Schwab's portal answered 403 to a plain browser run by a program on 2026-12-06, so its terms were not read. Community documentation is not used to decide this. Read your app's terms in your own browser; the hand-over asks you | FAQ: "Do not upload or store your App Key and App Secret on third-party platforms or hosted services (for example, QuantConnect or ChatGPT). Run your code on your own computer or your own server, and keep the credentials there." Whether the rented runner is your "own server" is your reading; the hand-over shows the sentence and asks | not applicable |
 | Least privilege | no read-only grant is known; enforced in our code (GET, and the token request). Whether the market-data product must be added beside the account product is not verified: community documentation says the account product covers both. Read each product's description when you create the app and add the second only if quotes are not in the first | none offered ("Market Data and Trading"); the client is built with `orders="none"` | one scope; our guard |
 
 Order submission: the link's files are a store of their own. The order-capable pilot (`sgt.pilot`, off unless `SGT_PILOT_SCHWAB=1`) reads Schwab's sign-in from the environment and `schwab_token.json`; a hand-over writes neither (a test pins it), so a link gives that code nothing. If the pilot is ever enabled, moving it onto the link's sign-in (one refresh-token lineage) is its own reviewed change.
 
-## Owner checklist (2026-12-06)
+## Owner checklist (2026-12-12, in execution order; replaces the list of 2026-12-06)
 
 Yours alone: identity checks, passwords, two-factor codes, accepting terms, the final consent. Nothing below is typed
-into a chat.
+into a chat. Every command is run in a terminal on the Mac, from the repository folder.
 
-| # | Where | What to do | What to expect |
+| # | Broker | What to do | What to expect |
 |---|---|---|---|
-| 1 | Schwab: https://developer.schwab.com | Sign in with your Schwab login. Register as an individual developer. Create an app (Dashboard, Apps, Create App). Product: the one whose description lists account reads; add the market-data product only if quotes and option chains are not in the first one's description. Callback URL, exactly: `https://127.0.0.1:8182` (HTTPS, no trailing slash). Order limit: the lowest the form accepts (no order is sent from here) | Community documentation: the app shows "Approved - Pending" first and is usable only at "Ready For Use", up to a few days later; changing the app sends it back to pending. Whether Schwab sends an email is not stated on any page read: check the app's status in the portal |
-| 2 | Schwab: the terms shown when you register and create the app | Read what they say about (a) keeping the app key, secret and tokens on a server you rent, (b) using them from a machine other than the one you signed in on, (c) unattended access. The hand-over asks you to confirm before anything leaves the Mac | this program could not read them (the portal answers 403 to an automated browser) |
-| 3 | Webull: https://www.webull.com, your avatar, Developer Console, Access Credentials, API Keys, Apply for API Service | Needs an opened Webull brokerage account. Leave the optional IP segments empty | "The review is expected to take 1 to 2 business days at the earliest." How an individual is told is not stated: check the API Keys page. Then Register an API Application and generate the key: key and secret are shown once |
-| 4 | Webull FAQ sentence on storage | "Run your code on your own computer or your own server, and keep the credentials there." Whether the rented runner is your own server is your reading; the hand-over shows the sentence and asks | - |
-| 5 | The Mac | `python scripts/broker_setup.py setup`: hidden prompts for each key and secret, Schwab's sign-in in your browser (the browser warns once about the local address's certificate: continue), the Webull App's approval within 5 minutes, a read-only check, then the hand-over question per broker | each broker ends as `LINKED`, or with the one next step |
-| 6 | Weekly, Schwab only | `python scripts/broker_setup.py connect schwab` | the nightly report says when it is due within 36 hours |
+| 1 | (Fly) | `fly auth login` when a command answers "this Mac is not signed in to Fly" | your browser; your Fly sign-in. Needed for anything that reaches the runner (hand-over, its state, a deploy) |
+| 2 | Schwab | In the developer portal (https://developer.schwab.com, Dashboard, Apps, your app): confirm the status reads Ready For Use and read the callback URL. Expected: `https://127.0.0.1:8182`. If it shows another address, do not edit it (an edit sends the app back to review): use step 3 with `--callback <that address>` | the app key and secret are on the same page |
+| 3 | Schwab | `python scripts/broker_setup.py connect schwab` | two hidden prompts (key, then secret); your browser opens Schwab's page: sign in, two-factor code, tick the account, approve; the browser warns once about the local address's certificate: continue; the terminal prints the read-only check |
+| 4 | Schwab | `python scripts/broker_setup.py handover schwab`, read the storage sentence, type `y` | `LINKED`: the runner holds the sign-in and checks it at 08:20 and 18:20 ET. Repeat step 3 every 7 days (the report says when it is due within 36 hours) |
+| 5 | Webull | At https://www.webull.com (signed in): avatar, Developer Console, Access Credentials, API Keys, Apply for API Service | needs an opened brokerage account with at least $100 net value; "1 to 2 business days at the earliest"; Webull emails the result and the status is on that page (its help page calls the same place Developer Tool, My Application) |
+| 6 | Webull | When approved, on the API Keys page: Register an API Application. Application Name: any. API Permissions: Market Data and Trading (the only choice; no read-only key exists). IP address segments: leave empty. Enable 2FA Verification: leave on. There is no callback field. Then Generate Key | Webull asks for an SMS code and your trading password; the key and secret are shown once |
+| 7 | Webull | `python scripts/broker_setup.py connect webull`, then in the Webull App: Menu, Messages, OpenAPI Notifications, the newest message, Check Now, Authorize, within 5 minutes | the terminal prints the read-only check; then `handover webull` and `y` (it shows Webull's sentence on where keys may be kept) |
+| 8 | Robinhood | `python scripts/broker_setup.py connect robinhood` | your browser opens Robinhood's sign-in; Robinhood asks you to open a dedicated MCP account and to accept its consent (quoted above). Accepting is your decision. After it, the terminal prints a read-only check made on this Mac. No runner link exists for Robinhood |
 
-Robinhood: no runner link is built (an unattended server program is not a documented client). The Mac check exists
-only if you accept Agentic Trading's terms; that decision is yours.
+Not needed for a connection, and not bought here: Webull's OpenAPI quote subscription. Without it Webull's account
+reads work and its quote check reports "unavailable".
 
 ## What a connection proves, and what it does not
 
@@ -109,13 +111,18 @@ the connection package.
 
 ## Limits to know
 
+- 2026-12-12: a command that cannot reach the runner says why and what clears it ("this Mac is not signed in to Fly": `fly auth login`; "no tunnel to the runner": `fly agent restart`). In both cases nothing was sent, and a hand-over that meets one leaves the Mac's sign-in usable as before.
+- 2026-12-12: whether Schwab's redirect returns the sign-in's `state` is confirmed only at the first real sign-in. If it does not, the listener refuses the redirect, the wait ends about 10 seconds later, and the command asks for the redirected address at a hidden prompt (the code in it is short-lived: paste it right away).
+
 - The sign-in itself always happens on the Mac (a browser, the broker's page or app). A broker key reaches the cloud
   runner only through `handover`, on your typed `y`, per broker.
-- Robinhood: whether a self-written program is an intended client of the agent endpoint is not documented. If
-  Robinhood refuses the registration or the sign-in, the command says so and stores nothing. A read-only connector
+- Robinhood: a program on your own Mac is a "localhost platform", which its support page lists as supported; an
+  unattended server program is not listed (its page says to contact support for another platform; that sentence was
+  read by a research pass on 2026-12-12 and not re-read here). If Robinhood refuses the registration or the sign-in,
+  the command says so and stores nothing. A read-only connector
   through a third-party aggregator exists (free for personal use today); it is not adopted here, because it puts a
   third party between you and the broker and that choice is yours.
-- Robinhood's grant covers whatever Agentic Trading allows on your account, not only reading. The limit is in our code (the request guard), not at the broker. `disconnect robinhood` forgets our copy of the sign-in; to end the grant itself, also remove the connected app in Robinhood's own settings, or switch Agentic Trading off.
+- Robinhood's grant covers whatever the MCP account allows (reading every account; trading in the MCP account, with trade approvals off by default), not only reading. The limit is in our code (the request guard), not at the broker. `disconnect robinhood` forgets our copy of the sign-in; to end the grant itself, also remove the connected app in Robinhood's own settings, or switch Agentic Trading off.
 - Text that comes back from a broker is treated as untrusted: it is cut to plain printable characters before it is shown or stored, and a capability record that looks like it holds a credential or an account number is refused, not written.
 - Order submission stays in the separate, disabled pilot code. Enabling any order path is its own authorization.
 - Exposure controls of a broker-connected book follow actual orders, fills and reconciled positions (owner 2026-12-07). The paper
