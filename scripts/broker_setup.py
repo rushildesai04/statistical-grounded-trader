@@ -4,6 +4,7 @@
     python scripts/broker_setup.py setup                   # ONE guided pass over all three: does what can be done now
     python scripts/broker_setup.py preflight               # what can be checked before any key exists (no credential)
     python scripts/broker_setup.py connect schwab          # sign in (your browser opens the broker's own page)
+    python scripts/broker_setup.py connect schwab --callback https://...   # only when the app's registered callback differs
     python scripts/broker_setup.py connect webull          # store the app key, approve the token in the Webull App
     python scripts/broker_setup.py connect webull --sandbox
     python scripts/broker_setup.py connect robinhood
@@ -27,8 +28,9 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import webbrowser
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sgt.brokers import link_state
 from sgt.brokers.connect import core, robinhood, runner, schwab, webull
@@ -56,6 +58,20 @@ UNRESOLVED = "hand-over unresolved"      # a hand-over was sent and no answer ca
 # The runner's answers that say it kept nothing of what was sent (or that nothing was sent at all)
 KEPT_NOTHING = ("NOT linked", "nothing was stored", "nothing changed", "nothing was read or written", "nothing was sent")
 FLY_APP = "sgt-runner"
+# 2026-12-12: the fly command's own failures, which happen on this Mac BEFORE any session to the runner exists. They
+# used to come back as "the runner gave no answer this command understands (is it deployed with the link job?)", which
+# sent the reader to the wrong place, and a hand-over that met one was left "unresolved" although nothing had left the
+# Mac. Each is said as what it is, with the one command that clears it. fly's own text is never shown (it can carry an
+# account address).
+NOT_REACHED = "broker link: this Mac "
+FLY_FAILURES = (
+    (("session has expired", "auth login", "not logged in", "no access token"),
+     NOT_REACHED + "is not signed in to Fly, so the runner was not reached; nothing was sent. Run: fly auth login   "
+     "(your browser; your Fly sign-in), then repeat this command"),
+    (("tunnel unavailable",),
+     NOT_REACHED + "has no tunnel to the runner right now, so the runner was not reached; nothing was sent. Run: "
+     "fly agent restart   then repeat this command"),
+)
 
 
 def _handed(st: Status, store) -> Status:
@@ -96,8 +112,14 @@ def runner_call(args: list[str], stdin_text: str | None = None, timeout: float =
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 1, f"broker link: the runner did not answer ({type(exc).__name__}); nothing is known to have changed there"
     keep = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith(("broker link:", "{"))]
-    return (r.returncode, "\n".join(keep)) if keep else (r.returncode or 1, "broker link: the runner gave no answer this command "
-                                                         "understands (is it deployed with the link job?)")
+    if keep:
+        return r.returncode, "\n".join(keep)
+    said = f"{r.stdout or ''}\n{getattr(r, 'stderr', '') or ''}".lower()
+    for marks, answer in FLY_FAILURES:
+        if any(m in said for m in marks):
+            return r.returncode or 1, answer
+    return r.returncode or 1, ("broker link: the runner gave no answer this command understands (is it deployed with "
+                               "the link job?)")
 
 
 def show_runner(say, call=runner_call, now: datetime | None = None) -> dict:
@@ -159,6 +181,12 @@ def handover(broker: str, store, now, *, say, confirm, call=runner_call) -> bool
                 f"read check did not complete. The copy here may be spent, so this Mac deleted it. The runner checks again "
                 f"at its next run; see it with: broker_setup.py runner. If it stays unverified: connect {broker} again.")
         return linked
+    if out.startswith(NOT_REACHED):
+        # the fly command failed on this Mac before a session existed: the sign-in never left it
+        store.delete(pending)
+        say(f"  NOT handed over: the runner was never reached, so nothing left this Mac and it keeps its {broker} "
+            f"sign-in, usable as before. Clear the cause above, then: broker_setup.py handover {broker}")
+        return False
     if any(w in out for w in KEPT_NOTHING):
         store.delete(pending)
         say(f"  NOT handed over. This Mac keeps its {broker} sign-in. The runner answered that it kept no copy of what "
@@ -181,6 +209,13 @@ def show(st: Status, say) -> None:
         say(f"    (as last verified {str(caps['verified_at'])[:16].replace('T', ' ')} UTC; run verify to ask again)")
     if st.next_action:
         say(f"  NEXT: {st.next_action}")
+
+
+def _after(now: datetime, began: float) -> datetime:
+    """``now`` moved on by the time that passed since ``began`` (a monotonic reading taken when ``now`` was). A
+    sign-in can take minutes; the check that follows measures a quote's age, and against the command's starting
+    time a quote made during the sign-in would read as 0 seconds old (2026-12-12)."""
+    return now + timedelta(seconds=max(0.0, time.monotonic() - began))
 
 
 def do_verify(broker: str, store, now, sandbox: bool, token: str | None = None) -> Status:
@@ -241,7 +276,9 @@ def checklist(store, now, sandbox: bool, say) -> int:
 OFFICIAL = {"schwab": ("https://developer.schwab.com", "Schwab's developer portal (create the app; callback exactly "
                        + schwab.DEFAULT_CALLBACK + ")"),
             "webull": ("https://developer.webull.com", "Webull's developer site (apply for API service, generate the key)"),
-            "robinhood": ("https://robinhood.com", "Robinhood (switch on Agentic Trading in your account, if you accept its terms)")}
+            "robinhood": ("https://robinhood.com/us/en/support/articles/agentic-trading-overview/",
+                          "Robinhood's own page on connecting an external agent (the dedicated MCP account and its "
+                          "consent are yours to accept or decline)")}
 WHERE = ("Where this lives: a key or sign-in typed here goes to THIS Mac's keychain. A connection made here is a local "
          "read-only link, not an unattended integration, until it is handed to the cloud runner (handover <broker>): "
          "the runner then holds and renews it, read-only, and this Mac forgets its copy. No book reads a broker. "
@@ -256,6 +293,7 @@ def guided(store, now, sandbox: bool, *, ask, say, open_browser, confirm, call=N
     move forward now is offered, and done only on a typed "y": nothing is opened, asked or stored otherwise. One
     that waits on the broker (an approval) is left with its next step. A broker that fails never stops the others."""
     say("Guided setup: Schwab, then Webull, then Robinhood. Connectivity only; no order can be sent from here.")
+    began = time.monotonic()
     for b in BROKERS:
         st = {s.broker: s for s in statuses(store, now, sandbox)}[b]
         say(f"\n--- {b.upper()}: {st.stage}" + (f" ({st.detail})" if st.detail else ""))
@@ -289,7 +327,7 @@ def guided(store, now, sandbox: bool, *, ask, say, open_browser, confirm, call=N
                     say(f"  left as it is. NEXT: {st.next_action}")
                 continue
             ok, token = do_connect(b, store, now, sandbox, ask=ask, say=say, open_browser=open_browser)
-            got = do_verify(b, store, now, sandbox, token) if ok else {s.broker: s for s in statuses(store, now, sandbox)}[b]
+            got = do_verify(b, store, _after(now, began), sandbox, token) if ok else {s.broker: s for s in statuses(store, now, sandbox)}[b]
             show(got, say)
             if ok and got.stage == core.CONNECTED and "checked" not in (got.capabilities or {}) and not sandbox and call is not None:
                 handover(b, store, now, say=say, confirm=confirm, call=call)
@@ -336,6 +374,8 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     ap.add_argument("--forget-app", action="store_true", help="disconnect: also delete the app's key and secret")
     ap.add_argument("--runner", action="store_true", help="disconnect: delete the cloud runner's copy of the link")
     ap.add_argument("--no-open", action="store_true", help="setup: do not open the brokers' pages in the browser")
+    ap.add_argument("--callback", help="connect schwab: the callback URL registered on your Schwab app, when it is "
+                                       f"not {schwab.DEFAULT_CALLBACK} (changing it in the portal sends the app back to review)")
     a = ap.parse_args(argv)
     store = store or KeychainSecrets()
     out = say or print
@@ -344,10 +384,19 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     say = lambda text: out("\n".join(core.printable(line, 600) for line in scrub(str(text), store).split("\n")))  # noqa: E731
     ask = ask or getpass.getpass
     open_browser = open_browser or webbrowser.open
-    now = datetime.now(timezone.utc)
+    now, began = datetime.now(timezone.utc), time.monotonic()
     if a.action in ("connect", "disconnect", "handover") and a.broker == "all":
         say(f"Name one broker: {', '.join(BROKERS)}.")
         return 2
+    if a.callback is not None:
+        if a.action != "connect" or a.broker != "schwab":
+            say("--callback belongs to: broker_setup.py connect schwab --callback <the app's registered callback URL>")
+            return 2
+        try:
+            store.put("schwab_callback_url", schwab.registered_callback(a.callback))
+        except ValueError as exc:
+            say(f"Callback not stored: {exc}.")
+            return 2
     if a.action == "preflight":
         return preflight(say)
     if a.action == "setup":
@@ -399,7 +448,7 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
         show({"schwab": schwab.status(store, now), "webull": webull.status(store, now, a.sandbox),
               "robinhood": robinhood.status(store, now)}[a.broker], say)
         return 1
-    st = do_verify(a.broker, store, now, a.sandbox, token)
+    st = do_verify(a.broker, store, _after(now, began), a.sandbox, token)
     show(st, say)
     if st.stage == core.CONNECTED and store.get(runner.MARK.format(a.broker)) and not a.sandbox and call is not None:
         say(f"\nThis broker's link lives on the cloud runner (handed over {str(store.get(runner.MARK.format(a.broker)))[:10]}): "

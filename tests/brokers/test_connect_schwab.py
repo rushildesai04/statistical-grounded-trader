@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
@@ -141,6 +142,65 @@ def test_an_interrupted_sign_in_falls_back_to_the_hidden_paste_and_refuses_anoth
     assert not ok and "no authorization code" in " ".join(said)
     assert schwab.code_from_pasted("https://127.0.0.1:8182/?code=GOOD&state=abc", "abc") == "GOOD"
     assert schwab.code_from_pasted("https://127.0.0.1:8182/?code=GOOD&session=x", "abc") == "GOOD"     # no state echoed
+
+
+def test_the_registered_callback_is_checked_and_stored_exactly_and_used_for_the_sign_in():
+    for good in ("https://127.0.0.1:8182", "https://127.0.0.1", "https://127.0.0.1:8182/callback", "https://example.org/cb/"):
+        assert schwab.registered_callback(f"  {good} ") == good                      # stored as registered: nothing normalised
+    for bad in ("", "http://127.0.0.1:8182", "127.0.0.1:8182", "https://", "https://a b.example", "https://x.example/#f",
+                "https://x.example/?code=1", "https://user:pw@x.example", "https://x.example:port", "https://x.example/" + "a" * 200):
+        with pytest.raises(ValueError) as e:
+            schwab.registered_callback(bad)
+        assert bad.strip() == "" or bad not in str(e.value)                          # the value is never repeated
+    store, server = MemorySecrets({**APP, "schwab_callback_url": "https://127.0.0.1:9443/cb"}), Schwab()
+    seen = {}
+
+    def wait(redirect, state, on_ready=None):
+        seen["redirect"] = redirect
+        on_ready()
+        return cb.Result("CODE123", "received")
+    ok, said, opened, _p = run_connect(store, server, wait=wait)
+    assert ok and seen["redirect"] == "https://127.0.0.1:9443/cb" and "redirect_uri=https%3A%2F%2F127.0.0.1%3A9443%2Fcb" in opened[0]
+    assert "Callback address in use: https://127.0.0.1:9443/cb" in " ".join(said)
+    # an address this machine cannot receive (no port) goes straight to the hidden paste
+    store = MemorySecrets({**APP, "schwab_callback_url": "https://127.0.0.1"})
+    ok, said, opened, prompts = run_connect(store, Schwab(), typed=["not an address"])
+    assert not ok and "Fallback" in " ".join(said) and "short-lived" in " ".join(said)
+
+
+def test_a_redirect_without_the_state_ends_the_wait_at_once_and_is_still_refused():
+    port = cb.free_port()
+    out = {}
+    ready = threading.Event()
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"http://127.0.0.1:{port}/", "STATE", timeout_s=30,
+                                                                         on_ready=ready.set, tls=False, stateless_grace_s=1.0)))
+    t.start()
+    assert ready.wait(5)
+    began = time.monotonic()
+    assert get(f"http://127.0.0.1:{port}/?code=ABC&session=x")[0] == 400
+    t.join(15)
+    r = out["r"]
+    assert r.code is None and r.reason == cb.NO_STATE and r.refused == 1 and time.monotonic() - began < 10
+    # a valid redirect that follows the stateless one inside the grace is still taken
+    port = cb.free_port()
+    ready.clear()
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"http://127.0.0.1:{port}/", "STATE", timeout_s=30,
+                                                                         on_ready=ready.set, tls=False, stateless_grace_s=5.0)))
+    t.start()
+    assert ready.wait(5)
+    assert get(f"http://127.0.0.1:{port}/?code=ABC")[0] == 400 and get(f"http://127.0.0.1:{port}/?code=REAL&state=STATE")[0] == 200
+    t.join(15)
+    assert out["r"].code == "REAL" and out["r"].reason == "received"
+    # a request with another sign-in's state, or with nothing, still does not end the wait
+    port = cb.free_port()
+    ready.clear()
+    t = threading.Thread(target=lambda: out.update(r=cb.wait_for_code(f"http://127.0.0.1:{port}/", "STATE", timeout_s=3,
+                                                                         on_ready=ready.set, tls=False)))
+    t.start()
+    assert ready.wait(5)
+    assert get(f"http://127.0.0.1:{port}/?code=ABC&state=other")[0] == 400 and get(f"http://127.0.0.1:{port}/")[0] == 400
+    t.join(10)
+    assert out["r"].code is None and out["r"].reason.startswith("no sign-in arrived") and out["r"].refused == 2
 
 
 def test_a_bad_app_credential_is_refused_at_the_prompt_and_never_echoed():

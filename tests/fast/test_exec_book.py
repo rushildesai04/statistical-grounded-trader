@@ -208,6 +208,64 @@ def test_the_diagnostic_average_appears_only_when_the_review_itself_is_read(tmp_
     assert eb.mismatch("short", p, {3}) == {"ids": [3], "n": 24, "mean": None}
 
 
+# ---- the registered early look, exactly (owner 2026-12-12) ----
+def test_the_early_look_reads_the_first_25_shorts_made_once_and_nothing_else(tmp_path):
+    p = tmp_path / "ledger.jsonl"
+    first = [-0.051] * 25                                                  # average just under the -5% line
+    for n_more, later in ((0, []), (1, [0.90]), (20, [0.90] * 20), (24, [-0.90] * 24)):
+        write(p, many("short", first + later))
+        v = eb.review("short", p)
+        assert v["state"] == "EARLY LOOK MET: pause for a decision (owner)" and v["n"] == 25 + n_more
+    for later in ([], [-0.90] * 24):                                       # exactly -5% is not under it, whatever follows
+        write(p, many("short", [-0.05] * 25 + later))
+        assert eb.review("short", p)["state"] == "collecting"
+    write(p, many("short", [-0.90] * 24))                                  # never before the 25th trade, however bad
+    assert eb.review("short", p)["state"] == "collecting"
+    write(p, many("short", [-0.90] * 21))                                  # where the short review stands today: 21
+    assert eb.review("short", p) == {"state": "collecting", "n": 21, "mean": pytest.approx(-0.90), "lower": None, "sessions": 7}
+    write(p, many("short", [0.30] * 49))                                   # the early look can never keep a book
+    assert eb.review("short", p)["state"] == "collecting"
+
+
+def test_trades_are_read_in_the_order_they_were_made_when_row_numbers_reach_1000(tmp_path):
+    p = tmp_path / "ledger.jsonl"
+    day = "2026-12-15"
+    # 24 earlier shorts at -5.2%, then one session with rows 998, 999, 1000, 1001: by their text, 1000 and 1001 come
+    # before 998, and the 25th trade would be row 1000 (+90%) in place of row 998 (-5.2%)
+    rows = many("short", [-0.052] * 24, start=900) + [row("short", 998, -0.052, session=day),
+                                                       row("short", 999, -0.052, session=day),
+                                                       row("short", 1000, 0.90, session=day),
+                                                       row("short", 1001, 0.90, session=day)]
+    write(p, rows)
+    assert [i for _, i, _ in eb._sample("short", p)][-4:] == [998, 999, 1000, 1001]
+    assert eb.review("short", p)["state"].startswith("EARLY LOOK MET")     # the first 25 made: all at -5.2%
+    write(p, list(reversed(rows)))                                         # the file's own order does not matter
+    assert [i for _, i, _ in eb._sample("short", p)][-4:] == [998, 999, 1000, 1001]
+    # every id of one width orders exactly as before (no recorded order changes)
+    ids = [480, 502, 617, 898, 907, 909, 911, 936]
+    assert sorted(ids, key=eb._made) == sorted(ids, key=str)
+    assert sorted(["b7", 12, "9", "a1"], key=eb._made) == ["9", 12, "a1", "b7"]
+
+
+def test_the_review_reads_a_file_and_touches_no_size_flag_or_book(tmp_path):
+    """No automatic sizing restoration: the review is a pure reading of the ledger. It imports nothing that sizes a
+    trade and nothing in the sizing path reads it; full size returns only on the owner's word (``live_monitor``)."""
+    import ast
+    from pathlib import Path
+
+    root = Path(eb.__file__).resolve().parents[3]
+    tree = ast.parse(Path(eb.__file__).read_text())
+    mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module} | \
+           {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert not {m for m in mods if "live_monitor" in m or "ops.store" in m or m.endswith("fade") or "brokers" in m}
+    src = Path(eb.__file__).read_text()
+    assert "set_flag" not in src and "SCALE_FLAG" not in src
+    for rel in ("src/sgt/learning/live_monitor.py", "src/sgt/fast/fade.py", "scripts/fade_live.py"):
+        assert "exec_book" not in (root / rel).read_text()                 # nothing that sizes a trade reads the review
+    from sgt.learning import live_monitor as lm
+    assert "full size returns only on the owner's explicit word" in lm.RESTORE
+
+
 # ---- reconciliation of an import (audit 2026-11-22) ----
 def test_reconcile_names_what_is_missing_extra_unpriced_and_superseded(tmp_path):
     p = tmp_path / "ledger.jsonl"

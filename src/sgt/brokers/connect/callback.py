@@ -21,6 +21,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +31,7 @@ LOOPBACK = "127.0.0.1"
 OK_PAGE = b"Received. You can close this tab and return to the terminal."
 DUP_PAGE = b"Already received. You can close this tab."
 NO_PAGE = b"Refused: this is not the sign-in this setup is waiting for. Return to the terminal."
+NO_STATE = "the redirect carried a code but not this sign-in's state, so it was refused"
 
 
 @dataclass
@@ -70,7 +72,7 @@ def make_cert(folder: Path) -> tuple[Path, Path]:
 
 
 def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on_ready=None, tls: bool | None = None,
-                  require_state: bool = True) -> Result:
+                  require_state: bool = True, stateless_grace_s: float = 10.0) -> Result:
     """Listen for the redirect and return its authorization code. ``on_ready()`` is called once the listener is
     bound (open the browser there). TLS follows the address's scheme (https: a certificate made for this run; http:
     none), unless ``tls`` says otherwise (tests). Never raises for a bad request."""
@@ -82,6 +84,7 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
     path = urlparse(redirect_uri).path or "/"
     got = Result(None, f"no sign-in arrived within {int(timeout_s)} s")
     done = threading.Event()
+    stateless: list[float | None] = [None]              # when a redirect with a code and no state at all first arrived
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10                                    # an idle connection is dropped; it cannot hold the listener
@@ -109,6 +112,8 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
                 wrong_state = True
             if wrong_state or not (code or err):        # nothing is believed, not even an error, without our state
                 got.refused += 1
+                if code and back is None and require_state and stateless[0] is None:
+                    stateless[0] = time.monotonic()     # see the wait below: refused, and the wait is cut short
                 return self._say(400, NO_PAGE)
             if err:
                 got.reason = "the broker reported: " + re.sub(r"[^a-zA-Z0-9_ .-]", "?", str(err))[:60]
@@ -148,7 +153,15 @@ def wait_for_code(redirect_uri: str, state: str, *, timeout_s: float = 300.0, on
             thread.start()
             if on_ready is not None:
                 on_ready()
-            done.wait(timeout_s)
+            # 2026-12-12: a redirect that brings a code and no state is most likely the broker's own answer in a form
+            # this listener cannot tie to the sign-in. It stays refused, and a valid redirect arriving after it is
+            # still taken; but when none follows within ``stateless_grace_s`` the wait ends there (it used to run its
+            # full five minutes) so the caller can say why and offer its fallback.
+            deadline = time.monotonic() + timeout_s
+            while not done.wait(0.2) and time.monotonic() < deadline:
+                if stateless[0] is not None and time.monotonic() - stateless[0] >= stateless_grace_s:
+                    got.reason = NO_STATE
+                    break
             if got.code is not None:                    # a moment for a reload or a double redirect to be answered
                 stop.wait(1.0)
             stop.set()
