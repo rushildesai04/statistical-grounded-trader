@@ -418,6 +418,31 @@ def test_broker_text_is_made_printable_and_the_capability_record_refuses_secrets
         core.clean_secret("", "x")
 
 
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", None])
+def test_a_compressed_answer_is_read_not_reported_as_no_answer(encoding):
+    import gzip
+    import zlib
+
+    body = json.dumps({"access_token": ACCESS, "refresh_token": REFRESH, "expires_in": 1800}).encode()
+    wire = {"gzip": gzip.compress, "deflate": zlib.compress, None: lambda b: b}[encoding](body)
+
+    def server(request):
+        h = {"Content-Type": "application/json", **({"Content-Encoding": encoding} if encoding else {})}
+        return httpx.Response(200, headers=h, content=wire)
+    http = http_for(server)
+    assert http.post_token(schwab.TOKEN_PATH, headers={"Authorization": "Basic x"}, data={"grant_type": "authorization_code"}) == \
+        (200, {"access_token": ACCESS, "refresh_token": REFRESH, "expires_in": 1800})
+    assert http.get("/trader/v1/accounts/accountNumbers", headers={})[0] == 200
+    # the whole sign-in against a server that compresses its token answer, as a real one does
+    store = MemorySecrets(APP)
+    ok, said, _o, _p = run_connect(store, server, redirect_with=lambda state: cb.Result("CODE123", "received"))
+    assert ok and store.get("schwab_refresh_token") == REFRESH and "did not answer" not in " ".join(said)
+    # a compressed answer past the size limit is still dropped while it is read
+    big = gzip.compress(b"0" * (core.MAX_BYTES + 10))
+    http = http_for(lambda request: httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=big))
+    assert http.get("/x", headers={})[0] == 413
+
+
 def test_the_http_helper_refuses_a_path_that_could_name_another_host_and_drops_an_oversized_answer():
     sent = []
 

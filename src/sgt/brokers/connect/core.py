@@ -118,7 +118,13 @@ def bounded(http: httpx.Client, method: str, url: str, **kw) -> tuple[int, httpx
                 raw += chunk
                 if len(raw) > MAX_BYTES:
                     return 413, None
-            return r.status_code, httpx.Response(r.status_code, headers=r.headers, content=bytes(raw))
+            # 2026-12-12 (the first real Schwab sign-in): the bytes read above are already decoded, so the answer is
+            # rebuilt WITHOUT the headers that describe the wire form. With "Content-Encoding: gzip" left in, httpx
+            # tried to decompress plain bytes, raised, and a compressed answer (a token, an account list) came back
+            # from here as "no answer" although the broker had answered.
+            headers = [(k, v) for k, v in r.headers.multi_items()
+                       if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+            return r.status_code, httpx.Response(r.status_code, headers=headers, content=bytes(raw))
     except httpx.HTTPError:
         return 0, None
 
