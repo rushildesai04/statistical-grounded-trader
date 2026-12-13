@@ -683,7 +683,7 @@ def test_the_mac_notes_a_hand_over_before_it_sends_and_an_unanswered_one_is_unre
     assert st.stage == bs.UNRESOLVED and "handover schwab" in st.next_action
     # the copy that may be spent is not used from the Mac: verify leaves it alone and says why
     out.clear()
-    assert bs.main(["verify", "schwab"], store=store, say=out.append) == 1
+    assert bs.main(["verify", "schwab"], store=store, say=out.append, now=NOW) == 1
     assert bs.UNRESOLVED in "\n".join(out) and store.get("schwab_refresh_token") == REFRESH
 
     def already(args, stdin=None):                                          # the repeat: the runner had it all along

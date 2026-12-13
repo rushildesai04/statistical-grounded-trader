@@ -19,7 +19,14 @@ Token requests (from Webull's own SDK 3.1.2, read not run): ``POST /auth/tokens/
 (Unix milliseconds). Both names are accepted.
 
 Stored: ``webull_app_key``, ``webull_app_secret``, ``webull_access_token``, ``webull_token_expires`` (production);
-``webull_sandbox_app_key``, ``webull_sandbox_app_secret`` (the simulated environment; no token).
+``webull_sandbox_app_key``, ``webull_sandbox_app_secret`` (the simulated environment), and
+``webull_sandbox_access_token`` only when the sandbox itself refused a call made without one.
+
+2026-12-13 (Webull's token page, read that day): "Tokens created in the test environment are valid by default - no
+2FA verification is needed", and its application page: "The sandbox form does not include 2FA verification". The
+pages do not say whether a sandbox call WITHOUT a token is accepted, so the check asks without one first; refused,
+it creates a sandbox token once (same two token endpoints, sandbox host, sandbox keys), keeps it only if Webull
+marks it NORMAL, and asks again. A second refusal is reported with Webull's own reason.
 """
 from __future__ import annotations
 
@@ -63,6 +70,7 @@ APP_STEPS = ("At www.webull.com (signed in): your avatar -> Developer Console ->
              "minutes (Menu -> Messages -> OpenAPI Notifications -> Check Now -> Authorize)")
 SANDBOX_STEPS = ("In the Developer Console switch to paperTrade -> Apply for OpenAPI for PaperTrade (approved in a "
                  "few minutes), generate its key. Then run: broker_setup.py connect webull --sandbox")
+SANDBOX_TOKEN = "webull_sandbox_access_token"
 Factory = Callable[..., WebullClient]
 
 
@@ -75,7 +83,7 @@ def _client(store: Secrets, sandbox: bool, factory: Factory | None, token: str |
     key, secret = (store.get(n) for n in _names(sandbox))
     # orders="none": place, replace and cancel are refused inside the client, on either host
     return (factory or WebullClient)(app_key=key, app_secret=secret, sandbox=sandbox, orders="none",
-                                     access_token=None if sandbox else (token or store.get("webull_access_token")))
+                                     access_token=token or store.get(SANDBOX_TOKEN if sandbox else "webull_access_token"))
 
 
 def status(store: Secrets, now: datetime | None = None, sandbox: bool = False) -> Status:
@@ -85,7 +93,7 @@ def status(store: Secrets, now: datetime | None = None, sandbox: bool = False) -
         part = "one of the two app credentials is stored, the other is not" if any(have) else "no app key is stored"
         return Status(NAME, NEEDS_APP, ENV[sandbox], part, SANDBOX_STEPS if sandbox else APP_STEPS)
     if sandbox:
-        return Status(NAME, CONNECTED, ENV[True], "sandbox keys are stored (the sandbox needs no token)", "")
+        return Status(NAME, CONNECTED, ENV[True], "sandbox keys are stored (the sandbox asks for no approval in the Webull App)", "")
     if not store.get("webull_access_token"):
         return Status(NAME, NEEDS_LOGIN, ENV[False], "the app key is stored; no token has been approved",
                       "Run: broker_setup.py connect webull   (then approve the request in the Webull App within 5 minutes)")
@@ -167,6 +175,19 @@ def connect(store: Secrets, *, ask: Callable[[str], str], say: Callable[[str], N
     return asyncio.run(go())
 
 
+async def _sandbox_token(c: WebullClient) -> str | None:
+    """One token request on the sandbox host. The token, only when Webull marks it NORMAL; None for anything else
+    (refused, unreachable, pending, unusable answer): the caller then reports the first refusal."""
+    if not c.sandbox:
+        raise PermissionError("the sandbox token is asked of the sandbox host only")
+    try:
+        tok = await _token_call(c, P_CREATE, body={})
+    except BrokerError:
+        return None
+    ok = isinstance(tok, dict) and isinstance(tok.get("token"), str) and tok["token"] and tok.get("status") == "NORMAL"
+    return tok["token"] if ok else None
+
+
 async def _token_call(c: WebullClient, path: str, body: dict) -> Any:
     """The client's own guard refuses only the order paths. This module is stricter: the token endpoints, nothing else."""
     if path not in TOKEN_CALLS:
@@ -196,11 +217,27 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
                                           "carries trading permission; Webull offers no read-only key)"}
         try:
             try:
-                accounts = await c.accounts()
-            except BrokerAuthError:
+                try:
+                    accounts = await c.accounts()
+                except BrokerAuthError:
+                    if not sandbox:
+                        raise
+                    token = await _sandbox_token(c)          # None: the sandbox gave no usable token; the refusal stands
+                    if token is None:
+                        raise
+                    store.put(SANDBOX_TOKEN, token)
+                    await c.close()
+                    c = _client(store, True, factory, token=token)
+                    accounts = await c.accounts()
+                    caps["token"] = "the sandbox asked for a token: one was created (no approval needed there) and stored"
+            except BrokerAuthError as exc:
+                why = printable(str(exc).partition("refused)")[2].lstrip(": "), 120)
                 return Status(NAME, REFUSED if store.get("webull_access_token") or sandbox else NEEDS_LOGIN, ENV[sandbox],
-                              "Webull refused the key, the signature or the token (HTTP 401/403)",
-                              f"Run: broker_setup.py connect webull{' --sandbox' if sandbox else ''}", st.expires_at)
+                              "Webull refused the key, the signature or the token (HTTP 401/403)"
+                              + (f"; Webull says: {why}" if why else ""),
+                              ("Check that the key pasted is the paperTrade one (production keys do not work in the "
+                               "sandbox). To paste again: broker_setup.py disconnect webull --sandbox, then connect "
+                               "webull --sandbox") if sandbox else "Run: broker_setup.py connect webull", st.expires_at)
             except BrokerUnavailableError as exc:
                 return Status(NAME, st.stage, ENV[sandbox], f"could not be verified now: {printable(str(exc)[-40:])}",
                               "Try again later: broker_setup.py verify webull", st.expires_at, {"checked": NOT_VERIFIED})
@@ -224,7 +261,7 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
                     caps[name] = NOT_VERIFIED + " (rate limit or outage)"
             caps["options data"] = NOT_VERIFIED + ": needs the OPRA non-display subscription; not asked by this check"
             caps["shortable / locate"] = f"{UNAVAILABLE}: no short-availability or locate call is documented for this API"
-            caps["sign-in"] = ("none needed in the sandbox" if sandbox else
+            caps["sign-in"] = ("no approval in the Webull App is needed in the sandbox" if sandbox else
                                "the token stays valid while an API call is made at least every 15 days; a new one needs "
                                "the owner's approval in the Webull App")
             return Status(NAME, CONNECTED, ENV[sandbox], st.detail, "", st.expires_at, caps)
@@ -240,7 +277,7 @@ async def _both(c: WebullClient, acct: str) -> bool:
 
 
 def disconnect(store: Secrets, forget_app: bool = False, sandbox: bool = False) -> str:
-    names = () if sandbox else ("webull_access_token", "webull_token_expires")
+    names = (SANDBOX_TOKEN,) if sandbox else ("webull_access_token", "webull_token_expires")
     for n in names + (_names(sandbox) if forget_app or sandbox else ()):
         store.delete(n)
     return (f"Webull{' sandbox' if sandbox else ''}: removed from this machine" + (" with the app key and secret" if forget_app or sandbox else " (the token)")

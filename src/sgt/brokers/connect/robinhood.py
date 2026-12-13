@@ -59,6 +59,7 @@ from sgt.brokers.connect.core import (
     Secrets,
     Status,
     bounded,
+    printable,
     read_json,
 )
 
@@ -175,26 +176,46 @@ def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
-def connect(store: Secrets, wire: Wire, *, say: Callable[[str], None], open_browser: Callable[[str], Any],
-            wait=cb.wait_for_code, port: Callable[[], int] = cb.free_port, now: datetime | None = None) -> str | None:
-    """Register (once), sign in in the browser, exchange the code. Returns the access token for the verification
-    that follows (kept in memory only), or None. The refresh token, when Robinhood issues one, goes to the keychain."""
+def _why(body: Any) -> str:
+    """Robinhood's own short reason for a refusal (the standard ``error`` / ``error_description`` fields of a sign-in
+    answer): untrusted text, so printable characters only and bounded. "" when it gave none."""
+    if not isinstance(body, dict):
+        return ""
+    words = " - ".join(str(body[k]) for k in ("error", "error_description") if isinstance(body.get(k), str) and body[k])
+    return f"; Robinhood says: {printable(words, 120)}" if words else ""
+
+
+def register(store: Secrets, wire: Wire, *, say: Callable[[str], None], port: Callable[[], int] = cb.free_port) -> str | None:
+    """The part of the sign-in that needs no account and no person: read the published metadata and register this
+    program as a public client (no secret exists). Done once; the client id and the callback address it was
+    registered with are kept (neither is a secret). The callback address, or None when Robinhood did not register it."""
     why = wire.discover()
     if why:
         say(why + ".")
         return None
     redirect = store.get("robinhood_redirect_uri")
-    if not store.get("robinhood_client_id") or not redirect:
-        redirect = f"http://127.0.0.1:{port()}/callback"
-        code, body, _h = wire.post(wire.endpoints["register"], body={
-            "client_name": CLIENT_NAME, "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"], "token_endpoint_auth_method": "none"})
-        if code not in (200, 201) or not isinstance(body, dict) or not isinstance(body.get("client_id"), str):
-            say(f"Robinhood did not register this client (HTTP {code}). Nothing was stored. The interface is in beta: "
-                f"it may not accept a client of this kind.")
-            return None
-        store.put("robinhood_client_id", body["client_id"])
-        store.put("robinhood_redirect_uri", redirect)
+    if store.get("robinhood_client_id") and redirect:
+        return redirect
+    redirect = f"http://127.0.0.1:{port()}/callback"
+    code, body, _h = wire.post(wire.endpoints["register"], body={
+        "client_name": CLIENT_NAME, "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"], "token_endpoint_auth_method": "none"})
+    if code not in (200, 201) or not isinstance(body, dict) or not isinstance(body.get("client_id"), str):
+        say(f"Robinhood did not register this client (HTTP {code}{_why(body)}). Nothing was stored. The interface is "
+            f"in beta: it may not accept a client of this kind.")
+        return None
+    store.put("robinhood_client_id", body["client_id"])
+    store.put("robinhood_redirect_uri", redirect)
+    return redirect
+
+
+def connect(store: Secrets, wire: Wire, *, say: Callable[[str], None], open_browser: Callable[[str], Any],
+            wait=cb.wait_for_code, port: Callable[[], int] = cb.free_port, now: datetime | None = None) -> str | None:
+    """Register (once), sign in in the browser, exchange the code. Returns the access token for the verification
+    that follows (kept in memory only), or None. The refresh token, when Robinhood issues one, goes to the keychain."""
+    redirect = register(store, wire, say=say, port=port)
+    if redirect is None:
+        return None
     verifier, state = pysecrets.token_urlsafe(64), pysecrets.token_urlsafe(24)
     url = wire.endpoints["authorize"] + "?" + urlencode({
         "response_type": "code", "client_id": store.get("robinhood_client_id"), "redirect_uri": redirect,
@@ -209,7 +230,7 @@ def connect(store: Secrets, wire: Wire, *, say: Callable[[str], None], open_brow
         "grant_type": "authorization_code", "code": got.code, "redirect_uri": redirect,
         "client_id": store.get("robinhood_client_id"), "code_verifier": verifier, "resource": RESOURCE})
     if code != 200 or not isinstance(body, dict) or not body.get("access_token"):
-        say(f"Robinhood did not complete the sign-in (HTTP {code}). Nothing was stored.")
+        say(f"Robinhood did not complete the sign-in (HTTP {code}{_why(body)}). Nothing was stored.")
         return None
     if body.get("refresh_token"):
         store.put("robinhood_refresh_token", str(body["refresh_token"]))
