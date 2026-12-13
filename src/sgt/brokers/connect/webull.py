@@ -20,6 +20,10 @@ Token requests (from Webull's own SDK 3.1.2, read not run): ``POST /auth/tokens/
 
 Stored: ``webull_app_key``, ``webull_app_secret``, ``webull_access_token``, ``webull_token_expires`` (production);
 ``webull_sandbox_app_key``, ``webull_sandbox_app_secret`` (the simulated environment; no token).
+
+Observed 2026-12-13 with the owner's paperTrade key: the paper host served the account list (5 simulated accounts),
+balance, positions and a stock snapshot WITHOUT a token, signed HMAC-SHA256. Webull's pages ("The sandbox form does
+not include 2FA verification") did not say so outright; no sandbox token is created or stored here.
 """
 from __future__ import annotations
 
@@ -197,10 +201,21 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
         try:
             try:
                 accounts = await c.accounts()
-            except BrokerAuthError:
+            except BrokerAuthError as exc:
+                why = printable(str(exc).partition("refused)")[2].lstrip(": "), 120)
                 return Status(NAME, REFUSED if store.get("webull_access_token") or sandbox else NEEDS_LOGIN, ENV[sandbox],
-                              "Webull refused the key, the signature or the token (HTTP 401/403)",
-                              f"Run: broker_setup.py connect webull{' --sandbox' if sandbox else ''}", st.expires_at)
+                              "Webull refused the key, the signature or the token (HTTP 401/403)"
+                              + (f"; Webull says: {why}" if why else ""),
+                              ("Check that the key pasted is the paperTrade one (production keys do not work in the "
+                               "sandbox). To paste again: broker_setup.py disconnect webull --sandbox, then connect "
+                               "webull --sandbox") if sandbox else "Run: broker_setup.py connect webull", st.expires_at)
+            except BrokerRejectedError as exc:
+                # 2026-12-13: an answer that is neither served nor an authorization refusal (Webull's 417 "business
+                # logic error" and the like) is reported with its reason, never as a traceback and never as connected
+                return Status(NAME, REFUSED, ENV[sandbox],
+                              f"Webull did not serve the account list: {printable(str(exc).partition(': ')[2], 160)}",
+                              f"Run again later: broker_setup.py verify webull{' --sandbox' if sandbox else ''}   (if it "
+                              "repeats, the reason above is Webull's own)", st.expires_at)
             except BrokerUnavailableError as exc:
                 return Status(NAME, st.stage, ENV[sandbox], f"could not be verified now: {printable(str(exc)[-40:])}",
                               "Try again later: broker_setup.py verify webull", st.expires_at, {"checked": NOT_VERIFIED})

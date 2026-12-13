@@ -370,9 +370,11 @@ def preflight(say) -> int:
 
 
 def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_browser=None, confirm=None,
-         call=None) -> int:
+         call=None, now: datetime | None = None) -> int:
     """``call`` reaches the cloud runner (``runner_call`` when run as the command). None = this invocation has no way
-    to the runner: nothing is sent there and nothing is asked of it (tests, and anything that imports this)."""
+    to the runner: nothing is sent there and nothing is asked of it (tests, and anything that imports this).
+    ``now``: the command reads the clock; a test gives its own (2026-12-13: a test with a dated sign-in began to
+    fail the day that sign-in's seven days ran out)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", nargs="?", default="status",
                     choices=("status", "setup", "preflight", "connect", "verify", "disconnect", "handover", "runner"))
@@ -391,7 +393,7 @@ def main(argv: list[str] | None = None, *, store=None, say=None, ask=None, open_
     say = lambda text: out("\n".join(core.printable(line, 600) for line in scrub(str(text), store).split("\n")))  # noqa: E731
     ask = ask or getpass.getpass
     open_browser = open_browser or webbrowser.open
-    now, began = datetime.now(timezone.utc), time.monotonic()
+    now, began = now or datetime.now(timezone.utc), time.monotonic()
     if a.action in ("connect", "disconnect", "handover") and a.broker == "all":
         say(f"Name one broker: {', '.join(BROKERS)}.")
         return 2

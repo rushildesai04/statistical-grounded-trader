@@ -26,14 +26,14 @@ TOKEN = "T" * 48
 class Webull:
     """Webull's side: which host was asked, with which key, and a script for the token's status."""
 
-    def __init__(self, statuses=("PENDING", "NORMAL"), auth=200, snapshot=200, reads=200):
-        self.statuses, self.auth, self.snap, self.reads, self.seen = list(statuses), auth, snapshot, reads, []
+    def __init__(self, statuses=("PENDING", "NORMAL"), auth=200, snapshot=200, reads=200, why=None):
+        self.statuses, self.auth, self.snap, self.reads, self.seen, self.why = list(statuses), auth, snapshot, reads, [], why or {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append((request.method, request.url.host, request.url.path, request.headers.get("x-app-key"),
                           request.headers.get("x-access-token")))
         if self.auth != 200:
-            return httpx.Response(self.auth, json={})
+            return httpx.Response(self.auth, json=self.why)
         path = request.url.path
         if path in (webull.P_CREATE, webull.P_CHECK):
             return httpx.Response(200, json={"token": TOKEN, "expires": 1797000000000, "status": self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]})
@@ -129,6 +129,27 @@ def test_webull_verify_is_read_only_names_what_is_missing_and_never_mixes_sandbo
     c = factory_for(Webull())(app_key="a", app_secret="b", sandbox=False, orders="none")
     with pytest.raises(Exception, match="switched off"):
         asyncio.run(c.call("POST", "/trading/orders/place", body={}))
+
+
+def test_a_webull_refusal_carries_webulls_own_reason_and_is_a_state_never_a_traceback():
+    # 2026-12-13: a 401 that says only "refused" cannot tell a production key pasted at the paper prompt from a bad
+    # signature. Webull's reason is shown (bounded, printable, the key replaced); no token is created in the sandbox
+    store = MemorySecrets(dict(SANDBOX_KEYS))
+    paper = Webull(auth=401, why={"error_code": "INVALID_APP_KEY", "message": "app key " + "PK" * 16})
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(paper))
+    assert st.stage == core.REFUSED and "Webull says: INVALID_APP_KEY: app key <hidden>" in st.detail and "PK" * 16 not in st.detail
+    assert "paperTrade" in st.next_action and "disconnect webull --sandbox" in st.next_action
+    assert [(m, p) for m, _h, p, _k, _t in paper.seen] == [("GET", "/trading/accounts/list")] and set(store.values) == set(SANDBOX_KEYS)
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(Webull(auth=403, why={"message": "bad\x1b[31m signature"})))
+    assert st.stage == core.REFUSED and "\x1b" not in st.detail and "signature" in st.detail
+    # an answer that is neither served nor an authorization refusal (Webull's 417): said with its reason, not raised
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(Webull(reads=417)))
+    assert st.stage == core.REFUSED and "did not serve the account list: HTTP 417" in st.detail and "verify webull --sandbox" in st.next_action
+    live = Webull(auth=401)
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(live))
+    assert st.stage == core.REFUSED and st.next_action == "Run: broker_setup.py connect webull" and len(live.seen) == 1
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(reads=417)))
+    assert st.stage == core.REFUSED and "HTTP 417" in st.detail
 
 
 def test_webull_disconnect_keeps_or_forgets_the_app_as_asked():
@@ -231,6 +252,22 @@ def test_robinhood_sign_in_that_cannot_complete_stores_no_sign_in_and_never_talk
     assert all("evil.example" not in u for _m, u, _b in server.seen)
     token, said, _o = sign_in(Robinhood(), MemorySecrets(), redirect_code=None)                          # interrupted
     assert token is None and "No sign-in was received" in " ".join(said)
+
+
+def test_robinhood_registration_needs_no_person_is_done_once_and_a_refusal_says_robinhoods_own_reason():
+    # 2026-12-13: the step before the owner's browser (metadata + public-client registration) stands alone
+    store, server, said = MemorySecrets(), Robinhood(), []
+    assert robinhood.register(store, wire_for(server), say=said.append, port=lambda: 54321) == "http://127.0.0.1:54321/callback"
+    assert store.values == {"robinhood_client_id": "client-abc", "robinhood_redirect_uri": "http://127.0.0.1:54321/callback"}
+    sent = json.loads([b for _m, u, b in server.seen if u == META["registration_endpoint"]][0])
+    assert sent["token_endpoint_auth_method"] == "none" and sent["redirect_uris"] == ["http://127.0.0.1:54321/callback"]
+    assert robinhood.register(store, wire_for(server), say=said.append, port=lambda: 1) == "http://127.0.0.1:54321/callback"
+    assert len([1 for _m, u, _b in server.seen if u == META["registration_endpoint"]]) == 1 and said == []
+    assert robinhood.status(store, NOW).stage == core.NEEDS_LOGIN                    # registered is not signed in
+    token, said, _o = sign_in(Robinhood(token=400), MemorySecrets())
+    assert token is None and "(HTTP 400; Robinhood says: invalid_grant)" in " ".join(said)
+    assert robinhood._why({"error": "bad\x1b[31m", "error_description": "x" * 500}).count("x") < 130
+    assert "\x1b" not in robinhood._why({"error": "bad\x1b[31m"}) and robinhood._why({"error": 7}) == "" and robinhood._why("text") == ""
 
 
 @pytest.mark.parametrize("sse", [False, True])

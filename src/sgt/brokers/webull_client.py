@@ -194,13 +194,24 @@ class WebullClient:
         if r.status_code == 429 or r.status_code >= 500:
             raise BrokerUnavailableError(f"webull {method} {path}: HTTP {r.status_code}")
         if r.status_code in (401, 403):
-            raise BrokerAuthError(f"webull {method} {path}: HTTP {r.status_code} (key, signature or token refused)")
+            # 2026-12-13: Webull's own short reason follows (bounded, one line, the app key and token replaced): a
+            # refusal that says only "401" cannot be told apart (wrong key, wrong environment, missing token)
+            why = self._said(r)
+            raise BrokerAuthError(f"webull {method} {path}: HTTP {r.status_code} (key, signature or token refused)"
+                                  + (f": {why}" if why else ""))
         if r.status_code != 200:                                 # 417 = "a business logic error" (docs); others: refused
-            raise BrokerRejectedError(f"webull {method} {path}: HTTP {r.status_code} {_reason(r)}")
+            raise BrokerRejectedError(f"webull {method} {path}: HTTP {r.status_code} {self._said(r)}")
         try:
             return r.json()
         except ValueError:
             raise BrokerError(f"webull {method} {path}: the answer is not JSON") from None
+
+    def _said(self, r: httpx.Response) -> str:
+        """Webull's short error text with this client's own key, secret and token replaced, should it echo one."""
+        why = _reason(r)
+        for held in (self._key, self._secret, self._token):
+            why = why.replace(held, "<hidden>") if held else why
+        return why
 
     # ------------------------------------------------------------------ reads
     async def accounts(self) -> Any:
@@ -245,7 +256,10 @@ def _reason(r: httpx.Response) -> str:
     """The broker's own short error text (untrusted): bounded, one line, never the request."""
     try:
         j = r.json()
-        msg = j.get("message") or j.get("msg") or j.get("error_code") or "" if isinstance(j, dict) else ""
+        msg = j.get("message") or j.get("msg") or "" if isinstance(j, dict) else ""
+        code = j.get("error_code") or "" if isinstance(j, dict) else ""
     except ValueError:
-        msg = ""
-    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(msg))[:160]
+        msg = code = ""
+    # the code first when both are given (2026-12-13): it is the part Webull's error table is keyed by
+    text = f"{code}: {msg}" if code and msg and str(code) != str(msg) else str(msg or code)
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", text)[:160]
