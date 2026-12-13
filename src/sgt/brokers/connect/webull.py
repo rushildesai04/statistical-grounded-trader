@@ -219,7 +219,7 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
             try:
                 try:
                     accounts = await c.accounts()
-                except BrokerAuthError:
+                except (BrokerAuthError, BrokerRejectedError):       # the pages do not say which code a missing token gets
                     if not sandbox:
                         raise
                     token = await _sandbox_token(c)          # None: the sandbox gave no usable token; the refusal stands
@@ -238,6 +238,13 @@ def verify(store: Secrets, now: datetime | None = None, sandbox: bool = False, f
                               ("Check that the key pasted is the paperTrade one (production keys do not work in the "
                                "sandbox). To paste again: broker_setup.py disconnect webull --sandbox, then connect "
                                "webull --sandbox") if sandbox else "Run: broker_setup.py connect webull", st.expires_at)
+            except BrokerRejectedError as exc:
+                # 2026-12-13: an answer that is neither served nor an authorization refusal (Webull's 417 "business
+                # logic error" and the like) is reported with its reason, never as a traceback and never as connected
+                return Status(NAME, REFUSED, ENV[sandbox],
+                              f"Webull did not serve the account list: {printable(str(exc).partition(': ')[2], 160)}",
+                              f"Run again later: broker_setup.py verify webull{' --sandbox' if sandbox else ''}   (if it "
+                              "repeats, the reason above is Webull's own)", st.expires_at)
             except BrokerUnavailableError as exc:
                 return Status(NAME, st.stage, ENV[sandbox], f"could not be verified now: {printable(str(exc)[-40:])}",
                               "Try again later: broker_setup.py verify webull", st.expires_at, {"checked": NOT_VERIFIED})

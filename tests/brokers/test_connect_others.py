@@ -155,6 +155,13 @@ def test_webull_sandbox_that_asks_for_a_token_gets_one_and_a_refusal_carries_web
     assert "paperTrade" in st.next_action and "disconnect webull --sandbox" in st.next_action
     st = webull.verify(store, NOW, sandbox=True, factory=factory_for(Webull(auth=403, why={"message": "bad\x1b[31m signature"})))
     assert st.stage == core.REFUSED and "\x1b" not in st.detail and "signature" in st.detail and store.get(webull.SANDBOX_TOKEN) is None
+    # a refusal that is not 401/403 (Webull's 417) takes the same one retry, and without a token is said, not raised
+    odd = Webull(statuses=("NORMAL",), reads=417, why={"error_code": "X"})
+    st = webull.verify(MemorySecrets(dict(SANDBOX_KEYS)), NOW, sandbox=True, factory=factory_for(odd))
+    assert st.stage == core.REFUSED and "did not serve the account list: HTTP 417" in st.detail and "verify webull --sandbox" in st.next_action
+    assert [(m, p) for m, _h, p, _k, _t in odd.seen] == [("GET", "/trading/accounts/list"), ("POST", webull.P_CREATE), ("GET", "/trading/accounts/list")]
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(reads=417)))
+    assert st.stage == core.REFUSED and "HTTP 417" in st.detail
     # the real account never takes this path: a refusal there asks for the owner's sign-in, no token is created
     live = Webull(auth=401)
     st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(live))

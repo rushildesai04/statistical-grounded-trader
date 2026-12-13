@@ -196,17 +196,22 @@ class WebullClient:
         if r.status_code in (401, 403):
             # 2026-12-13: Webull's own short reason follows (bounded, one line, the app key and token replaced): a
             # refusal that says only "401" cannot be told apart (wrong key, wrong environment, missing token)
-            why = _reason(r)
-            for held in (self._key, self._token):
-                why = why.replace(held, "<hidden>") if held else why
+            why = self._said(r)
             raise BrokerAuthError(f"webull {method} {path}: HTTP {r.status_code} (key, signature or token refused)"
                                   + (f": {why}" if why else ""))
         if r.status_code != 200:                                 # 417 = "a business logic error" (docs); others: refused
-            raise BrokerRejectedError(f"webull {method} {path}: HTTP {r.status_code} {_reason(r)}")
+            raise BrokerRejectedError(f"webull {method} {path}: HTTP {r.status_code} {self._said(r)}")
         try:
             return r.json()
         except ValueError:
             raise BrokerError(f"webull {method} {path}: the answer is not JSON") from None
+
+    def _said(self, r: httpx.Response) -> str:
+        """Webull's short error text with this client's own key, secret and token replaced, should it echo one."""
+        why = _reason(r)
+        for held in (self._key, self._secret, self._token):
+            why = why.replace(held, "<hidden>") if held else why
+        return why
 
     # ------------------------------------------------------------------ reads
     async def accounts(self) -> Any:
