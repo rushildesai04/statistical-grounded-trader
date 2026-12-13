@@ -45,8 +45,7 @@ def scrub(text: str, store) -> str:
     """Whatever is about to be printed, with any stored secret's value replaced (a last guard: nothing should carry
     one in the first place)."""
     for name in ("schwab_app_key", "schwab_app_secret", "schwab_refresh_token", "webull_app_key", "webull_app_secret",
-                 "webull_access_token", "webull_sandbox_app_key", "webull_sandbox_app_secret", "webull_sandbox_access_token",
-                 "robinhood_refresh_token",
+                 "webull_access_token", "webull_sandbox_app_key", "webull_sandbox_app_secret", "robinhood_refresh_token",
                  "robinhood_client_id"):
         v = store.get(name)
         if v and len(v) >= 6 and v in text:

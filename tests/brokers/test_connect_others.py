@@ -26,9 +26,8 @@ TOKEN = "T" * 48
 class Webull:
     """Webull's side: which host was asked, with which key, and a script for the token's status."""
 
-    def __init__(self, statuses=("PENDING", "NORMAL"), auth=200, snapshot=200, reads=200, need_token=False, why=None):
-        self.statuses, self.auth, self.snap, self.reads, self.seen = list(statuses), auth, snapshot, reads, []
-        self.need_token, self.why = need_token, why or {}
+    def __init__(self, statuses=("PENDING", "NORMAL"), auth=200, snapshot=200, reads=200, why=None):
+        self.statuses, self.auth, self.snap, self.reads, self.seen, self.why = list(statuses), auth, snapshot, reads, [], why or {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append((request.method, request.url.host, request.url.path, request.headers.get("x-app-key"),
@@ -36,8 +35,6 @@ class Webull:
         if self.auth != 200:
             return httpx.Response(self.auth, json=self.why)
         path = request.url.path
-        if self.need_token and path not in (webull.P_CREATE, webull.P_CHECK) and request.headers.get("x-access-token") != TOKEN:
-            return httpx.Response(401, json=self.why)
         if path in (webull.P_CREATE, webull.P_CHECK):
             return httpx.Response(200, json={"token": TOKEN, "expires": 1797000000000, "status": self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]})
         if request.method != "GET":
@@ -134,41 +131,25 @@ def test_webull_verify_is_read_only_names_what_is_missing_and_never_mixes_sandbo
         asyncio.run(c.call("POST", "/trading/orders/place", body={}))
 
 
-def test_webull_sandbox_that_asks_for_a_token_gets_one_and_a_refusal_carries_webulls_own_reason():
-    # 2026-12-13: Webull's pages do not say whether a sandbox call without a token is accepted. Asked without one
-    # first; refused, one sandbox token is created, kept only when NORMAL, and the read is asked again.
-    store, paper = MemorySecrets(dict(SANDBOX_KEYS)), Webull(statuses=("NORMAL",), need_token=True)
-    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(paper))
-    assert st.stage == core.CONNECTED and store.get(webull.SANDBOX_TOKEN) == TOKEN and "token" in st.capabilities
-    assert [(m, p) for m, _h, p, _k, _t in paper.seen][:3] == [("GET", "/trading/accounts/list"), ("POST", webull.P_CREATE),
-                                                                 ("GET", "/trading/accounts/list")]
-    assert all(h == SANDBOX_HOST and k == "PK" * 16 for _m, h, _p, k, _t in paper.seen) and TOKEN not in json.dumps(st.capabilities)
-    again = Webull(need_token=True)                              # the stored sandbox token is sent the next time
-    assert webull.verify(store, NOW, sandbox=True, factory=factory_for(again)).stage == core.CONNECTED
-    assert all(m == "GET" and t == TOKEN for m, _h, _p, _k, t in again.seen)
-    # a token Webull did not mark NORMAL is not kept, and the refusal says what Webull said (never the key)
+def test_a_webull_refusal_carries_webulls_own_reason_and_is_a_state_never_a_traceback():
+    # 2026-12-13: a 401 that says only "refused" cannot tell a production key pasted at the paper prompt from a bad
+    # signature. Webull's reason is shown (bounded, printable, the key replaced); no token is created in the sandbox
     store = MemorySecrets(dict(SANDBOX_KEYS))
-    pending = Webull(statuses=("PENDING",), need_token=True, why={"error_code": "INVALID_TOKEN", "message": "token " + "PK" * 16})
-    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(pending))
-    assert st.stage == core.REFUSED and store.get(webull.SANDBOX_TOKEN) is None
-    assert "Webull says: INVALID_TOKEN: token <hidden>" in st.detail and "PK" * 16 not in st.detail
+    paper = Webull(auth=401, why={"error_code": "INVALID_APP_KEY", "message": "app key " + "PK" * 16})
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(paper))
+    assert st.stage == core.REFUSED and "Webull says: INVALID_APP_KEY: app key <hidden>" in st.detail and "PK" * 16 not in st.detail
     assert "paperTrade" in st.next_action and "disconnect webull --sandbox" in st.next_action
+    assert [(m, p) for m, _h, p, _k, _t in paper.seen] == [("GET", "/trading/accounts/list")] and set(store.values) == set(SANDBOX_KEYS)
     st = webull.verify(store, NOW, sandbox=True, factory=factory_for(Webull(auth=403, why={"message": "bad\x1b[31m signature"})))
-    assert st.stage == core.REFUSED and "\x1b" not in st.detail and "signature" in st.detail and store.get(webull.SANDBOX_TOKEN) is None
-    # a refusal that is not 401/403 (Webull's 417) takes the same one retry, and without a token is said, not raised
-    odd = Webull(statuses=("NORMAL",), reads=417, why={"error_code": "X"})
-    st = webull.verify(MemorySecrets(dict(SANDBOX_KEYS)), NOW, sandbox=True, factory=factory_for(odd))
+    assert st.stage == core.REFUSED and "\x1b" not in st.detail and "signature" in st.detail
+    # an answer that is neither served nor an authorization refusal (Webull's 417): said with its reason, not raised
+    st = webull.verify(store, NOW, sandbox=True, factory=factory_for(Webull(reads=417)))
     assert st.stage == core.REFUSED and "did not serve the account list: HTTP 417" in st.detail and "verify webull --sandbox" in st.next_action
-    assert [(m, p) for m, _h, p, _k, _t in odd.seen] == [("GET", "/trading/accounts/list"), ("POST", webull.P_CREATE), ("GET", "/trading/accounts/list")]
-    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(reads=417)))
-    assert st.stage == core.REFUSED and "HTTP 417" in st.detail
-    # the real account never takes this path: a refusal there asks for the owner's sign-in, no token is created
     live = Webull(auth=401)
     st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(live))
-    assert st.stage == core.REFUSED and st.next_action == "Run: broker_setup.py connect webull"
-    assert all(m == "GET" for m, *_ in live.seen) and len(live.seen) == 1
-    webull.disconnect(store := MemorySecrets({**SANDBOX_KEYS, webull.SANDBOX_TOKEN: TOKEN}), sandbox=True)
-    assert store.values == {}
+    assert st.stage == core.REFUSED and st.next_action == "Run: broker_setup.py connect webull" and len(live.seen) == 1
+    st = webull.verify(MemorySecrets({**KEYS, "webull_access_token": TOKEN}), NOW, factory=factory_for(Webull(reads=417)))
+    assert st.stage == core.REFUSED and "HTTP 417" in st.detail
 
 
 def test_webull_disconnect_keeps_or_forgets_the_app_as_asked():
