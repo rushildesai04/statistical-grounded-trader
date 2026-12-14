@@ -874,6 +874,10 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         budget_line = vendor_budget.report_line()
         if budget_line:
             lines.append(budget_line)
+        from sgt.brokers import data_check       # 2026-12-13: only on a day the Schwab data measurement ran
+        data_line = data_check.report_line(day.isoformat())
+        if data_line:
+            lines.append(data_line)
     except Exception:  # noqa: BLE001 - informational line
         lines.append("gates check: unavailable")
     try:                                         # audit 2026-11-21: the official record against the bot's own timing

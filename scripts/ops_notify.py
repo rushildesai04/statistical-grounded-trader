@@ -98,6 +98,8 @@ JOBS = {
     "books": ("books page refresh", "Trades are unaffected; the books page shows the previous version."),
     "brokerlink": ("read-only broker link check", "Trades are unaffected: no book reads a broker. The links were not "
                    "verified or renewed in this run; the next run retries."),
+    "schwabdata": ("Schwab market-data measurement", "Trades are unaffected: no book reads Schwab. This run's "
+                   "measurement is missing; the next scheduled run tries again."),
     "summary": ("midnight day summary", "Trades and positions are unaffected; only tonight's summary is missing."),
     "pilotbook": ("real-money 60/40 / turn-of-month at Schwab",
                   "No real order went out in this run; the next run (5 min) retries. Exits held at Schwab are unaffected."),

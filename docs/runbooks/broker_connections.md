@@ -94,7 +94,7 @@ into a chat. Every command is run in a terminal on the Mac, from the repository 
 | 6 | Webull | When approved, on the API Keys page: Register an API Application. Application Name: any. API Permissions: Market Data and Trading (the only choice; no read-only key exists). IP address segments: leave empty. Enable 2FA Verification: leave on. There is no callback field. Then Generate Key | Webull asks for an SMS code and your trading password; the key and secret are shown once |
 | 7 | Webull | `python scripts/broker_setup.py connect webull`, then in the Webull App: Menu, Messages, OpenAPI Notifications, the newest message, Check Now, Authorize, within 5 minutes | the terminal prints the read-only check; then `handover webull` and `y` (it shows Webull's sentence on where keys may be kept) |
 | 7a | Webull (paper) | With a paperTrade key (Developer Console, switch to paperTrade, API Keys, Apply for OpenAPI for PaperTrade, Register an API Application, Generate Key): `python scripts/broker_setup.py connect webull --sandbox` | two hidden prompts, then a read-only check on Webull's paper host (simulated account, quotes 15 minutes delayed). No token and no approval in the Webull App is needed there (observed 2026-12-13 with the owner's paper key: 5 simulated accounts, balance, positions and a delayed snapshot served). A refusal prints Webull's own reason. The paper link stays on this Mac (no hand-over); the real account still needs steps 5 to 7 with its own key ("Production credentials do not work in the test environment, and vice versa"). To paste the paper key again: `disconnect webull --sandbox` first |
-| 8 | Robinhood | `python scripts/broker_setup.py connect robinhood` | your browser opens Robinhood's sign-in; Robinhood asks you to open a dedicated MCP account and to accept its consent (quoted above). Accepting is your decision. After it, the terminal prints a read-only check made on this Mac. No runner link exists for Robinhood. Done ahead of you 2026-12-13: this Mac is registered at Robinhood as a public client (no account and no sign-in is involved in that step; Robinhood accepted it), so the command goes straight to the browser. Registered is not signed in: whether your account may open an MCP account is known only at your sign-in. Signed in by you 2026-12-13 (evening, New York): the check read back 2 accounts; Robinhood marks 1 of them open to agent trading and the sign-in can read the other too; portfolio, stock positions and option positions answered for both (no value is kept or shown). `verify robinhood` repeats the check. That evening 2 of 9 checks were answered HTTP 403 at the first request and each next one was served (cause not established; Robinhood gave no reason our code could read at the time): a 403 is reported as not verified with Robinhood's own words when it gives any, not as a lost sign-in. Run `verify robinhood` again; sign in again only if it repeats |
+| 8 | Robinhood | `python scripts/broker_setup.py connect robinhood` | your browser opens Robinhood's sign-in; Robinhood asks you to open a dedicated MCP account and to accept its consent (quoted above). Accepting is your decision. After it, the terminal prints a read-only check made on this Mac. No runner link exists for Robinhood. Done ahead of you 2026-12-13: this Mac is registered at Robinhood as a public client (no account and no sign-in is involved in that step; Robinhood accepted it), so the command goes straight to the browser. Registered is not signed in: whether your account may open an MCP account is known only at your sign-in. Signed in by you 2026-12-13 (evening, New York): the check read back 2 accounts; Robinhood marks 1 of them open to agent trading and the sign-in can read the other too; portfolio, stock positions and option positions answered for both (no value is kept or shown). `verify robinhood` repeats the check. That evening 2 of 9 checks were answered HTTP 403 at the first request and each next one was served (cause not established; Robinhood gave no reason our code could read at the time): a 403 is reported as not verified with Robinhood's own words when it gives any, not as a lost sign-in. Run `verify robinhood` again; sign in again only if it repeats. Bounded diagnostic later that evening (21:12 to 21:16 ET; handshakes only, no tool called): 6 renewals, 14 handshakes, every one served, including 3 on one token within 3 seconds and 6 on the connection that had just fetched the sign-in metadata. What that rules out for the two refusals: an expired sign-in (every renewal was granted; no 401 was ever seen), a standing block on the account or the client (the same sign-in was served before and after), and a rate limit at the rate this check runs (no 429, no retry header, and faster repeats were served). What it leaves: a refusal on Robinhood's side that passed by itself, cause not established; both fell within 16 minutes of the first sign-in. No retry was added: the check says not verified and shows Robinhood's words |
 
 Not needed for a connection, and not bought here: Webull's OpenAPI quote subscription. Without it Webull's account
 reads work and its quote check reports "unavailable".
@@ -129,3 +129,36 @@ the connection package.
 - Exposure controls of a broker-connected book follow actual orders, fills and reconciled positions (owner 2026-12-07). The paper
   books release their limits when the system records a close, including a stop booked afterwards from the official tape:
   that is simulated position accounting and is never the basis of a real exposure decision.
+
+## Schwab market data: what the linked sign-in serves (measurement from 2026-12-14)
+
+One fresh quote is not a data solution. `python scripts/broker_runner.py data` (runner job `schwabdata`, 10:07 and
+14:07 ET on weekdays, read-only, about 2 minutes, at most 12 requests to Schwab and 6 to the feed in use; it stops
+itself after 2026-12-18) writes one record a run under `reports/brokers/schwab_data/` and one line in the nightly
+report on a day it ran. Rule name `schwab-data-probe-v1 2026-12-13`.
+
+| Question | What the record holds | What it cannot show |
+|---|---|---|
+| Quotes | per symbol and look: the real-time flag, the age of the quote, bid / ask with sizes, the security status | whether the flag means the consolidated best bid and offer (the venue identifiers are kept as evidence, not as proof) |
+| Trade detection | the age of the last trade and the day's volume at each look, beside the same symbols on the feed the alert books read now (is Schwab's last trade newer; what share of the day's volume the free feed saw) | every print between two looks: a poll sees the last trade, not the tape. Trade-by-trade detection needs the stream |
+| Candles | minute history for two symbols: count, age of the newest, pre-market present or not | whether Schwab's minute candle follows the same print rules as the registered ones |
+| Stop monitoring | the day's high and low on each quote, and whether the preferences offer streamer details and level two | the stream itself: no socket is opened by this check |
+| Coverage | two reference names and six of the day's largest gainers from Schwab's own movers list | the alert names of that day (not read here), halts, the open and the close |
+| Authentication | each run renews through the one token manager; a failed renewal is a recorded state | more than the days it ran; the weekly browser sign-in stays the owner's |
+| Usage terms | nothing | Schwab's portal refuses automated reading. The market-data permission code in the preferences is recorded as given |
+
+The paths and field names were written from the published interface as known on 2026-12-13; each record keeps every
+endpoint's status and the NAMES of the fields returned, so the first record confirms or refutes them. Nothing but
+market data, statuses, field names and timings is stored: no account, customer or instrument identifier.
+
+## Connection health without a chat session
+
+| Broker | Checked without anyone at the keyboard | How a problem reaches the owner |
+|---|---|---|
+| Schwab | yes: the runner verifies (and so renews) the link at 08:20 and 18:20 ET every day | the nightly report's NEEDS YOU block: sign-in due within 36 hours (with the command), lapsed, refused, or 3 failed checks in a row; and a line if the check itself has not run for 30 hours |
+| Webull (paper) | no: the key is on the Mac only, by design | only when `verify webull --sandbox` is run on the Mac |
+| Robinhood | no: the sign-in is on the Mac only (an unattended server is not a documented client) | only when `verify robinhood` is run on the Mac |
+
+Schwab's weekly sign-in: `python scripts/broker_setup.py connect schwab` on the Mac, then `y` at the hand-over so the
+runner gets the new sign-in. Robinhood's grant and this code's access are two things: the grant lets an agent read
+every account and trade in the one Robinhood marks; this code can send four read tools and nothing else.
