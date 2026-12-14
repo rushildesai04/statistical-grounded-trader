@@ -22,14 +22,16 @@ def report_line(day: str, root: Path = ROOT) -> str | None:
         recs = [json.loads(p.read_text()) for p in paths[-6:]]
     except (OSError, ValueError):
         return "Schwab data check: today's record could not be read"
+    recs = [r for r in recs if isinstance(r, dict)]
     done = [r["summary"] for r in recs if isinstance(r.get("summary"), dict) and r["summary"].get("status") == "done"]
     if not recs:
         return None
     if not done:
         return f"Schwab data check: ran {len(recs)} time(s) today, none completed ({_plain(recs[-1].get('status'))})"
     s = done[-1]
-    newer = (f"; its last trade was newer than our feed's on {s['schwab_trade_newer']} of {s['compared']} looks"
+    n = {k: s.get(k) if isinstance(s.get(k), int) else "?" for k in ("schwab_trade_newer", "compared", "rounds_served", "rounds", "realtime_true", "looks")}
+    newer = (f"; its last trade was newer than our feed's on {n['schwab_trade_newer']} of {n['compared']} looks"
              if s.get("compared") else "")
-    return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; session {'open' if s.get('session_open') else 'not confirmed open'}): "
-            f"quotes on {s['rounds_served']} of {s['rounds']} looks, marked real time on {s['realtime_true']} of {s['looks']}{newer}. "
+    return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; session {'open' if s.get('session_open') is True else 'not confirmed open'}): "
+            f"quotes on {n['rounds_served']} of {n['rounds']} looks, marked real time on {n['realtime_true']} of {n['looks']}{newer}. "
             "A measurement of one day, not a decision")

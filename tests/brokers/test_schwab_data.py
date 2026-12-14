@@ -163,5 +163,8 @@ def test_the_report_line_reads_records_only_and_a_bad_one_is_said(tmp_path):
     assert "brokers.connect" not in (ROOT / "src/sgt/brokers/data_check.py").read_text().replace("sgt.brokers.connect.schwab_data``", "")
     (tmp_path / "2026-12-14_1007.json").write_text(json.dumps({"status": "no token\x1b[31m", "summary": {"status": "no token"}}))
     assert data_check.report_line("2026-12-14", tmp_path) == "Schwab data check: ran 1 time(s) today, none completed (no token?[31m)"
+    (tmp_path / "2026-12-13_1007.json").write_text(json.dumps({"summary": {"status": "done", "rounds": "many"}}))          # a record not ours
+    (tmp_path / "2026-12-13_1407.json").write_text(json.dumps(["a list"]))
+    assert data_check.report_line("2026-12-13", tmp_path).startswith("Schwab data check (1 of 1 run(s) completed; session not confirmed open): quotes on ? of ? looks")
     (tmp_path / "2026-12-14_1407.json").write_text("{not json")
     assert data_check.report_line("2026-12-14", tmp_path) == "Schwab data check: today's record could not be read"
