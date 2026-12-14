@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -168,19 +169,40 @@ META = {"authorization_endpoint": "https://robinhood.com/oauth", "token_endpoint
         "registration_endpoint": "https://agent.robinhood.com/oauth/trading/register", "code_challenge_methods_supported": ["S256"],
         "grant_types_supported": ["authorization_code", "refresh_token"], "issuer": robinhood.RESOURCE}
 RO = {"readOnlyHint": True}
-TOOLS = [{"name": "get_portfolio", "inputSchema": {"type": "object"}, "annotations": RO},
+NEEDS = {"type": "object", "required": ["account_number"]}
+# the shape the real endpoint listed at the first sign-in (2026-12-13): the account list takes no argument, the
+# portfolio and position reads require the account number
+TOOLS = [{"name": "get_accounts", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "get_portfolio", "inputSchema": NEEDS, "annotations": RO},
+         {"name": "get_equity_positions", "inputSchema": NEEDS, "annotations": RO},
          {"name": "get_equity_quotes", "inputSchema": {"type": "object", "required": ["symbols"]}, "annotations": RO},
          {"name": "get_option_chains", "inputSchema": {"type": "object", "required": ["symbol"]}, "annotations": RO},
-         {"name": "get_option_positions", "inputSchema": {"type": "object"}, "annotations": RO},
+         {"name": "get_option_positions", "inputSchema": NEEDS, "annotations": RO},
          # a name that LOOKS like a read, marked read-only by the server, needing no argument: still never called
          {"name": "get_and_cancel_open_orders", "inputSchema": {"type": "object"}, "annotations": RO},
          {"name": "place_equity_order", "inputSchema": {"type": "object", "required": ["symbol"]}},
          {"name": "\x1b[31mevil name", "inputSchema": "junk"}, "not a tool", {"name": 7}]
+ACCOUNTS = [{"account_number": "555666777", "agentic_allowed": False, "deactivated": False},
+            {"account_number": "888999042", "agentic_allowed": True, "deactivated": False},
+            {"account_number": "111222333", "agentic_allowed": False, "deactivated": True},
+            {"account_number": "12 34; cancel_order", "agentic_allowed": True}, {"account_number": 7}, "not an account"]
 
 
 class Robinhood:
-    def __init__(self, meta=None, register=201, token=200, refresh=True, mcp=200, sse=False):
+    def __init__(self, meta=None, register=201, token=200, refresh=True, mcp=200, sse=False, tools=None, accounts=None, fail=(), plain=None):
+        self.plain = plain
         self.meta, self.register, self.token, self.refresh, self.mcp, self.sse, self.seen = meta or META, register, token, refresh, mcp, sse, []
+        self.tools, self.accounts, self.fail = TOOLS if tools is None else tools, ACCOUNTS if accounts is None else accounts, fail
+
+    def call(self, params: dict) -> dict:
+        name, args = params.get("name"), params.get("arguments") or {}
+        known = [a["account_number"] for a in self.accounts if isinstance(a, dict)]
+        if name in self.fail or (name != "get_accounts" and args.get("account_number") not in known):
+            return {"isError": True, "content": [{"type": "text", "text": "account_number is required"}]}
+        got = ({"data": {"accounts": self.accounts}, "guide": "x"} if name == "get_accounts" else
+               {"data": {"total_value": "98765.43", "positions": [{"symbol": "ZZZQ", "quantity": "7"}]}, "guide": "x"})
+        # the protocol may carry the answer either way: the event-stream variant here sends the text form only
+        return {"content": [{"type": "text", "text": json.dumps(got)}], **({} if self.sse else {"structuredContent": got})}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url).split("?")[0]
@@ -198,11 +220,13 @@ class Robinhood:
                 out["refresh_token"] = "RR" * 30
             return httpx.Response(200, json=out)
         if url == robinhood.RESOURCE:
+            if self.plain is not None:                    # a refusal that is not JSON and repeats what it was sent
+                return httpx.Response(self.mcp, text=self.plain + request.headers.get("authorization", ""))
             if self.mcp != 200 or request.headers.get("authorization") != "Bearer " + "RA" * 30:
-                return httpx.Response(self.mcp if self.mcp != 200 else 401)
+                return httpx.Response(self.mcp if self.mcp != 200 else 401, json={"error": {"message": "slow down\x1b[31m"}})
             msg = json.loads(body)
-            result = {"initialize": {"serverInfo": {"name": "rh"}}, "tools/list": {"tools": TOOLS},
-                      "tools/call": {"content": [{"type": "text", "text": "{\"account_number\": \"555666777\"}"}]}}.get(msg["method"], {})
+            result = {"initialize": {"serverInfo": {"name": "rh"}}, "tools/list": {"tools": self.tools},
+                      "tools/call": self.call(msg.get("params") or {}) if msg["method"] == "tools/call" else {}}.get(msg["method"], {})
             payload = {"jsonrpc": "2.0", "id": msg.get("id"), "result": result}
             if self.sse:
                 return httpx.Response(200, text="event: message\ndata: " + json.dumps(payload) + "\n\n",
@@ -267,7 +291,8 @@ def test_robinhood_registration_needs_no_person_is_done_once_and_a_refusal_says_
     token, said, _o = sign_in(Robinhood(token=400), MemorySecrets())
     assert token is None and "(HTTP 400; Robinhood says: invalid_grant)" in " ".join(said)
     assert robinhood._why({"error": "bad\x1b[31m", "error_description": "x" * 500}).count("x") < 130
-    assert "\x1b" not in robinhood._why({"error": "bad\x1b[31m"}) and robinhood._why({"error": 7}) == "" and robinhood._why("text") == ""
+    assert "\x1b" not in robinhood._why({"error": "bad\x1b[31m"}) and robinhood._why({"error": 7}) == "" and robinhood._why(None) == ""
+    assert robinhood._why({"detail": "Forbidden"}) == "; Robinhood says: Forbidden" and robinhood._why("<html>denied") == "; Robinhood says: <html>denied"
 
 
 @pytest.mark.parametrize("sse", [False, True])
@@ -277,15 +302,26 @@ def test_robinhood_verify_calls_read_tools_only_and_says_what_exists(sse, tmp_pa
     server = Robinhood(sse=sse)
     st = robinhood.verify(store, wire_for(server), now=NOW)
     caps = st.capabilities
-    assert st.stage == core.CONNECTED and caps["account identity"] == "yes: reviewed read tool(s) answered: get_portfolio, get_option_positions"
+    # three accounts read back (the two whose "number" is not a plain one are never counted or sent); last two characters only
+    assert st.stage == core.CONNECTED and caps["account identity"] == (
+        "yes: 3 account(s) answered, ending in 33, 42, 77; Robinhood marks 1 of them open to agent trading (ending in 42); "
+        "this sign-in can read the others too")
+    assert caps["positions and balances"] == (
+        "yes: get_portfolio answered for 2 of 2 account(s); get_equity_positions answered for 2 of 2 account(s); "
+        "get_option_positions answered for 2 of 2 account(s); 1 other account(s) not asked (deactivated, or past the first 6); "
+        "no value is kept or shown")
     assert "get_equity_quotes" in caps["market data"] and "get_option_chains" in caps["options data"]
     assert caps["shortable / locate"].startswith("unavailable")
-    assert caps["tools listed"] == "5 named get_*, 1 other, 3 with an unreadable name"
+    assert caps["tools listed"] == "7 named get_*, 1 other, 3 with an unreadable name"
     assert "1 other tool(s) exist on the endpoint and the request guard refuses them" in caps["orders"]
     assert "not read-only (Robinhood offers one scope)" in caps["orders"] and "\x1b" not in json.dumps(caps)
-    called = [json.loads(b)["params"]["name"] for m, u, b in server.seen if u == robinhood.RESOURCE and json.loads(b)["method"] == "tools/call"]
-    assert called == ["get_portfolio", "get_option_positions"]          # the reviewed names only: not the look-alike
-    assert "555666777" not in json.dumps(caps) and "RA" * 30 not in json.dumps(caps)
+    called = [(json.loads(b)["params"]["name"], json.loads(b)["params"]["arguments"]) for m, u, b in server.seen
+              if u == robinhood.RESOURCE and json.loads(b)["method"] == "tools/call"]
+    # the reviewed names only (not the look-alike); the one argument is a number the endpoint itself listed; the
+    # deactivated account and the two that are not plain numbers are never asked about
+    assert called == [("get_accounts", {})] + [(n, {"account_number": a}) for n in robinhood.NEEDS_ACCOUNT for a in ("555666777", "888999042")]
+    shown = json.dumps(caps) + json.dumps(st.detail)
+    assert not any(x in shown for x in ("555666777", "888999042", "111222333", "98765.43", "ZZZQ", "cancel_order", "RA" * 30))
     core.save_capabilities("robinhood", caps, tmp_path, NOW)
 
 
@@ -295,7 +331,8 @@ def test_the_robinhood_guard_refuses_a_trading_tool_and_any_other_address_before
     assert w.discover() == ""
     for body in ({"method": "tools/call", "params": {"name": "place_equity_order", "arguments": {}}},
                  {"method": "tools/call", "params": {"name": "get_and_cancel_open_orders", "arguments": {}}},   # a prefix is not trust
-                 {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"cancel": True}}},  # no arguments, ever
+                 {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"cancel": True}}},  # no other argument, ever
+                 {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"account_number": "555666777"}}},  # not listed yet
                  {"method": "tools/call", "params": "get_portfolio"},
                  {"method": "tools/call", "params": {"name": "cancel_order"}}, {"method": "resources/write"}):
         with pytest.raises(robinhood.Refused):
@@ -305,6 +342,71 @@ def test_the_robinhood_guard_refuses_a_trading_tool_and_any_other_address_before
     assert all(m == "GET" for m, _u, _b in server.seen)                                  # nothing but the metadata went out
 
 
+def test_the_only_argument_ever_sent_to_robinhood_is_an_account_number_its_own_list_returned():
+    server = Robinhood()
+    w = wire_for(server)
+    assert w.discover() == ""
+    code, out, _h = w.post(robinhood.RESOURCE, body={"method": "tools/call", "params": {"name": "get_accounts", "arguments": {}}},
+                           headers={"Authorization": "Bearer " + "RA" * 30})
+    assert code == 200 and [a["account_number"] for a in robinhood.account_rows(out)] == ["555666777", "888999042", "111222333"]
+    sent = len(server.seen)
+    ok = {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"account_number": "888999042"}}}
+    assert w.post(robinhood.RESOURCE, body=ok, headers={"Authorization": "Bearer " + "RA" * 30})[0] == 200 and len(server.seen) == sent + 1
+    for name, args in (("get_portfolio", {"account_number": "000000000"}),                    # a number the list did not return
+                       ("get_portfolio", {"account_number": "12 34; cancel_order"}),          # listed, but not a plain number
+                       ("get_portfolio", {"account_number": "888999042", "cancel": True}),    # one argument, never two
+                       ("get_portfolio", {"account_number": ["888999042"]}), ("get_portfolio", {"symbol": "888999042"}),
+                       ("get_accounts", {"account_number": "888999042"}),                     # the list itself takes none
+                       ("get_equity_quotes", {"account_number": "888999042"}),                # read-only at the broker, not reviewed here
+                       ("place_equity_order", {"account_number": "888999042"}), ("get_and_cancel_open_orders", {"account_number": "888999042"})):
+        with pytest.raises(robinhood.Refused):
+            w.post(robinhood.RESOURCE, body={"method": "tools/call", "params": {"name": name, "arguments": args}})
+    assert len(server.seen) == sent + 1
+    for body in ([ok], [], None, "tools/call"):                 # a batch, or anything that is not one request: refused, not sent
+        with pytest.raises(robinhood.Refused):
+            w.post(robinhood.RESOURCE, body=body)
+    with pytest.raises(robinhood.Refused):
+        w.post(robinhood.RESOURCE, form={"method": "tools/call"})
+    extra = {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"account_number": "888999042"}, "confirm": True, "_meta": {"x": 1}}}
+    assert w.post(robinhood.RESOURCE, body=extra, headers={"Authorization": "Bearer " + "RA" * 30})[0] == 200
+    assert json.loads(server.seen[-1][2])["params"] == {"name": "get_portfolio", "arguments": {"account_number": "888999042"}}   # only the checked fields go out
+    sent = len(server.seen) - 1
+    w2 = wire_for(server)                                    # what one connection was told does not carry to another
+    assert w2.discover() == ""
+    with pytest.raises(robinhood.Refused):
+        w2.post(robinhood.RESOURCE, body=ok)
+    assert not hasattr(w, "accounts") and not [n for n in vars(robinhood.Wire) if "learn" in n or "allow_account" in n]
+
+
+@pytest.mark.parametrize("kw,identity,balances", [
+    ({"tools": [t for t in TOOLS if not (isinstance(t, dict) and t.get("name") == "get_accounts")]},
+     "the account list (get_accounts) is not offered AND marked read-only", "not verified (no account to ask about)"),
+    ({"tools": [{"name": "get_accounts", "inputSchema": {"type": "object"}}] + TOOLS[1:]},           # offered, not marked read-only
+     "the account list (get_accounts) is not offered AND marked read-only", "not verified (no account to ask about)"),
+    ({"tools": [{"name": "get_accounts", "inputSchema": {"type": "object", "required": ["confirm"]}, "annotations": RO}] + TOOLS[1:]},
+     "the account list (get_accounts) is not offered AND marked read-only", "not verified (no account to ask about)"),
+    ({"fail": ("get_accounts",)}, "the account list (get_accounts) was asked and did not answer", "not verified (no account to ask about)"),
+    ({"accounts": [{"account_number": "x; y"}] * 400}, "answered with no account this check can read back", "not verified (no account to ask about)"),
+    ({"fail": robinhood.NEEDS_ACCOUNT}, "yes: 3 account(s) answered", "not verified: asked for 2 account(s), none answered"),
+    ({"fail": ("get_portfolio",)}, "yes: 3 account(s) answered", "partly: get_portfolio answered for 0 of 2 account(s); get_equity_positions answered for 2 of 2"),
+    ({"tools": [TOOLS[0], {"name": "get_portfolio", "inputSchema": {"type": "object", "required": ["account_number", "confirm"]}, "annotations": RO},
+                {"name": "get_equity_positions", "inputSchema": NEEDS, "annotations": {"readOnlyHint": True, "destructiveHint": True}}]},
+     "yes: 3 account(s) answered", "not verified (no account to ask about)"),
+    ({"accounts": [{"account_number": f"A{i:08d}", "agentic_allowed": False} for i in range(70)]},
+     "yes: 50 account(s) answered", "44 other account(s) not asked"),
+])
+def test_robinhood_verify_says_exactly_how_far_it_got_and_a_strange_list_is_bounded(kw, identity, balances):
+    store = MemorySecrets({"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30})
+    server = Robinhood(**kw)
+    st = robinhood.verify(store, wire_for(server), now=NOW)
+    caps = st.capabilities
+    assert st.stage == core.CONNECTED and identity in caps["account identity"] and balances in caps["positions and balances"]
+    calls = [json.loads(b)["params"] for m, u, b in server.seen if u == robinhood.RESOURCE and json.loads(b)["method"] == "tools/call"]
+    assert len(calls) <= 1 + robinhood.MAX_ACCOUNTS * len(robinhood.NEEDS_ACCOUNT) and all(c["name"] in robinhood.REVIEWED_READS for c in calls)
+    assert all(c["arguments"] == {} or re.fullmatch(robinhood.ACCOUNT, c["arguments"]["account_number"]) for c in calls)
+    assert "x; y" not in json.dumps(caps) and "\x1b" not in json.dumps(caps)
+
+
 def test_a_withdrawn_robinhood_sign_in_is_refused_and_an_outage_is_not():
     stored = {"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30}
     st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(token=400)), now=NOW)
@@ -312,6 +414,27 @@ def test_a_withdrawn_robinhood_sign_in_is_refused_and_an_outage_is_not():
     st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(token=503)), now=NOW)
     assert st.stage == core.CONNECTED and st.capabilities == {"checked": "not verified"}
     assert robinhood.verify(MemorySecrets(), wire_for(Robinhood()), now=NOW).stage == core.NEEDS_LOGIN
+    # the agent endpoint: 401 is the sign-in refused; one 403 is not (2026-12-13: a 403 was followed by a served request)
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(mcp=401)), now=NOW)
+    assert st.stage == core.REFUSED and "connect robinhood" in st.next_action and "Robinhood says: slow down?[31m" in st.detail
+    server = Robinhood(mcp=403)
+    st = robinhood.verify(MemorySecrets(stored), wire_for(server), now=NOW)
+    assert st.stage == core.CONNECTED and st.capabilities == {"checked": "not verified"} and "HTTP 403" in st.detail
+    assert st.next_action.startswith("Run again: broker_setup.py verify robinhood") and "\x1b" not in st.detail
+    assert len([1 for _m, u, _b in server.seen if u == robinhood.RESOURCE]) == 1                    # asked once, never again
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(mcp=403, plain="<html>Access \x1b[31mdenied " + "z" * 400)), now=NOW)
+    assert "(HTTP 403); Robinhood says: <html>Access ?[31mdenied zzz" in st.detail and len(st.detail) < 420
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(mcp=403, plain="no for ")), now=NOW)       # the answer echoes the token
+    assert "Robinhood says: no for Bearer <hidden>" in st.detail and "RA" * 30 not in st.detail
+    w = wire_for(Robinhood())
+    assert w.discover() == ""
+    w._http = httpx.Client(transport=httpx.MockTransport(lambda rq: httpx.Response(400, text="bad " + rq.content.decode())))
+    code, body, _h = w.post(META["token_endpoint"], form={"grant_type": "refresh_token", "refresh_token": "RR" * 30})
+    assert code == 400 and "RR" * 30 not in body and "refresh_token=<hidden>" in body           # a token sent as a form field is hidden too
+    # the day shown is the New York day of the stored instant, not the UTC date
+    late = MemorySecrets({**stored, "robinhood_token_issued_at": "2026-12-14T00:05:00+00:00"})
+    assert robinhood.status(late, NOW).detail.startswith("signed in 2026-12-13 ET;")
+    assert robinhood.status(MemorySecrets({**stored, "robinhood_token_issued_at": "junk\x1b[31m and more"}), NOW).detail.startswith("signed in junk?[31m ;")
     store = MemorySecrets(stored)
     robinhood.disconnect(store)
     assert "robinhood_refresh_token" not in store.values and store.get("robinhood_client_id") == "c"
@@ -442,18 +565,13 @@ def test_nothing_in_the_trading_path_imports_the_connection_package_and_it_has_n
 
 def test_a_reviewed_tool_the_endpoint_does_not_mark_read_only_is_not_called():
     stored = {"robinhood_client_id": "c", "robinhood_redirect_uri": "http://127.0.0.1:1/callback", "robinhood_refresh_token": "RR" * 30}
-    server = Robinhood()
     unmarked = [{**t, "annotations": {}} if isinstance(t, dict) else t for t in TOOLS]
     destructive = [{**t, "annotations": {"readOnlyHint": True, "destructiveHint": True}} if isinstance(t, dict) else t for t in TOOLS]
     for tools in (unmarked, destructive):
         import sgt.brokers.connect.robinhood as rh
 
-        server = Robinhood()
-        globals()["TOOLS"], keep = tools, TOOLS
-        try:
-            st = rh.verify(MemorySecrets(stored), wire_for(server), now=NOW)
-        finally:
-            globals()["TOOLS"] = keep
+        server = Robinhood(tools=tools)
+        st = rh.verify(MemorySecrets(stored), wire_for(server), now=NOW)
         assert st.stage == core.CONNECTED and "not verified beyond that" in st.capabilities["account identity"]
         assert not [1 for m, u, b in server.seen if u == rh.RESOURCE and json.loads(b)["method"] == "tools/call"]
 

@@ -25,9 +25,18 @@ Trading on in their own Robinhood account (their agreement, their act) before a 
 What this module does with it: registers itself as a public client, runs the sign-in in the owner's browser,
 keeps the refresh token in the keychain, and then asks the endpoint which tools it offers. It CALLS only tools on a
 short list of exact names reviewed here (``REVIEWED_READS``), and only when the endpoint itself marks the tool
-read-only and not destructive and the tool needs no argument. The server chooses its tool names, so a name alone is
+read-only and not destructive. The server chooses its tool names, so a name alone is
 never trusted (security review 2026-12-04: a tool named ``get_and_cancel_...`` would have passed a prefix test).
 Every other tool is counted as present and never called; the request guard refuses it before it is sent.
+
+Observed at the owner's first real sign-in (2026-12-13; the tool list only, nothing called): 104 tools, 65 of them
+marked read-only. The account list (``get_accounts``) takes no argument; the portfolio and position reads REQUIRE the
+``account_number`` that list returns, so a rule of "no argument, ever" could not verify anything past the sign-in.
+The one argument now sent is ``account_number``, and only a value the endpoint itself returned from ``get_accounts``
+on the same connection (the request guard learns it from that answer; no caller can add one). The endpoint's own
+description of the list says every brokerage account of the owner is returned and that exactly one is open to agent
+trading (``agentic_allowed``): the sign-in can READ all of them. That count is reported; no balance, symbol or
+account number is kept or printed (last two characters only, as for the other brokers).
 
 The grant is not read-only: the endpoint offers one scope (``internal``), so the stored sign-in could trade in the
 Agentic account if other code used it. Nothing in this repository does; "read-only" here is this module's guard.
@@ -45,6 +54,7 @@ import secrets as pysecrets
 from datetime import datetime, timezone
 from typing import Any, Callable
 from urllib.parse import urlencode, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -68,9 +78,13 @@ RESOURCE = "https://agent.robinhood.com/mcp/trading"
 META = "https://agent.robinhood.com/.well-known/oauth-authorization-server"
 HOSTS = ("robinhood.com",)                      # every endpoint the metadata names must be on this domain, over https
 ENVIRONMENT = "live (Robinhood has no paper environment); beta interface"
-# Exact names, each read on Robinhood's own page as a read of the account, each called with no argument. Adding a
-# name is a reviewed change.
-REVIEWED_READS = ("get_portfolio", "get_option_positions")
+# Exact names, each described by Robinhood as a read of the account and marked read-only by the endpoint. Adding a
+# name is a reviewed change. 2026-12-13: get_accounts (no argument) and get_equity_positions added after the first
+# real sign-in showed the tool list; NEEDS_ACCOUNT are called with the one argument ``account_number``.
+REVIEWED_READS = ("get_accounts", "get_portfolio", "get_equity_positions", "get_option_positions")
+NEEDS_ACCOUNT = ("get_portfolio", "get_equity_positions", "get_option_positions")
+ACCOUNT = r"[A-Za-z0-9]{4,24}"                  # an account number as it may be sent back: plain, short
+MAX_ACCOUNTS = 6                                # accounts asked per check; more are counted, not asked
 TOOL_NAME = r"[a-z0-9_]{1,64}"
 CLIENT_NAME = "personal account connectivity check"
 # 2026-12-12 (Robinhood's own pages, read that day): the support article "Onboarding an external agent" says "you must
@@ -107,12 +121,23 @@ def _ours(url: object) -> bool:
 class Wire:
     """Every request this module sends. GET for the metadata; POST only to the registration endpoint, the token
     endpoint and the agent endpoint; on the agent endpoint only the protocol's handshake, the tool list, and a call
-    to a tool whose name starts with ``get_``. Anything else raises before it is sent."""
+    to a tool named in ``REVIEWED_READS``: without arguments, or (``NEEDS_ACCOUNT`` only) with exactly one argument,
+    an ``account_number`` this same connection was given by ``get_accounts``. Anything else raises before it is sent."""
 
     def __init__(self, client: httpx.Client | None = None) -> None:
         self._http = client or httpx.Client(timeout=TIMEOUT_S)
         self.endpoints: dict[str, str] = {}
         self.session: str | None = None
+        self._accounts: frozenset[str] = frozenset()    # written only below, from the endpoint's own account list
+
+    def _call_allowed(self, params: dict) -> bool:
+        name, args = params.get("name"), params.get("arguments")
+        if not isinstance(name, str) or name not in REVIEWED_READS:
+            return False
+        if args is None or args == {}:
+            return True
+        return (name in NEEDS_ACCOUNT and isinstance(args, dict) and list(args) == ["account_number"]
+                and isinstance(args["account_number"], str) and args["account_number"] in self._accounts)
 
     def discover(self) -> str:
         """Read the published sign-in metadata. Returns "" or why it cannot be used."""
@@ -136,16 +161,28 @@ class Wire:
         if url not in allowed or not _ours(url):
             raise Refused("POST only to Robinhood's registration, token and agent endpoints")
         if url == RESOURCE:
-            m = (body or {}).get("method")
-            params = (body or {}).get("params") if isinstance((body or {}).get("params"), dict) else {}
+            if not isinstance(body, dict):                   # one request, never a batch (a list) and never a form
+                raise Refused("only one JSON request at a time is ever sent to the agent endpoint")
+            m = body.get("method")
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
             if m not in ("initialize", "notifications/initialized", "tools/list", "tools/call") or (
-                    m == "tools/call" and (params.get("name") not in REVIEWED_READS or params.get("arguments") not in ({}, None))):
-                raise Refused("only the handshake, the tool list and the reviewed read tools, without arguments, are "
-                              "ever sent to the agent endpoint")
+                    m == "tools/call" and not self._call_allowed(params)):
+                raise Refused("only the handshake, the tool list and the reviewed read tools (no argument, or the "
+                              "account number the endpoint itself listed) are ever sent to the agent endpoint")
+            if m == "tools/call":                            # what is sent is rebuilt from the two checked fields only
+                body = {**body, "params": {"name": params["name"], "arguments": dict(params.get("arguments") or {})}}
         code, r = bounded(self._http, "POST", url, data=form, json=body if form is None else None, headers=headers)
         if r is None:
             return code, ("no answer" if code == 0 else None), None
-        return code, _decode(r), r.headers
+        out = _decode(r)
+        if out is None and code != 200:                      # a refusal that is not JSON: its first words, for _why()
+            text = r.text                                    # with anything secret this request carried taken out
+            for held in [(headers or {}).get("Authorization", "").removeprefix("Bearer "), *(form or {}).values()]:
+                text = text.replace(held, "<hidden>") if len(held) >= 16 else text
+            out = printable(text, 160).strip() or None
+        if url == RESOURCE and code == 200 and body.get("method") == "tools/call" and params.get("name") == "get_accounts":
+            self._accounts = frozenset(a["account_number"] for a in account_rows(out))
+        return code, out, r.headers
 
     def close(self) -> None:
         self._http.close()
@@ -164,11 +201,47 @@ def _decode(r: httpx.Response) -> Any:
         return None
 
 
+def tool_answer(out: Any) -> dict | None:
+    """What a tool call returned, as a dict, or None when the call failed or the answer is not one. The protocol
+    carries it as ``structuredContent`` or as JSON text; both are the broker's bytes and are read strictly."""
+    res = out.get("result") if isinstance(out, dict) else None
+    if not isinstance(res, dict) or res.get("isError") is True:
+        return None
+    if isinstance(res.get("structuredContent"), dict):
+        return res["structuredContent"]
+    content = res.get("content")
+    first = content[0] if isinstance(content, list) and content and isinstance(content[0], dict) else {}
+    try:
+        got = json.loads(first["text"]) if isinstance(first.get("text"), str) else None
+    except (ValueError, RecursionError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def account_rows(out: Any) -> list[dict]:
+    """The accounts a ``get_accounts`` answer lists whose number is plain enough to send back (first 50 looked at)."""
+    got = tool_answer(out) or {}
+    data = got.get("data") if isinstance(got.get("data"), dict) else got
+    rows = data.get("accounts") if isinstance(data.get("accounts"), list) else []
+    return [a for a in rows[:50] if isinstance(a, dict) and isinstance(a.get("account_number"), str)
+            and re.fullmatch(ACCOUNT, a["account_number"])]
+
+
+def _day(stamp: object) -> str:
+    """The stored sign-in instant as a New York calendar day (2026-12-13: an evening sign-in was shown as the next
+    day, because the stored instant is UTC). What cannot be read as an instant is shown as stored, bounded."""
+    try:
+        at = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return printable(str(stamp or "")[:10])
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d ET")
+
+
 def status(store: Secrets, now: datetime | None = None) -> Status:
     if not store.get("robinhood_refresh_token"):
         return Status(NAME, NEEDS_LOGIN, ENVIRONMENT, "no sign-in is stored", NEXT)
     return Status(NAME, CONNECTED, ENVIRONMENT,
-                  f"signed in {str(store.get('robinhood_token_issued_at') or '')[:10]}; how long Robinhood keeps this "
+                  f"signed in {_day(store.get('robinhood_token_issued_at'))}; how long Robinhood keeps this "
                   f"sign-in valid is not documented (verify shows whether it still is)", "")
 
 
@@ -178,10 +251,15 @@ def challenge(verifier: str) -> str:
 
 def _why(body: Any) -> str:
     """Robinhood's own short reason for a refusal (the standard ``error`` / ``error_description`` fields of a sign-in
-    answer): untrusted text, so printable characters only and bounded. "" when it gave none."""
+    answer, ``detail`` / ``message`` as its other interfaces answer, or the first words of an answer that is not
+    JSON): untrusted text, so printable characters only and bounded. "" when it gave none."""
+    if isinstance(body, str):
+        body = {"error": body}
     if not isinstance(body, dict):
         return ""
-    words = " - ".join(str(body[k]) for k in ("error", "error_description") if isinstance(body.get(k), str) and body[k])
+    if isinstance(body.get("error"), dict):                  # the agent endpoint's own form: {"error": {"message": ...}}
+        body = {"error": body["error"].get("message")}
+    words = " - ".join(str(body[k]) for k in ("error", "error_description", "detail", "message") if isinstance(body.get(k), str) and body[k])
     return f"; Robinhood says: {printable(words, 120)}" if words else ""
 
 
@@ -286,9 +364,18 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
                           "Try again later: broker_setup.py verify robinhood", None, {"checked": NOT_VERIFIED})
     code, out = _rpc(wire, token, 1, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                                     "clientInfo": {"name": CLIENT_NAME, "version": "1"}})
-    if code in (401, 403):
-        return Status(NAME, REFUSED, ENVIRONMENT, f"the agent endpoint refused the sign-in (HTTP {code})",
+    if code == 401:
+        return Status(NAME, REFUSED, ENVIRONMENT, f"the agent endpoint refused the sign-in (HTTP 401){_why(out)}",
                       "Run: broker_setup.py connect robinhood")
+    if code == 403:
+        # 2026-12-13: 2 of 9 handshakes with the same stored sign-in were answered 403 (no reason this code could read
+        # then) and each was followed, about a minute later, by one that was served. Cause not established. So a 403
+        # is not evidence that the sign-in ended: it is reported as not verified, with Robinhood's own reason when it
+        # gives one, and nothing is sent again from here.
+        return Status(NAME, st.stage, ENVIRONMENT, f"the agent endpoint refused this request (HTTP 403){_why(out)}; one "
+                      "refusal is not proof the sign-in ended (a later request has been served after one)",
+                      "Run again: broker_setup.py verify robinhood   (if it repeats: broker_setup.py connect robinhood)",
+                      None, {"checked": NOT_VERIFIED})
     if code != 200:
         return Status(NAME, st.stage, ENVIRONMENT, f"the agent endpoint did not answer the handshake (HTTP {code})",
                       "Try again later: broker_setup.py verify robinhood", None, {"checked": NOT_VERIFIED})
@@ -303,17 +390,42 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
     by_name = {t["name"]: t for t in listed}
     names = sorted(by_name)
 
-    def marked_read_only(t: dict) -> bool:
+    def marked_read_only(name: str) -> bool:
+        """The endpoint marks it read-only and not destructive, and requires nothing but (NEEDS_ACCOUNT) the account."""
+        t = by_name[name]
         a = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
         schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
-        return a.get("readOnlyHint") is True and a.get("destructiveHint") is not True and not schema.get("required")
-    callable_now = [n for n in REVIEWED_READS if n in by_name and marked_read_only(by_name[n])]
-    served = []
-    for k, name in enumerate(callable_now):
-        c2, o2 = _rpc(wire, token, 10 + k, "tools/call", {"name": name, "arguments": {}})
-        res = o2.get("result") if isinstance(o2, dict) else None
-        if c2 == 200 and isinstance(res, dict) and res.get("isError") is not True:
-            served.append(name)
+        need = schema.get("required") or []
+        return (a.get("readOnlyHint") is True and a.get("destructiveHint") is not True and isinstance(need, list)
+                and all(x == "account_number" and name in NEEDS_ACCOUNT for x in need))
+    callable_now = [n for n in REVIEWED_READS if n in by_name and marked_read_only(n)]
+    calls = iter(range(10, 10 + 1 + MAX_ACCOUNTS * len(NEEDS_ACCOUNT)))
+
+    def call(name: str, args: dict) -> Any:
+        c2, o2 = _rpc(wire, token, next(calls), "tools/call", {"name": name, "arguments": args})
+        return o2 if c2 == 200 else None
+    rows, listed_ok = [], False
+    if "get_accounts" in callable_now:
+        out = call("get_accounts", {})
+        listed_ok, rows = tool_answer(out) is not None, account_rows(out)
+    active = [a for a in rows if a.get("deactivated") is not True and a.get("permanently_deactivated") is not True]
+    asked = active[:MAX_ACCOUNTS]
+    answered = {n: sum(tool_answer(call(n, {"account_number": a["account_number"]})) is not None for a in asked)
+                for n in NEEDS_ACCOUNT if n in callable_now and asked}
+
+    def tails(some: list[dict]) -> str:
+        return ", ".join(sorted(printable(a["account_number"])[-2:] for a in some))
+    agentic = [a for a in rows if a.get("agentic_allowed") is True]
+    if rows:
+        identity = (f"yes: {len(rows)} account(s) answered, ending in {tails(rows)}; Robinhood marks {len(agentic)} of them open "
+                    "to agent trading" + (f" (ending in {tails(agentic)})" if agentic else "")
+                    + ("; this sign-in can read the others too" if len(rows) > len(agentic) else ""))
+    elif "get_accounts" not in callable_now:
+        identity = (f"signed in; {NOT_VERIFIED} beyond that: the account list (get_accounts) is not offered AND marked "
+                    "read-only by the endpoint")
+    else:
+        identity = (f"signed in; {NOT_VERIFIED} beyond that: the account list (get_accounts) "
+                    + ("answered with no account this check can read back" if listed_ok else "was asked and did not answer"))
     reads = [n for n in names if n.startswith("get_")]
     writes = [n for n in names if not n.startswith("get_")]
 
@@ -325,11 +437,15 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
                    (f"{len(writes)} other tool(s) exist on the endpoint and the request guard refuses them" if writes
                     else "the endpoint lists no other tool")
                    + "; the sign-in itself is not read-only (Robinhood offers one scope)"),
-        "account identity": (f"yes: reviewed read tool(s) answered: {', '.join(served)}" if served else
-                             f"signed in; {NOT_VERIFIED} beyond that: no reviewed tool is offered AND marked read-only "
-                             f"by the endpoint ({', '.join(n for n in REVIEWED_READS if n in by_name) or 'none'} listed)"),
-        "positions and balances": (f"tool(s) offered: {', '.join(has('portfolio', 'position', 'balance', 'account'))}"
-                                   if has("portfolio", "position", "balance", "account") else f"{UNAVAILABLE}: no such tool listed"),
+        "account identity": identity,
+        "positions and balances": (
+            ("yes: " if all(v == len(asked) for v in answered.values()) else "partly: ")
+            + "; ".join(f"{n} answered for {v} of {len(asked)} account(s)" for n, v in answered.items())
+            + (f"; {len(rows) - len(asked)} other account(s) not asked (deactivated, or past the first {MAX_ACCOUNTS})"
+               if len(rows) > len(asked) else "") + "; no value is kept or shown") if answered and any(answered.values()) else
+            (f"{NOT_VERIFIED}: asked for {len(asked)} account(s), none answered" if answered else
+             f"tool(s) offered: {', '.join(has('portfolio', 'position', 'balance', 'account'))}; {NOT_VERIFIED} (no account to ask about)"
+             if has("portfolio", "position", "balance", "account") else f"{UNAVAILABLE}: no such tool listed"),
         "market data": (f"tool(s) offered: {', '.join(has('quote'))} (freshness and entitlement not stated by the endpoint)"
                         if has("quote") else f"{UNAVAILABLE}: no quote tool listed"),
         "options data": (f"tool(s) offered: {', '.join(has('option'))}" if has("option") else f"{UNAVAILABLE}: no option tool listed"),
