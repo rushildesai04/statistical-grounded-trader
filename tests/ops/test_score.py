@@ -33,7 +33,7 @@ def test_alert_kinds_quote_the_same_expectation_their_monitor_judges():
     book = next(b for b in live_monitor.BOOKS if b.name == "long book (paper)")
     assert long["ev"] == book.expectancy == -0.0209 and long["go"] is False
     assert long["usd"] == pytest.approx(-0.0209 * 4_956) and long["swing"] == pytest.approx(book.std * 4_956)
-    assert score.line(long) == "expected -$104 (swing about $310): NO-GO"
+    assert score.line(long) == "kind average -$104 (swing about $310): NO-GO"
     fade = score.for_trade("fade", 4_823)
     assert fade["ev"] == 0.0170 and fade["go"] is None              # no db: the tested figure, and no verdict on it
 
@@ -54,7 +54,7 @@ def test_unknown_kind_or_size_is_never_a_silent_go():
     u = score.for_trade("mystery", 1_000)
     assert u["go"] is None and u["usd"] is None and score.line(u) is None
     n = score.for_trade("model_long", None, sigma=0.02)
-    assert n["usd"] is None and n["swing"] is None and n["go"] is True and score.line(n) == "expected +0.25% per day: GO"
+    assert n["usd"] is None and n["swing"] is None and n["go"] is True and score.line(n) == "kind average +0.25% per day: GO"
 
 
 def test_resize_keeps_the_kind_and_rescales_the_dollars():
@@ -78,7 +78,7 @@ def test_a_model_call_is_per_day_and_says_what_its_backtest_cannot_claim():
     # audit 2026-11-15 (red team F-1/F-2): hindsight universe, never live-validated; average and swing are one day's
     s = score.for_trade("model_long", 13_400, sigma=0.074)
     assert s["per"] == "day" and "hindsight" in s["caveat"] and "not yet proven live" in s["caveat"]
-    assert score.line(s) == "expected +$34 a day (swing about $992): GO"
+    assert score.line(s) == "kind average +$34 a day (swing about $992): GO"
     short = score.for_trade("model_short", 10_000, sigma=0.02)
     assert short["per"] == "day" and "hindsight" in short["caveat"] and score.line(short).endswith("a day (swing about $200): NO-GO")
     alert = score.for_trade("alert_long", 5_000)
@@ -94,7 +94,7 @@ def test_a_model_long_follows_the_long_calls_ledger_and_its_stop_rule(tmp_path):
     s = score.for_trade("model_long", 10_000, sigma=0.02, db=db)
     assert s["go"] is False and s["stopped"] == "the long-calls ledger is below its -5% stop rule"
     assert s["usd"] == pytest.approx(25.0)                           # the tested figure is still shown, not rewritten
-    assert score.line(s) == "expected +$25 a day (swing about $200): NO-GO (the long-calls ledger is below its -5% stop rule)"
+    assert score.line(s) == "kind average +$25 a day (swing about $200): NO-GO (the long-calls ledger is below its -5% stop rule)"
     assert score.for_trade("model_short", 10_000, db=db)["stopped"] is None      # the stop is the long book's own
     (tmp_path / "megacap_ext" / "marks.csv").write_text("garbage")   # unreadable ledger: the tested figure stands
     s = score.for_trade("model_long", 10_000, sigma=0.02, db=db)
@@ -143,3 +143,15 @@ def test_the_short_card_never_says_go_on_an_average_that_includes_flagged_shorts
     assert "placeable" not in (s["caveat"] + score.line(s)).lower()
     assert score.line(s) == "average +$13 (swing about $217): no GO / NO-GO (an average of every alert, not of the trades entered)"
     assert score.for_trade("alert_long", 500)["go"] is False                      # other kinds keep their verdict
+
+
+def test_the_card_names_the_figure_an_average_of_the_kind_never_a_forecast_and_an_open_shorts_veto_is_not_an_exit():
+    """Owner 2026-12-14: "the repeated 'expected +$3' appears to be a population average, not an individualized
+    forecast. Present it accordingly"; and an open short's card read "exit veto"."""
+    from pathlib import Path
+
+    page = (Path(score.__file__).parent / "templates" / "trade_charts.html").read_text()
+    assert 'return "kind average " + exp' in page and '"expected " + exp' not in page
+    assert 'if (t.reason === "veto" && !t.exit) fact("your NO"' in page and 'else if (t.reason) fact("exit", t.reason);' in page
+    src = Path(score.__file__).read_text()
+    assert 'f"expected {money}' not in src and 'f"kind average {money}' in src
