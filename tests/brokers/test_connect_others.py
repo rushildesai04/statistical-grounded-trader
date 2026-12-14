@@ -189,7 +189,8 @@ ACCOUNTS = [{"account_number": "555666777", "agentic_allowed": False, "deactivat
 
 
 class Robinhood:
-    def __init__(self, meta=None, register=201, token=200, refresh=True, mcp=200, sse=False, tools=None, accounts=None, fail=()):
+    def __init__(self, meta=None, register=201, token=200, refresh=True, mcp=200, sse=False, tools=None, accounts=None, fail=(), plain=None):
+        self.plain = plain
         self.meta, self.register, self.token, self.refresh, self.mcp, self.sse, self.seen = meta or META, register, token, refresh, mcp, sse, []
         self.tools, self.accounts, self.fail = TOOLS if tools is None else tools, ACCOUNTS if accounts is None else accounts, fail
 
@@ -219,6 +220,8 @@ class Robinhood:
                 out["refresh_token"] = "RR" * 30
             return httpx.Response(200, json=out)
         if url == robinhood.RESOURCE:
+            if self.plain is not None:                    # a refusal that is not JSON and repeats what it was sent
+                return httpx.Response(self.mcp, text=self.plain + request.headers.get("authorization", ""))
             if self.mcp != 200 or request.headers.get("authorization") != "Bearer " + "RA" * 30:
                 return httpx.Response(self.mcp if self.mcp != 200 else 401, json={"error": {"message": "slow down\x1b[31m"}})
             msg = json.loads(body)
@@ -288,7 +291,8 @@ def test_robinhood_registration_needs_no_person_is_done_once_and_a_refusal_says_
     token, said, _o = sign_in(Robinhood(token=400), MemorySecrets())
     assert token is None and "(HTTP 400; Robinhood says: invalid_grant)" in " ".join(said)
     assert robinhood._why({"error": "bad\x1b[31m", "error_description": "x" * 500}).count("x") < 130
-    assert "\x1b" not in robinhood._why({"error": "bad\x1b[31m"}) and robinhood._why({"error": 7}) == "" and robinhood._why("text") == ""
+    assert "\x1b" not in robinhood._why({"error": "bad\x1b[31m"}) and robinhood._why({"error": 7}) == "" and robinhood._why(None) == ""
+    assert robinhood._why({"detail": "Forbidden"}) == "; Robinhood says: Forbidden" and robinhood._why("<html>denied") == "; Robinhood says: <html>denied"
 
 
 @pytest.mark.parametrize("sse", [False, True])
@@ -418,6 +422,15 @@ def test_a_withdrawn_robinhood_sign_in_is_refused_and_an_outage_is_not():
     assert st.stage == core.CONNECTED and st.capabilities == {"checked": "not verified"} and "HTTP 403" in st.detail
     assert st.next_action.startswith("Run again: broker_setup.py verify robinhood") and "\x1b" not in st.detail
     assert len([1 for _m, u, _b in server.seen if u == robinhood.RESOURCE]) == 1                    # asked once, never again
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(mcp=403, plain="<html>Access \x1b[31mdenied " + "z" * 400)), now=NOW)
+    assert "(HTTP 403); Robinhood says: <html>Access ?[31mdenied zzz" in st.detail and len(st.detail) < 420
+    st = robinhood.verify(MemorySecrets(stored), wire_for(Robinhood(mcp=403, plain="no for ")), now=NOW)       # the answer echoes the token
+    assert "Robinhood says: no for Bearer <hidden>" in st.detail and "RA" * 30 not in st.detail
+    w = wire_for(Robinhood())
+    assert w.discover() == ""
+    w._http = httpx.Client(transport=httpx.MockTransport(lambda rq: httpx.Response(400, text="bad " + rq.content.decode())))
+    code, body, _h = w.post(META["token_endpoint"], form={"grant_type": "refresh_token", "refresh_token": "RR" * 30})
+    assert code == 400 and "RR" * 30 not in body and "refresh_token=<hidden>" in body           # a token sent as a form field is hidden too
     # the day shown is the New York day of the stored instant, not the UTC date
     late = MemorySecrets({**stored, "robinhood_token_issued_at": "2026-12-14T00:05:00+00:00"})
     assert robinhood.status(late, NOW).detail.startswith("signed in 2026-12-13 ET;")

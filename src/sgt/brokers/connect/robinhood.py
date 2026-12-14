@@ -175,6 +175,11 @@ class Wire:
         if r is None:
             return code, ("no answer" if code == 0 else None), None
         out = _decode(r)
+        if out is None and code != 200:                      # a refusal that is not JSON: its first words, for _why()
+            text = r.text                                    # with anything secret this request carried taken out
+            for held in [(headers or {}).get("Authorization", "").removeprefix("Bearer "), *(form or {}).values()]:
+                text = text.replace(held, "<hidden>") if len(held) >= 16 else text
+            out = printable(text, 160).strip() or None
         if url == RESOURCE and code == 200 and body.get("method") == "tools/call" and params.get("name") == "get_accounts":
             self._accounts = frozenset(a["account_number"] for a in account_rows(out))
         return code, out, r.headers
@@ -246,12 +251,15 @@ def challenge(verifier: str) -> str:
 
 def _why(body: Any) -> str:
     """Robinhood's own short reason for a refusal (the standard ``error`` / ``error_description`` fields of a sign-in
-    answer): untrusted text, so printable characters only and bounded. "" when it gave none."""
+    answer, ``detail`` / ``message`` as its other interfaces answer, or the first words of an answer that is not
+    JSON): untrusted text, so printable characters only and bounded. "" when it gave none."""
+    if isinstance(body, str):
+        body = {"error": body}
     if not isinstance(body, dict):
         return ""
     if isinstance(body.get("error"), dict):                  # the agent endpoint's own form: {"error": {"message": ...}}
         body = {"error": body["error"].get("message")}
-    words = " - ".join(str(body[k]) for k in ("error", "error_description") if isinstance(body.get(k), str) and body[k])
+    words = " - ".join(str(body[k]) for k in ("error", "error_description", "detail", "message") if isinstance(body.get(k), str) and body[k])
     return f"; Robinhood says: {printable(words, 120)}" if words else ""
 
 
