@@ -31,7 +31,10 @@ HOST = r"(?:[a-z0-9-]{1,40}\.){1,3}(?:schwab|schwabapi)\.com"   # schwabapi.com 
 PATH = r"(?:/[A-Za-z0-9_-]{1,40}){0,3}"
 LISTEN_S, MAX_KEYS, MAX_FRAMES, MAX_FRAME_BYTES, MAX_TIMINGS = 45.0, 10, 4000, 1_000_000, 20_000
 ANSWER_S, RECV_S = 10.0, 2.0
-QUOTE_FIELDS = "0,1,2,3,4,5,8,9,33,34,35"       # as published: symbol, bid, ask, last, bid size, ask size, volume, last size, status, quote time, trade time
+# Field numbers as third-party clients publish them (Schwab's own guide was not readable by this program): symbol,
+# bid, ask, last, bid size, ask size, volume, last size, 33, quote time, trade time. Seen on Schwab 2026-12-13: 34 and
+# 35 are times in milliseconds; 33 came back as a number, so its meaning is not known here. Size units: not verified.
+QUOTE_FIELDS = "0,1,2,3,4,5,8,9,33,34,35"
 CHART_FIELDS = "0,1,2,3,4,5,6,7"
 COMPARE = ("1", "2", "3", "4", "5")              # handed back in memory only, to compare with the request-answer quote
 SYMBOL = r"[A-Z]{1,5}"

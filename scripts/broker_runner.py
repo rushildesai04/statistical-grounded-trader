@@ -53,12 +53,14 @@ def free_feed():
 ALERT_DB, ALERT_DAYS, ALERT_NAMES = Path("reports/ops/ops.db"), 7, 6
 
 
-def alert_names(now: datetime, db: Path = ALERT_DB, limit: int = ALERT_NAMES) -> list[str]:
-    """The symbols the data check looks at beside its two reference names (owner 2026-12-13: "a bounded selection of
+def alert_rows(now: datetime, db: Path = ALERT_DB, limit: int = ALERT_NAMES) -> list[tuple[str, str]]:
+    """(symbol, time posted) for the symbols the data check looks at beside its two reference names (owner 2026-12-13: "a bounded selection of
     current or recent alert symbols, chosen without consulting returns"). The rule, in full: the ``limit`` symbols most
     recently POSTED in the alert log within the last ``ALERT_DAYS`` days, newest first, whatever became of the alert.
     Two columns are read (symbol, time posted) from a database opened read-only: no status, no trade, no price, no
-    result. An unreadable log gives no names, and the check then runs on its reference names and the movers."""
+    result. An unreadable log gives no names, and the check then runs on its reference names and the movers. A name
+    chosen this way may be days old and hardly trading now: the time posted goes into the record as context, so a quiet
+    name is told apart from a failure of the source (owner 2026-12-14). It never changes which names are chosen."""
     import sqlite3
 
     since = (now - timedelta(days=ALERT_DAYS)).astimezone(timezone.utc).isoformat()
@@ -72,7 +74,24 @@ def alert_names(now: datetime, db: Path = ALERT_DB, limit: int = ALERT_NAMES) ->
             c.close()
     except sqlite3.Error:
         return []
-    return [r[0] for r in rows if isinstance(r[0], str)]
+    return [(r[0], r[1]) for r in rows if isinstance(r[0], str) and isinstance(r[1], str)]
+
+
+def alert_names(now: datetime, db: Path = ALERT_DB, limit: int = ALERT_NAMES) -> list[str]:
+    return [s for s, _at in alert_rows(now, db, limit)]
+
+
+def alert_context(rows: list[tuple[str, str]], now: datetime) -> dict:
+    """Hours since each symbol's newest alert was posted; a time that cannot be read gives no entry."""
+    out: dict[str, dict] = {}
+    for s, at in rows:
+        try:
+            d = datetime.fromisoformat(at)
+        except ValueError:
+            continue
+        d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        out[s] = {"alert_age_h": round(max(0.0, (now - d).total_seconds()) / 3600, 1)}
+    return out
 
 
 def data(store, now: datetime, say, clients: dict) -> int:
@@ -93,9 +112,11 @@ def data(store, now: datetime, say, clients: dict) -> int:
     off = (Path(root) / "STREAM_OFF").exists()
     stream = None if off else clients["stream"] if "stream" in clients else schwab_stream.run
     http = clients.get("schwab_http") or ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
+    rows = [] if "symbols" in clients else alert_rows(now)
     try:
         rec = schwab_data.probe(store, http, feed=clients["feed"] if "feed" in clients else free_feed(), now=now,
-                                symbols=tuple(clients["symbols"] if "symbols" in clients else alert_names(now)), stream=stream,
+                                symbols=tuple(clients["symbols"] if "symbols" in clients else [s for s, _at in rows]),
+                                context=clients["context"] if "context" in clients else alert_context(rows, now), stream=stream,
                                 token_client=clients.get("schwab_token_client"), **clients.get("probe", {}))
     finally:
         if "schwab_http" not in clients:
