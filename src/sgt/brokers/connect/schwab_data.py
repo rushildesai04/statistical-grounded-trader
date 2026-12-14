@@ -75,7 +75,7 @@ def _num(v: object) -> float | None:
 
 def _names(d: object, limit: int = 60) -> list[str]:
     """Field NAMES of an answer (never values): how the record confirms or refutes the interface as written."""
-    return sorted(printable(k, 40) for k in d)[:limit] if isinstance(d, dict) else []
+    return sorted(printable(k, 39) for k in d)[:limit] if isinstance(d, dict) else []      # 39: under write()'s backstop
 
 
 def _ms(v: object) -> float | None:
@@ -337,8 +337,15 @@ def summarize(rec: dict) -> dict:
 
 
 def write(rec: dict, root: Path = ROOT) -> Path:
+    """One file a run. A backstop, as for every file this package writes: text that looks like a credential (40 or
+    more characters of a token's alphabet in a row; no field of this record is that long) is never written: the file
+    then says so and holds nothing else of the run."""
     root.mkdir(parents=True, exist_ok=True)
     at = datetime.fromisoformat(rec["started_at"]).astimezone(ET)
     path = root / f"{at:%Y-%m-%d_%H%M}.json"
-    path.write_text(json.dumps({**rec, "summary": summarize(rec)}, indent=1, sort_keys=True))
+    text = json.dumps({**rec, "summary": summarize(rec)}, indent=1, sort_keys=True)
+    if re.search(r"[A-Za-z0-9_\-]{40,}", text):
+        refused = {"rule": rec.get("rule"), "started_at": rec["started_at"], "status": "not written: the record held text that looks like a credential"}
+        text = json.dumps({**refused, "summary": {"status": refused["status"]}}, indent=1, sort_keys=True)
+    path.write_text(text)
     return path

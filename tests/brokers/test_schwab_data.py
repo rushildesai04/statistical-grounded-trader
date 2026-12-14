@@ -156,6 +156,10 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
                     "our feed's on 48 of 48 looks; candles for 10 of 10 symbols; stream test: not run. A measurement of one day, not a decision; "
                     "whether a quote is the national best bid and offer is not shown by it")
     assert data_check.report_line("2026-12-15", tmp_path) is None                                    # a line only on a day it ran
+    # the backstop: a record that somehow held a token-like text is not written; the file says so and the line reports it
+    leaky = schwab_data.write({**rec, "stream": {"status": "done", "why": "x " + ACCESS}}, tmp_path / "leak")
+    assert ACCESS not in leaky.read_text() and json.loads(leaky.read_text())["status"].startswith("not written: ")
+    assert data_check.report_line("2026-12-14", tmp_path / "leak") == "Schwab data check: ran 1 time(s) today, none completed (not written: the record held text that looks like a credential)"
 
 
 @pytest.mark.parametrize("shape,usable", [("published", 6), ("older", 6), ("no symbol", 0)])
@@ -299,6 +303,37 @@ def test_the_stream_test_is_one_bounded_session_logs_out_closes_and_keeps_no_pri
 def test_the_token_is_never_sent_to_an_address_that_is_not_schwabs_own(url):
     rec, first, sock, opened = stream(info={**INFO, "streamerSocketUrl": url})
     assert opened == [] and sock.sent == [] and first == {} and rec["status"].startswith("address refused")
+
+
+def test_the_real_socket_refuses_an_oversized_frame_inside_the_library(monkeypatch):
+    import websockets.sync.client as client
+
+    made = {}
+
+    class Conn:
+        def recv(self, timeout=None):
+            made["timeout"] = timeout
+            raise TimeoutError
+
+        def send(self, text):
+            made["sent"] = text
+
+        def close(self):
+            made["closed"] = True
+
+    def connect(url, **kw):
+        made.update(url=url, kw=kw)
+        return Conn()
+    monkeypatch.setattr(client, "connect", connect)
+    sock = schwab_stream._open("wss://streamer-api.schwab.com/ws")
+    assert made["kw"]["max_size"] == schwab_stream.MAX_FRAME_BYTES == 1_000_000 and made["kw"]["max_queue"] == 16
+    assert made["kw"]["open_timeout"] == schwab_stream.ANSWER_S and made["kw"]["close_timeout"] == 5.0
+    sock.settimeout(2.0)
+    with pytest.raises(TimeoutError):
+        sock.recv()
+    sock.send("x")
+    sock.close()
+    assert (made["timeout"], made["sent"], made["closed"]) == (2.0, "x", True)
 
 
 def test_each_stream_trouble_is_a_recorded_state_and_the_socket_is_still_closed():

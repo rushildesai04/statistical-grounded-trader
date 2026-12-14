@@ -41,7 +41,7 @@ def report_line(day: str, root: Path = ROOT) -> str | None:
     if not recs:
         return None
     if not done:
-        return f"Schwab data check: ran {len(recs)} time(s) today, none completed ({_plain(recs[-1].get('status'))})"
+        return f"Schwab data check: ran {len(recs)} time(s) today, none completed ({_plain(recs[-1].get('status'), 70)})"
     s = ([d for d in done if d.get("hours") == "regular"] or done)[-1]
     hours = {"regular": "regular hours", "pre": "pre-market", "post": "post-market"}.get(s.get("hours"), "hours not recorded")
     asked = s.get("pairs_asked") if isinstance(s.get("pairs_asked"), int) else s.get("looks")

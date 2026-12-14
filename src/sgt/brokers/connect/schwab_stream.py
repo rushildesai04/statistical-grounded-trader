@@ -29,7 +29,7 @@ from sgt.brokers.connect.core import printable
 ALLOWED = frozenset({("ADMIN", "LOGIN"), ("ADMIN", "LOGOUT"), ("LEVELONE_EQUITIES", "SUBS"), ("CHART_EQUITY", "SUBS")})
 HOST = r"(?:[a-z0-9-]{1,40}\.){1,3}(?:schwab|schwabapi)\.com"   # schwabapi.com is where the token already goes
 PATH = r"(?:/[A-Za-z0-9_-]{1,40}){0,3}"
-LISTEN_S, MAX_KEYS, MAX_FRAMES, MAX_FRAME_BYTES = 45.0, 10, 4000, 1_000_000
+LISTEN_S, MAX_KEYS, MAX_FRAMES, MAX_FRAME_BYTES, MAX_TIMINGS = 45.0, 10, 4000, 1_000_000, 20_000
 ANSWER_S, RECV_S = 10.0, 2.0
 QUOTE_FIELDS = "0,1,2,3,4,5,8,9,33,34,35"       # as published: symbol, bid, ask, last, bid size, ask size, volume, last size, status, quote time, trade time
 CHART_FIELDS = "0,1,2,3,4,5,6,7"
@@ -54,14 +54,38 @@ def address(info: object) -> tuple[str, str] | None:
     return f"wss://{host}{u.path or ''}", host
 
 
-def _open(url: str):
-    import websocket                                     # websocket-client; imported here so nothing else loads it
+class _Socket:
+    """The real socket (the ``websockets`` library's blocking client). ``max_size`` makes the library refuse a frame
+    larger than ``MAX_FRAME_BYTES`` before it is held in memory (it closes the connection instead), and its receive
+    queue holds a few frames at most: what a peer can make this process keep is bounded by the library, not by a
+    check made after the fact."""
 
-    return websocket.create_connection(url, timeout=ANSWER_S, enable_multithread=False)
+    def __init__(self, url: str) -> None:
+        from websockets.sync.client import connect       # imported here so nothing else loads it
+
+        self._conn = connect(url, max_size=MAX_FRAME_BYTES, max_queue=16, open_timeout=ANSWER_S, close_timeout=5.0,
+                             user_agent_header=None, compression=None)
+        self._wait = ANSWER_S
+
+    def settimeout(self, seconds: float) -> None:
+        self._wait = seconds
+
+    def send(self, text: str) -> None:
+        self._conn.send(text)
+
+    def recv(self) -> object:
+        return self._conn.recv(timeout=self._wait)
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def _open(url: str) -> _Socket:
+    return _Socket(url)
 
 
 def _timed_out(exc: BaseException) -> bool:
-    return isinstance(exc, TimeoutError) or type(exc).__name__ == "WebSocketTimeoutException"
+    return isinstance(exc, TimeoutError)
 
 
 def _kind(v: object) -> str:
@@ -148,7 +172,7 @@ def run(info: object, token: str, names: list[str], *, connect: Callable[[str], 
             service = printable(d.get("service"), 24)
             if state["first_data"] is None and state["subs_at"] is not None:
                 state["first_data"] = round(m - state["subs_at"], 2)
-            if isinstance(d.get("timestamp"), (int, float)) and 1e11 < d["timestamp"] < 1e14:
+            if isinstance(d.get("timestamp"), (int, float)) and 1e11 < d["timestamp"] < 1e14 and len(lags) < MAX_TIMINGS:
                 lags.append(at - d["timestamp"] / 1000)
             for row in d["content"][:200]:
                 if not isinstance(row, dict) or not isinstance(row.get("key"), str) or row["key"] not in keys:
@@ -165,7 +189,7 @@ def run(info: object, token: str, names: list[str], *, connect: Callable[[str], 
                 if service == "LEVELONE_EQUITIES":
                     if sym not in first:
                         first[sym] = {k: row[k] for k in COMPARE if isinstance(row.get(k), (int, float)) and not isinstance(row.get(k), bool)}
-                    if _kind(row.get("34")) == "time":
+                    if _kind(row.get("34")) == "time" and len(quote_lags) < MAX_TIMINGS:
                         quote_lags.append(at - row["34"] / 1000)
 
     def listen(until: float, done: Callable[[], bool]) -> None:
