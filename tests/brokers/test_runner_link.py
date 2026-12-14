@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import stat
 import sys
 from datetime import datetime, timedelta, timezone
@@ -788,3 +789,108 @@ def test_the_page_is_rebuilt_after_a_link_changes_so_a_weekend_hand_over_is_not_
     assert "broker_runner.py check" in job
     after = sh[sh.index(job):sh.index(job) + 400]
     assert '"$0" job books' in after                 # the page's own job: a failed build is named as the page's, not the link's
+
+
+# --- owner 2026-12-14: the link file keeps its user and its mode, on every path that can write it ----------------------
+# "Verify the regular refresh job, setup flow, hand-over, and diagnostic helper all preserve the required user and
+# permissions. Add a focused regression check if this path is not covered. Do not rely on a future deployment restart
+# to repair ownership." (A script run as root over a shell at 08:07 ET replaced the link file; the 08:20 ET check, run
+# as the job user, stopped with PermissionError.)
+
+def _as_user(monkeypatch, uid):
+    from sgt.brokers import store_owner
+    monkeypatch.setattr(store_owner.os, "geteuid", lambda: uid)
+
+
+def test_a_hand_over_a_renewal_and_a_check_each_leave_the_link_file_this_users_and_private(store, tmp_path):
+    folder, me = tmp_path / "secrets" / runner.FOLDER, os.geteuid()
+
+    def file():
+        s = (folder / "schwab.json").stat()
+        return s.st_uid, stat.S_IMODE(s.st_mode)
+    assert store.adopt("schwab", schwab_bundle()) == "" and file() == (me, 0o600)                     # the hand-over
+    store.put("schwab_refresh_token", "N" * 60)
+    assert file() == (me, 0o600)                                                                       # a renewal
+    br, out = runner_cmd(), []
+    assert br.main(["check"], say=out.append, now=NOW, clients=clients(Schwab())) == 0                # the scheduled check
+    assert file() == (me, 0o600) and stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert (folder / ".lock").stat().st_uid == me and stat.S_IMODE((folder / ".lock").stat().st_mode) == 0o600
+    assert store.foreign("schwab") == "" and store.foreign("webull") == ""                             # webull: not there
+
+
+def test_a_process_that_is_not_the_stores_user_reads_makes_and_writes_nothing(store, tmp_path, monkeypatch):
+    from sgt.brokers import store_owner
+    assert store.adopt("schwab", schwab_bundle()) == ""
+    folder = tmp_path / "secrets" / runner.FOLDER
+    before = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in folder.iterdir()}
+    real = os.geteuid()
+    _as_user(monkeypatch, 0 if real else 1)                               # root, typed over a shell
+    with pytest.raises(store_owner.WrongUser) as e:
+        runner.FileSecrets(tmp_path / "secrets")
+    assert "belongs to user id" in str(e.value) and "nothing was read or written" in str(e.value) and no_secret(str(e.value))
+    with pytest.raises(store_owner.WrongUser):
+        with runner.locked(tmp_path / "secrets"):
+            pass
+    with pytest.raises(store_owner.WrongUser):
+        schwab_token_store.FileTokenStore(tmp_path / "secrets")
+    # the command says it in words, asks no broker anything and writes no state
+    br, out, s = runner_cmd(), [], Schwab()
+    for argv, kw in ((["check"], {}), (["data"], {}), (["adopt", "schwab"], {"stdin": io.StringIO(json.dumps(schwab_bundle(0.5)))}),
+                     (["forget", "schwab"], {})):
+        assert br.main(argv, say=out.append, now=NOW, clients=clients(s), **kw) == 2
+        assert out[-1].startswith("broker link: the private store") and "deploy/entrypoint.sh" in out[-1]
+    assert s.seen == [] and not (tmp_path / link_state.STATE).exists()
+    # a store that is not made yet is not made by root inside another user's folder
+    if real:                                                              # (run as root, the folder is root's own)
+        with pytest.raises(store_owner.WrongUser):
+            runner.FileSecrets(tmp_path / "elsewhere" / "secrets")
+    assert not (tmp_path / "elsewhere").exists()
+    assert {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in folder.iterdir()} == before
+    # the store's own user is let through again, and so is root in a place that is root's own
+    monkeypatch.undo()
+    assert store_owner.gap(tmp_path / "secrets", runner.FOLDER) == "" and store_owner.gap(tmp_path / "new" / "one") == ""
+
+
+def test_a_link_file_of_another_user_is_its_own_row_in_words_and_the_broker_is_not_asked(store, tmp_path, monkeypatch):
+    assert store.adopt("schwab", schwab_bundle()) == "" and store.adopt("webull", webull_bundle()) == ""
+    s, w = Schwab(), Webull(statuses=("NORMAL",))
+    ok = runner.run(store, NOW, clients=clients(s, w), say=lambda t: None)
+    assert ok["links"]["schwab"]["stage"] == core.CONNECTED
+    asked = len(s.seen)
+    real = os.lstat
+    link = str(tmp_path / "secrets" / runner.FOLDER / "schwab.json")
+
+    def lstat(p, *a, **k):                                                # the file as a root shell left it
+        r = real(p, *a, **k)
+        return os.stat_result((r.st_mode, r.st_ino, r.st_dev, r.st_nlink, 0 if os.geteuid() else 1, r.st_gid, r.st_size,
+                               r.st_atime, r.st_mtime, r.st_ctime)) if str(p) == link else r
+    monkeypatch.setattr(runner.os, "lstat", lstat)
+    said = []
+    state = runner.run(store, NOW + timedelta(hours=10), clients=clients(s, w), say=said.append)
+    row = state["links"]["schwab"]
+    assert row["stage"] == link_state.UNVERIFIED and row["fails"] == 1 and row["last_ok_at"] == ok["links"]["schwab"]["last_ok_at"]
+    assert "the link file belongs to user id" in row["detail"] and "PermissionError" not in row["detail"]
+    assert len(s.seen) == asked and state["links"]["webull"]["stage"] == core.CONNECTED          # Schwab not asked; Webull still checked
+    assert no_secret(json.dumps(state)) and no_secret("\n".join(said))
+    monkeypatch.undo()
+    # a file others can read is not used either, and says so
+    os.chmod(link, 0o644)
+    assert "can be read by other users (mode 0644)" in store.foreign("schwab")
+    os.chmod(link, 0o600)
+    assert store.foreign("schwab") == ""
+
+
+def test_every_scheduled_and_hand_typed_runner_command_drops_to_the_job_user_first():
+    entry = (ROOT / "deploy/fly/entrypoint.sh").read_text()
+    drop = entry.index('exec setpriv --reuid=sgt --regid=sgt --init-groups "$0" "$@"')
+    assert entry.index('if [ "$(id -u)" = "0" ]; then') < drop
+    # nothing is run before the drop: every branch that starts a command comes after it
+    for first in ('if [ "${1:-}" = "brokerlink" ]; then', 'if [ "${1:-}" = "job" ]; then', "python "):
+        assert entry.index(first) > drop, first
+    # every scheduled line goes through that file, so no job runs as another user
+    cron = [l for l in (ROOT / "deploy/fly/crontab").read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    jobs = [l for l in cron if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", l.strip())]
+    assert len(jobs) > 20 and all(" /app/deploy/entrypoint.sh job " in l for l in jobs)
+    # and the Mac's hand-over runs the same file (never python by itself on the runner)
+    bs = (ROOT / "scripts/broker_setup.py").read_text()
+    assert '/app/deploy/entrypoint.sh brokerlink' in bs and "python /app/scripts/broker_runner.py" not in bs

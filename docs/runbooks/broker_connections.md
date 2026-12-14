@@ -48,6 +48,22 @@ A sign-in completed on the Mac is a local read-only link. It is not an unattende
 | Weekly (Schwab) | `python scripts/broker_setup.py connect schwab` | Schwab's refresh token lasts 7 days and no program can renew it. The command signs in again in the browser and, because the link lives on the runner, goes straight to the hand-over question |
 | Remove | `python scripts/broker_setup.py disconnect schwab --runner` | deletes our copy on the runner (the runner's word for it is `forget`). It does not withdraw the authorization at the broker: do that in the broker's own settings. The volume keeps daily snapshots for 14 days: a deleted file stays in them until they age out, so withdrawing at the broker is what ends a sign-in for certain |
 
+Whose the link files are (2026-12-14). Every scheduled job, every hand-over and every check runs as the unprivileged
+job user `sgt`: `/app/deploy/entrypoint.sh` (in the repository `deploy/fly/entrypoint.sh`) drops to it before it runs anything, and both the schedule and the Mac's
+`broker_setup.py` call only that file. A command typed directly over `fly ssh` is root. On 2026-12-14 a diagnostic
+script run that way asked for a Schwab token at 08:07 ET; the renewal replaced the link file, the new file belonged to
+root, and the 08:20 ET check stopped with `PermissionError` until a restart re-owned the volume. Since then:
+
+| Path | What keeps the user and the mode |
+|---|---|
+| Scheduled check and renewal (`job brokerlink`), data check (`job schwabdata`) | run as `sgt` through `entrypoint.sh`; the link file is written 0600 in a 0700 folder (tested after a hand-over, a renewal and a check) |
+| Hand-over, removal, check by hand (`entrypoint.sh brokerlink …`) | the same file, so the same user |
+| Setup on the Mac (`broker_setup.py`) | the macOS keychain; no file store is used there |
+| Any other process (a root shell, a diagnostic script) | refused before the store is touched (`sgt.brokers.store_owner`): the link store, its lock, the order path's token store and the token manager's lock file each stop with a sentence that names the two users; nothing is read, made or written |
+| A link file that already belongs to another user, or that others can read | the check's row says so in words (`could not be verified`, counted like any failed check) and the broker is not asked. It is not repaired from the runner: the job user cannot re-own a file, and root is refused |
+
+A diagnostic script is run as the job user (`setpriv --reuid=sgt --regid=sgt --init-groups python …`), never as root.
+
 What is true after each answer of a hand-over (2026-12-06):
 
 | The runner answers | On the runner | On the Mac |

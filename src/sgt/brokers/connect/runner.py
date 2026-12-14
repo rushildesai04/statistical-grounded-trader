@@ -60,12 +60,13 @@ import fcntl
 import json
 import os
 import re
+import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from sgt.brokers import link_state
+from sgt.brokers import link_state, store_owner
 from sgt.brokers.connect import schwab, webull
 from sgt.brokers.connect.core import CONNECTED, EXPIRED, REFUSED, ReadOnlyHttp, Secrets, Status, printable
 from sgt.brokers.link_state import NOT_LINKED, NOT_SUPPORTED, STATE, UNVERIFIED
@@ -157,6 +158,9 @@ class FileSecrets:
     def __init__(self, root: Path) -> None:
         # mkdir(parents=True) gives a missing PARENT the default mode, so the secret store itself is made first,
         # private, when it does not exist yet (the token store of the order path makes it 0700 the same way)
+        # 2026-12-14: only the store's own user gets past this line (sgt.brokers.store_owner: a root shell once
+        # replaced the link file, and the job user could not read it)
+        store_owner.require(Path(root), FOLDER)
         Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
         self.root = Path(root) / FOLDER
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -191,6 +195,21 @@ class FileSecrets:
 
     def linked(self, broker: str) -> bool:
         return self._path(broker).exists()
+
+    def foreign(self, broker: str) -> str:
+        """"" when ``broker``'s link file is this user's and private (or is not there); else the sentence. The file is
+        not opened and not repaired: the job user cannot re-own it, and a wider mode is a fault to be seen."""
+        try:
+            s = os.lstat(self._path(broker))
+        except FileNotFoundError:
+            return ""
+        me = os.geteuid()
+        if s.st_uid != me:
+            return (f"the link file belongs to user id {s.st_uid} and this check runs as user id {me}: it cannot be "
+                    "read until its owner is put right")
+        if stat.S_IMODE(s.st_mode) & 0o077:
+            return f"the link file can be read by other users (mode {stat.S_IMODE(s.st_mode):04o}): it is not used until it is private"
+        return ""
 
     def get(self, name: str) -> str | None:
         b = _broker_of(name)
@@ -236,6 +255,7 @@ def store_root() -> Path | None:
 def locked(root: Path) -> Iterator[None]:
     """One process at a time uses the links: the scheduled check, a hand-over and a removal never interleave (a
     renewal that is half done when a new sign-in arrives would store the older token over the newer one)."""
+    store_owner.require(Path(root), FOLDER, f"{FOLDER}/.lock")
     Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(root) / FOLDER
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -283,7 +303,9 @@ def check(broker: str, store: FileSecrets, now: datetime, before: dict | None = 
     if not store.linked(broker):
         return {**row, "stage": NOT_LINKED, "detail": "no sign-in has been handed to the runner", "last_ok_at": None}
     try:
-        st = _verify(broker, store, now, clients or {})
+        # 2026-12-14: a link file of another user (or one others can read) is said in words, and the broker is not asked
+        why = store.foreign(broker)
+        st = Status(broker, UNVERIFIED, "-", why) if why else _verify(broker, store, now, clients or {})
     except Exception as exc:  # noqa: BLE001 - one broker's failure is its row; it never stops the other, never raises a text
         st = Status(broker, UNVERIFIED, "-", f"the check stopped ({type(exc).__name__})")
     raw = st.capabilities or {}

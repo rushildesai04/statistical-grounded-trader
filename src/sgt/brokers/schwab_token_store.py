@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from sgt.brokers import store_owner
 from sgt.core.secrets import MissingSecretError, get_secret
 
 STORE_ENV = "SGT_SECRET_STORE_DIR"
@@ -37,6 +38,7 @@ def _ts(v: str | None) -> datetime | None:
 class FileTokenStore:
     def __init__(self, root: Path, base_get: Callable[..., "str | None"] = get_secret) -> None:
         self.root, self._base = Path(root), base_get
+        store_owner.require(self.root, FILE)       # 2026-12-14: only the store's own user reads or writes it
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.root, 0o700)
 
