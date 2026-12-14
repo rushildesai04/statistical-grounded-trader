@@ -92,8 +92,13 @@ def test_a_stale_exit_price_is_used_exactly_as_before_and_its_age_is_on_record(t
     fade.monitor(plain, sent_plain.append, lambda s, since=None: 9.0, now=now)
     r, p = row(db), row(plain)
     # 2026-12-10: the feed provenance of the entry and the exit carries the print's own time: a record, like NEW
+    # 2026-12-14 (entry-look-v1): so does the entry's timing record (the source print's time and the seconds to it)
     old = [k for k in r if k not in NEW and k not in ("est_last_print_at", "est_print_at", "created_at", "entry_feed",
-                                                      "exit_feed")]
+                                                      "exit_feed", "entry_look")]
+    look, plain_look = json.loads(r["entry_look"]), json.loads(p["entry_look"])
+    timed = ("print_at", "print_after_start_s", "decided_after_print_s")     # only what needs the print's own time
+    assert {k: v for k, v in look.items() if k not in timed} == {k: v for k, v in plain_look.items() if k not in timed}
+    assert all(plain_look[k] is None for k in timed) and look["print_at"] is not None
     assert {k: r[k] for k in old} == {k: p[k] for k in old}                  # nothing but the record differs
     assert (r["status"], r["reason"], r["est_exit"], r["est_exit_at"]) == ("est_closed", "60 min", 9.0, iso(now))
     # the same entry text. The exit texts (2026-12-08, the short wording) differ only in how the price is known:
