@@ -461,6 +461,61 @@ def on_alert(db: OpsStore, a: LiveAlert, now: datetime | None = None) -> str:
 
 SWEEP_EVERY = 10.0      # seconds: while entries are being worked on, open positions are re-checked at least this often
 
+# --- stop looks between the passes (owner 2026-12-14: "Address the 10-second versus 2-second mismatch") -----------------
+# The registered stop study (prereg_fade_stop_slippage_2026-11-09) triggers on the first print at or over the level on
+# the FULL tape and prices the cover over the 2 seconds after it. The live book polled the one-exchange feed's last
+# print once a pass, every 10 s. Measured on all 15 live stops to 2026-12-14: the look that booked the stop came a
+# median 6.7 s (longest 17.9 s) after the feed's own first print over the level.
+# stop-look-v2: between two passes the open shorts, and nothing else, are looked at every STOP_LOOK_S, by the same exit
+# check (same level, same print, same booking). What this does NOT give: a look within 2 s of the full tape's crossing.
+# The feed is one exchange; its last print moves only when that exchange prints a round lot, and on 2026-12-14 that was
+# 0.8 to 4.3 s after the full tape's first trade over the level (once 322 s, SCAG 2026-11-23). No other feed is read.
+# Bounded: one request per open short per look, and the looks slow down so that they never ask for more than
+# STOP_LOOKS_A_MINUTE requests a minute however many shorts are open (the vendor's limit is shared, vendor_budget).
+STOP_LOOK_RULE = "stop-look-v2 2026-12-14"
+STOP_LOOK_S = 2.0
+STOP_LOOKS_A_MINUTE = 60
+LOOK_PASS, LOOK_BETWEEN = "pass", "between passes"
+_LOOKS: dict[int, dict] = {}              # open short -> its looks so far in THIS process (a record, never a rule)
+_LOOKS_MAX = 64
+
+
+def stop_look_every(open_shorts: int) -> float:
+    """Seconds between two looks between the passes: STOP_LOOK_S, longer when more shorts are open than the request
+    bound allows at that pace (3 open: 3 s; 6 open: 6 s)."""
+    return max(STOP_LOOK_S, max(0, int(open_shorts)) * 60.0 / STOP_LOOKS_A_MINUTE)
+
+
+def _looked(rid: int, kind: str) -> dict:
+    """Note one look at an open short and return its timing record: which kind of look, the seconds since the look
+    before it (None on the first one this process made), how many looks, the longest gap between two of them."""
+    now, m = monotonic(), _LOOKS.get(rid)
+    if m is None:
+        if len(_LOOKS) >= _LOOKS_MAX:                 # bounded: rows that closed elsewhere are dropped, oldest first
+            _LOOKS.pop(next(iter(_LOOKS)))
+        m = _LOOKS[rid] = {"n": 0, "last": None, "max_gap": None}
+    gap = None if m["last"] is None else now - m["last"]
+    m["n"], m["last"] = m["n"] + 1, now
+    if gap is not None:
+        m["max_gap"] = gap if m["max_gap"] is None else max(m["max_gap"], gap)
+    return {"rule": STOP_LOOK_RULE, "look": kind, "every_s": STOP_LOOK_S, "pass_every_s": SWEEP_EVERY,
+            "since_prev_look_s": None if gap is None else round(gap, 2), "looks": m["n"],
+            "longest_gap_s": None if m["max_gap"] is None else round(m["max_gap"], 2)}
+
+
+def look_stops(db: OpsStore, send, quote: Quote, now: datetime | None = None) -> int:
+    """Between two passes: the exit check of every open short and nothing else (no entry, no qualification, no
+    heartbeat). The same ``_exit`` the pass runs, so the level, the print it reads, the booked price, the texts and
+    the records are the pass's own. Returns how many shorts were open (0: no request was made)."""
+    with db.read() as c:                                  # a read: it does not wait for a writer
+        held = c.execute("SELECT * FROM fade_trades WHERE status='open' ORDER BY id").fetchall()
+    for r in held:
+        try:
+            _exit(db, send, quote, r, now or utcnow(), look=LOOK_BETWEEN)
+        except Exception:  # noqa: BLE001 - one bad row must not stall the others; logged with its id
+            log.exception("stop look of fade row %s failed", r["id"])
+    return len(held)
+
 
 def monitor(db: OpsStore, send, quote: Quote, now: datetime | None = None, borrow: Borrow | None = None,
             context: Callable[[str], dict] | None = None, news: NewsCheck | None = None,
@@ -924,7 +979,9 @@ def _veto_text(db: OpsStore, send, r, px: float, now: datetime, out: datetime, c
 
 
 def _vetoed(db: OpsStore, rid: int) -> bool:
-    with db.tx() as c:
+    # 2026-12-14 (stop-look-v2): a read, not a write transaction. This runs at every look of an open short, now every
+    # 2 s; it only selects, and a read takes no write lock, so the looks never queue behind or ahead of a writer.
+    with db.read() as c:
         return c.execute("SELECT 1 FROM approvals WHERE strategy=? AND kind='fadeexit' AND status='rejected'",
                          (f"fade:{rid}",)).fetchone() is not None
 
@@ -1003,7 +1060,8 @@ def _print_at(saw: dict, px: float | None) -> str | None:
     return at if isinstance(at, str) and at else None
 
 
-def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
+def _exit(db: OpsStore, send, quote: Quote, r, now: datetime, look: str = LOOK_PASS) -> None:
+    seen = _looked(r["id"], look)                # the timing of this look (stop-look-v2): a record, never a rule
     px = quote(r["symbol"])
     saw = (getattr(quote, "seen", None) or {}).get(r["symbol"]) or {}     # what this look saw (a record, not a rule)
     saw = saw if isinstance(saw, dict) else {}
@@ -1012,7 +1070,11 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
     if fresh:
         # the mark's own print time beside it; None when this look gave none, so an older time never stays on a
         # newer price
-        _set(db, r["id"], "open", est_last=px, est_last_print_at=_print_at(saw, px))
+        at = _print_at(saw, px)
+        # 2026-12-14: written only when the mark moved. A look every 2 s that finds the same print (a quiet or halted
+        # stock) used to be one identical write each; the row already holds exactly these two values.
+        if px != r["est_last"] or at != (r["est_last_print_at"] if "est_last_print_at" in r.keys() else None):
+            _set(db, r["id"], "open", est_last=px, est_last_print_at=at)
     last = px if fresh else r["est_last"]
     end, why_end = _exit_at(r["session"], started)
     vetoed = r["reason"] == VETO and _vetoed(db, r["id"])
@@ -1028,7 +1090,9 @@ def _exit(db: OpsStore, send, quote: Quote, r, now: datetime) -> None:
               exit_source_safe(now, src, last, held, carried=True, why=why_none))
     if _set(db, r["id"], "open", status="est_closed", est_exit=exit_px, est_exit_at=iso(now), reason=why,
             exit_feed=_feed_json(now, print_exchange=saw.get("x") if fresh else None,
-                                 print_at=_print_at(saw, px) if fresh else None), **source):
+                                 print_at=_print_at(saw, px) if fresh else None),
+            stop_look=json.dumps(seen), **source):
+        _LOOKS.pop(r["id"], None)
         with db.tx() as c:                    # a NO after the exit is answered "already closed", never acted on
             c.execute("UPDATE approvals SET status='expired', decided_at=?, result='trade closed' WHERE strategy=? "
                       "AND kind='fadeexit' AND status='pending'", (iso(now), f"fade:{r['id']}"))

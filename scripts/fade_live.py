@@ -55,6 +55,7 @@ SESSION_SECRET = "tg_fade_session"
 DEVICE = "SGT fade listener (Fly)"              # how the session shows in Telegram > Settings > Devices
 BARS = Path("data/fast")                       # own store: never mixes with research bar stores
 TICK = 10                                      # seconds between monitor passes (approval -> entry latency)
+STOP_LOOK_MARGIN_S = 0.5                       # no look between passes this close to the next pass (it looks first itself)
 CONTEXT_BUDGET = 8.0                           # seconds for all informational lookups of one trade text
 ALERT_CONTEXT_EVERY = 10                       # seconds between passes of the every-alert source reads (alert_context)
 POLL_EVERY = 3600                              # seconds between gap-filling channel polls (research record)
@@ -62,6 +63,7 @@ FORWARD_START = datetime(2026, 10, 30, tzinfo=timezone.utc)   # alert_fade_forwa
 MAX_FADE_TEXTS_DAY = 40
 MAX_PILOT_TEXTS_DAY = 150                       # real-money texts: own counter, never crowded out by paper
 VOID_AFTER = timedelta(days=3)                 # SIP bars still missing after this -> void
+HALT_RECHECK_S = 8.0                           # one halt judgement of the same stale print serves the looks of this long
 STALE_QUOTE = timedelta(seconds=90)            # older IEX print + a large move = likely halted (RAYA 2026-11-06)
 SEEN_MAX = 500                                 # symbols the live quote remembers its last answer for
 HALT_MOVE = 0.10                               # high/low range in the 5 min before the last print that looks like LULD
@@ -147,6 +149,20 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc), role
     same day was only quiet on IEX while trading every minute on SIP; skipping it diverged from the research rule, so a
     stale print WITHOUT such a move is still used (thin on IEX, not halted)."""
     seen: dict[str, dict] = {}                  # symbol -> what the last call saw (2026-11-24: a record, never a rule)
+    halt_seen: dict[str, tuple] = {}            # symbol -> (print time, verdict, when judged): see _halted below
+
+    def _halted(symbol: str, at: datetime) -> bool:
+        """``halted_like`` for a stale print, asked at most once every HALT_RECHECK_S while the print is the same one.
+        2026-12-14 (stop-look-v2): the open shorts are now looked at every 2 s, and each look of a halted stock would
+        otherwise add one bars request. A pass (every 10 s) still judges afresh, as it always did."""
+        was = halt_seen.get(symbol)
+        if was is not None and was[0] == at and time.monotonic() - was[2] < HALT_RECHECK_S:
+            return was[1]
+        verdict = halted_like(client, symbol, at)
+        if len(halt_seen) >= SEEN_MAX:
+            halt_seen.pop(next(iter(halt_seen)))
+        halt_seen[symbol] = (at, verdict, time.monotonic())
+        return verdict
 
     def quote(symbol: str, since: datetime | None = None) -> float | None:
         """``since``: only a print at or after it is a price (entry: the tested bar's start, fade.entry_start).
@@ -178,7 +194,7 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc), role
                 note["why"] = (f"no free-feed print at or after the entry bar yet (its last print "
                                f"{at.astimezone(fade.ET):%H:%M:%S} ET)")
                 return None
-            if now() - at > STALE_QUOTE and halted_like(client, symbol, at):
+            if now() - at > STALE_QUOTE and _halted(symbol, at):
                 log.info("quote %s stale (%s) after a large move: likely halted, no price yet", symbol, at.isoformat())
                 note["why"] = (f"free-feed print {at.astimezone(fade.ET):%H:%M:%S} ET is over "
                                f"{int(STALE_QUOTE.total_seconds())} s old after a large move (likely halted)")
@@ -611,6 +627,32 @@ def ai_bars(client: httpx.Client, symbol: str, start: datetime, end: datetime,
     return pd.DataFrame()
 
 
+async def looks_between_passes(run_look, *, tick: float = TICK, clock=time.monotonic, sleep=asyncio.sleep) -> int:
+    """Spend the ``tick`` between two passes looking at the open shorts (stop-look-v2, owner 2026-12-14).
+    ``run_look()`` runs one look and returns how many shorts were open; the next look comes ``fade.stop_look_every``
+    of that later (2 s, longer when many are open, so the looks stay inside their request bound); when none is open
+    it is the only look of this tick (one database read, no request). No look is started
+    within STOP_LOOK_MARGIN_S of the next pass, which checks the exits first itself. A look that fails is logged and
+    the looks go on. Returns the number of looks made. The wait is never longer than the tick: a slow look only
+    means fewer looks, never a later pass than the look itself took."""
+    until, wait, n = clock() + tick, fade.STOP_LOOK_S, 0
+    while True:
+        left = until - clock()
+        if left <= 0:
+            return n
+        await sleep(min(wait, left))
+        if until - clock() < STOP_LOOK_MARGIN_S:
+            continue
+        try:
+            held = await run_look()
+            n += 1
+            # nothing open: a short opens only in a pass, so there is nothing to look at before the next one
+            wait = fade.stop_look_every(held) if held else tick
+        except Exception:  # noqa: BLE001 - a look must never stop the loop; the next pass checks the exits
+            log.exception("stop look failed")
+            wait = fade.STOP_LOOK_S
+
+
 class AIState:
     """Per-trade review loop state: the OpenAI client and when the model was last confirmed."""
 
@@ -852,6 +894,14 @@ async def run() -> int:
     short_thread, long_thread = own_thread.OwnThread("short-book"), own_thread.OwnThread("long-book")
     short_pace, long_pace = own_thread.Pace(ops_dir, "short book", TICK), own_thread.Pace(ops_dir, "long book", LONG_EVERY)
 
+    def stop_look() -> int:
+        """Between two passes (stop-look-v2, owner 2026-12-14): the exit check of the open shorts only. Not run while
+        the feed cannot be read (the pass's own guard decides that; this never probes or texts). Returns how many
+        shorts were open, so the loop can pace the next look inside the request bound."""
+        if health.blocked():
+            return 0
+        return fade.look_stops(db, send, quote)
+
     def short_pass() -> None:                  # the pace is taken at every stop check, not once a pass
         # 2026-12-10 (feed-failure-v1): reconciliation and the failure text run every pass on the database alone;
         # while the feed cannot be read the book's own pass (entries and exit checks) does not run at all.
@@ -876,7 +926,10 @@ async def run() -> int:
             except Exception:  # noqa: BLE001 - real-money step must never stop the paper book; logged
                 log.exception("real fade step failed")
             n += 1
-            await asyncio.sleep(TICK)
+            # stop-look-v2: the TICK between two passes is spent looking at the open shorts every STOP_LOOK_S (longer
+            # when many are open: fade.stop_look_every). On the book's own thread, one after another with the passes,
+            # so a look and a pass never run together. With no short open a look is one database read and no request.
+            await looks_between_passes(lambda: short_thread.run(stop_look))
 
     await client.start()
     if not await client.is_user_authorized():

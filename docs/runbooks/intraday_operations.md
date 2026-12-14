@@ -354,3 +354,46 @@ The check is made again at every single request (`sgt.ai.openai_api`), so turnin
 the next request, and a review that was not sent is not counted as a failed attempt. The key itself (`openai_key`) is
 not changed by the switch. What is measured: tokens a day in the ops flags `ai_tokens:<UTC date>` (requests of both
 models together). Dollars are not measured here: they are on OpenAI's billing page.
+
+## Stop looks of open shorts between the passes (2026-12-14, `stop-look-v2`)
+
+**The mismatch.** The registered stop study (`prereg_fade_stop_slippage_2026-11-09`) triggers on the first print at or
+over the stop level on the full tape and prices the cover over the 2 seconds after it. The live book polled the
+one-exchange feed's last print once a pass, every 10 s. On all 15 live stops to 2026-12-14 the look that booked the
+stop came a median 6.7 s (longest 17.9 s) after the feed's own first print over the level.
+
+**The path, step by step.**
+
+| Step | What happens | Where time goes |
+|---|---|---|
+| Feed update | the free feed is one exchange (IEX); its "latest trade" moves only when that exchange prints a round lot | on 2026-12-14, 0.8 to 4.3 s after the full tape's first trade over the level; once 322 s of silence before the print (SCAG 2026-11-23). Not ours to shorten on this feed |
+| Polling | one request per open short for the latest trade | was once every 10 s; now every 2 s between passes |
+| Processing | the request (about 0.1 to 0.4 s) and one small database read | unchanged |
+| Decision | `fade._exit`: stop first, then the owner's NO, then the timer | at once, on the look's print |
+| Exit reference | the print the look saw, never under the level (`max(last, level)`); a gap is booked in full | unchanged |
+
+**What changed.** Between two passes the open shorts, and nothing else, are looked at every 2 s by the same exit
+check (`fade.look_stops`, the listener's `looks_between_passes`). The stop level, the print that is read, the booked
+price, the texts and the nightly official replay are exactly as before. Entries, qualification and the feed guard
+stay in the pass.
+
+**Bounds.**
+- One request per open short per look, and the looks slow down so they never ask for more than 60 requests a minute:
+  1 or 2 open, every 2 s; 3 open, every 3 s; 6 open, every 6 s. With no short open there is one database read a
+  pass and no request.
+- Measured before the change (vendor ledger, 2026-12-14): the limit is 200 a minute by the vendor's own header;
+  the day's busiest minute was 60 requests (34 monitoring, 26 background), no request was refused. The looks are
+  monitoring requests (never held); background and diagnostic requests are the ones that wait when a minute is busy
+  (`vendor_budget`: background sends under 120 in the last 60 s, diagnostic under 60).
+- A halted stock's stale print is judged ("likely halted") once per 8 s for the looks in between, not once a look.
+- A look that finds the same print writes nothing; the veto check is a read. No look runs while the feed is marked
+  unavailable; a failed request is no price and no exit, and the next look or pass reads again.
+
+**What it does not give.** A look within 2 s of the full tape's crossing. That needs a consolidated real-time feed
+(the vendor's paid tape, or a broker stream whose terms allow it); neither is read today. A halt gap is not touched
+by any cadence: the first print after a halt can already be past the level (ESYN 2026-12-14: 1.71 before the halt,
+2.07 at the reopening, level 1.932).
+
+**The record.** Every live exit of a short now carries `stop_look` (JSON): the rule name, whether a pass or a look
+between passes booked it, the seconds since the look before it, the number of looks and the longest gap between two
+looks while it was open in that process. Earlier rows hold nothing there: their cadence was one look a pass.
