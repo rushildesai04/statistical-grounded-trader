@@ -400,3 +400,38 @@ by any cadence: the first print after a halt can already be past the level (ESYN
 **The record.** Every live exit of a short now carries `stop_look` (JSON): the rule name, whether a pass or a look
 between passes booked it, the seconds since the look before it, the number of looks and the longest gap between two
 looks while it was open in that process. Earlier rows hold nothing there: their cadence was one look a pass.
+
+## Entry looks of waiting shorts between the passes (2026-12-14, `entry-look-v1`)
+
+**The mismatch.** The tested rule enters at the open of the registered minute (the first official 1-minute bar
+starting at or after alert + 10 s). The live book looked for that minute's print once a pass, every 10 seconds (the
+configured interval; not a measured bound on the delay), on the one-exchange feed. On the 64 live shorts on record
+(2026-11-04 to 2026-12-14) its decision came a median 18.4 s after the minute began; the print it used was a median
+12.9 s after it (`docs/findings/day_audit_2026-12-14.md`, section 7.1).
+
+**What runs now.** Between two passes, a short that is waiting inside its registered minute is looked at every 2
+seconds by the pass's own entry check (`fade.look_entries` -> `fade._enter`): the same gates, the same print, the
+same reference, the same texts and records. The round looks at the open shorts first (`stop-look-v2`, at its own
+pace, which entries never change), then at the waiting ones. An alert that arrives while nothing is open or waiting
+starts the rounds without a database read (an in-memory counter of alert rows written).
+
+**What did not change.** Which alerts are eligible, the registered minute, the 5-minute limit, the price band, the
+borrow rule, the first-event rule, the size, the stop, the hold. An entry after the registered minute is still
+record-only and is still decided by the pass.
+
+**Bounds.** At most 30 last-print requests a minute for the entry looks of all waiting shorts together (2 waiting:
+every 4 s; 3: every 6 s), beside the stop looks' 60 and the passes' own requests, all on the monitor class of the
+shared vendor budget, which counts every consumer of the allowance. An entry look makes the quote request only: a
+row whose borrow facts, news flags or beta are not yet on record is left to the pass. No entry look runs while the
+feed is marked unavailable, and its requests are not counted towards a pass's feed verdict.
+
+**The record.** `fade_trades.entry_look` (JSON), written with the entry and with a no-print or late-print skip: the
+rule name, which look decided (`pass` or `between passes`), the registered minute's start, the source print's own
+time, the decision time, the seconds from the minute's start to each and from the print to the decision, the looks
+made, how many found no qualifying print, the seconds from the minute's start to the first look, the gap before
+this look and the longest gap, and `waited`: whether the book had been waiting for a qualifying print or the print
+was already on the feed at its first look. NULL on earlier rows; never backfilled. A record, never a rule.
+
+**What it does not give.** A print the one-exchange feed does not have (a feed that is silent for the first 40
+seconds of a minute still gives its first print after 40 seconds), the minute's official open, or any evidence that
+a faster look earns more. Two seconds is a target: the interval is the wait plus the time the round takes.

@@ -359,6 +359,6 @@ def test_a_request_that_raises_inside_a_look_is_no_exit_and_the_next_look_reads_
 
 def test_the_listener_runs_the_looks_on_the_books_own_thread():
     src = (Path(fl.__file__)).read_text()
-    assert "await looks_between_passes(lambda: short_thread.run(stop_look))" in src
-    assert "return stop_look_once(db, send, quote, health)" in src
+    assert "await looks_between_passes(lambda: short_thread.run(stop_look), changed=fade.rows_taken)" in src
+    assert "held = stop_look_once(db, send, quote, health)" in src       # first in the round (entry-look-v1)
     assert fl.TICK == 10 and fl.STOP_LOOK_MARGIN_S == 0.5 and fl.HALT_RECHECK_S == 8.0
