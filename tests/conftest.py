@@ -44,3 +44,18 @@ def roomy_disk(monkeypatch):
 
     monkeypatch.setattr(decision_health, "_usage",
                         lambda path: SimpleNamespace(total=5.18e9, used=2.10e9, free=3.08e9))
+
+
+@pytest.fixture()
+def analysis_on(tmp_path, monkeypatch):
+    """The optional model analysis is OFF by default (owner 2026-12-14, sgt.ai.switch). Tests of the analysis itself
+    ask for this fixture: the switch is on, with a start long before any trade they use."""
+    import os
+
+    from sgt.ai import switch
+    on = tmp_path / "analysis_switch" / "ON"
+    on.parent.mkdir()
+    on.write_text("")
+    os.utime(on, (1_577_836_800, 1_577_836_800))                      # 2020-01-01
+    monkeypatch.setattr(switch, "ON_FILE", on)
+    return on

@@ -926,8 +926,13 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         lines += [f"{bold('fade exec')}: " + x.removeprefix("fade exec: ") for x in realism.lines(db)]
     except Exception:  # noqa: BLE001 - one digest line must never block the digest
         lines.append("fade exec: unavailable")
-    ai = [x for x in (db.flag("analyst_status") and f"report {db.flag('analyst_status')}",
-                      db.flag("ai_review_status") and f"reviews {db.flag('ai_review_status')}") if x]
+    from sgt.ai import switch as ai_switch
+
+    if ai_switch.on():
+        ai = [x for x in (db.flag("analyst_status") and f"report {db.flag('analyst_status')}",
+                          db.flag("ai_review_status") and f"reviews {db.flag('ai_review_status')}") if x]
+    else:                                    # owner 2026-12-14: off by default; one fixed phrase, never a stale "ok"
+        ai = ["analysis off (no requests)"]
     try:
         from sgt.ops import journal
 

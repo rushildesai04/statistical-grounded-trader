@@ -621,9 +621,20 @@ class AIState:
 def ai_tick(dc: httpx.Client, db: OpsStore, state: AIState, now: datetime | None = None) -> list[str]:
     """Review newly closed trades with the per-trade model (owner 2026-11-09). Dormant without the key."""
     from sgt.ai import openai_api as oa
+    from sgt.ai import switch as ai_switch
     from sgt.ai import trade_review
 
     now = now or datetime.now(timezone.utc)
+    # 2026-12-14 (owner: optional model analysis off by default): read at every tick, before anything else. Off = no
+    # model check, no review, no bars request for one; a client made while it was on is closed.
+    since = ai_switch.since()
+    if since is None:
+        if state.client is not None:
+            state.client.close()
+        state.client, state.ok_at = None, None
+        if db.flag("ai_review_status") != ai_switch.OFF_WORDS:
+            db.set_flag("ai_review_status", ai_switch.OFF_WORDS)
+        return []
     if state.client is None:
         state.client = oa.client()
         if state.client is None:
@@ -637,7 +648,7 @@ def ai_tick(dc: httpx.Client, db: OpsStore, state: AIState, now: datetime | None
             return []
         state.ok_at = now
         db.set_flag("ai_review_status", f"ok ({oa.trade_model()})")
-    return trade_review.run_pending(db, state.client, lambda sym, a, b: ai_bars(dc, sym, a, b), now)
+    return trade_review.run_pending(db, state.client, lambda sym, a, b: ai_bars(dc, sym, a, b), now, since=since)
 
 
 def data_client(klass: str = vendor_budget.BACKGROUND) -> httpx.Client:

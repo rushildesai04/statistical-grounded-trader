@@ -33,6 +33,7 @@ def chat_client(status=200, tokens=1000, content='{"ok": 1}', refusal=None):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
+@pytest.mark.usefixtures("analysis_on")          # the analysis switch is off by default (2026-12-14)
 def test_budget_success_settles_to_real_usage(db):
     out = oa.chat_json(chat_client(tokens=1000), db, "m", "s", "u", SCHEMA, 200, NOW)
     assert out == dict(ok=1)
@@ -45,6 +46,7 @@ def test_budget_non_200_releases_reservation(db):
     assert oa.spent(db, NOW) == 0
 
 
+@pytest.mark.usefixtures("analysis_on")          # the analysis switch is off by default (2026-12-14)
 def test_budget_refusal_keeps_usage_and_is_aierror(db):
     with pytest.raises(oa.AIError) as ei:
         oa.chat_json(chat_client(tokens=1234, refusal="no"), db, "m", "s", "u", SCHEMA, 200, NOW)
@@ -52,12 +54,14 @@ def test_budget_refusal_keeps_usage_and_is_aierror(db):
     assert oa.spent(db, NOW) == 1234
 
 
+@pytest.mark.usefixtures("analysis_on")          # the analysis switch is off by default (2026-12-14)
 def test_budget_bad_json_content_keeps_usage(db):
     with pytest.raises(oa.BilledError):
         oa.chat_json(chat_client(tokens=777, content="not json"), db, "m", "s", "u", SCHEMA, 200, NOW)
     assert oa.spent(db, NOW) == 777
 
 
+@pytest.mark.usefixtures("analysis_on")          # the analysis switch is off by default (2026-12-14)
 def test_budget_fails_closed_once_counter_exceeds_cap(db, monkeypatch):
     monkeypatch.setenv("SGT_AI_DAILY_TOKENS", "300")
     oa.chat_json(chat_client(tokens=1000), db, "m", "s", "u", SCHEMA, 200, NOW)

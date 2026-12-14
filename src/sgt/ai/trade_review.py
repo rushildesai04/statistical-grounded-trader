@@ -207,11 +207,29 @@ def _path_complete(e: dict, now: datetime) -> bool:
     return t is None or t.tzinfo is None or now >= t + REVIEW_DELAY
 
 
-def pending(db: OpsStore, limit: int = PER_TICK, now: datetime | None = None) -> list[dict]:
+def _closed_at(e: dict) -> datetime | None:
+    for k in ("est_exit_at", "exit_ts", "settled_at"):
+        try:
+            t = datetime.fromisoformat(str(e[k])) if e.get(k) else None
+        except ValueError:
+            t = None
+        if t is not None:
+            return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return None
+
+
+def pending(db: OpsStore, limit: int = PER_TICK, now: datetime | None = None,
+            since: datetime | None = None) -> list[dict]:
     """Closed trades to review (newest first): never reviewed, failed under MAX_ATTEMPTS, or reviewed before the
-    owner's latest note."""
+    owner's latest note.
+
+    ``since`` (2026-12-14, the analysis switch's start): a trade that closed before it, or whose close time is not
+    known, is never queued, and a note saved before it never triggers a re-review. Turning the analysis on therefore
+    spends nothing on what happened while it was off."""
     now = now or datetime.now(timezone.utc)
     start = _notes_start(db, now)
+    if since is not None:
+        start = max(start, iso(since))
     notes = journal.notes(db)
     with db.tx() as c:
         state = {r["key"]: r for r in c.execute("SELECT key, status, attempts, note_at, note_reviews FROM trade_ai")}
@@ -220,6 +238,10 @@ def pending(db: OpsStore, limit: int = PER_TICK, now: datetime | None = None) ->
         if e["key"].startswith("book:") or e.get("status") not in ("est_closed", "settled"):
             continue
         row = state.get(e["key"])
+        if since is not None and (row is None or row["status"] != "ok"):
+            closed = _closed_at(e)
+            if closed is None or closed < since:
+                continue                                       # closed while the analysis was off: no catch-up
         if row is None and not _path_complete(e, now):
             continue                                       # wait until SIP bars cover the whole review window
         if row is None or (row["status"] != "ok" and row["attempts"] < MAX_ATTEMPTS):
@@ -333,10 +355,11 @@ def _rereview_failed(db: OpsStore, key: str) -> None:
         c.execute("UPDATE trade_ai SET note_reviews=COALESCE(note_reviews, 0)+1 WHERE key=?", (key,))
 
 
-def run_pending(db: OpsStore, c, bars_fn: BarsFn, now: datetime, model: str | None = None) -> list[str]:
+def run_pending(db: OpsStore, c, bars_fn: BarsFn, now: datetime, model: str | None = None,
+                since: datetime | None = None) -> list[str]:
     """Review up to PER_TICK closed trades. Returns the keys reviewed (ok or failed)."""
     model = model or oa.trade_model()
-    work = pending(db, now=now)
+    work = pending(db, now=now, since=since)
     if not work:
         return []
     notes, tested = journal.notes(db), tested_findings()
@@ -368,7 +391,7 @@ def run_pending(db: OpsStore, c, bars_fn: BarsFn, now: datetime, model: str | No
 
 def systemic(exc: Exception) -> bool:
     m = str(exc)
-    return any(k in m for k in ("budget", "not available", "-> 401", "-> 403", "-> 429", "/models"))
+    return any(k in m for k in ("budget", "not available", "-> 401", "-> 403", "-> 429", "/models", "switched off"))
 
 
 def reviews(db: OpsStore) -> dict[str, dict]:

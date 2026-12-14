@@ -56,6 +56,17 @@ if [ "${1:-}" = "brokerlink" ]; then
   exit "$rc"
 fi
 
+# Optional model analysis (owner 2026-12-14; sgt.ai.switch): OFF unless the file reports/ai/ON exists. This is the
+# one place to turn it on or off by hand: `entrypoint.sh ai on|off|state`. No deploy, no restart; every use is logged.
+if [ "${1:-}" = "ai" ]; then
+  mkdir -p reports/ai
+  case "${2:-state}" in on|off|state) ;; *) echo "usage: entrypoint.sh ai on|off|state"; exit 2 ;; esac
+  if out=$(python -m sgt.ai.switch "${2:-state}" 2>&1); then rc=0; else rc=$?; fi
+  echo "=== $(date '+%F %T %Z') ai ${2:-state}: $out" >> reports/ai/switch.log
+  printf '%s\n' "$out"
+  exit "$rc"
+fi
+
 if [ "${1:-}" = "job" ]; then
   JOB="${2:-}"                                  # names the job in plain-English failure texts (ops_notify)
   case "${2:-}" in

@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sgt.ai import openai_api as oa
+from sgt.ai import switch as ai_switch
 from sgt.ai import trade_review
 from sgt.ops import journal
 from sgt.ops.store import OpsStore
@@ -140,8 +141,12 @@ def brain_md(brain: list[dict], model: str, now: datetime) -> str:
     return "\n".join(lines)
 
 
-def run(db: OpsStore, client, model: str, everything: bool, now: datetime) -> str:
+def run(db: OpsStore, client, model: str, everything: bool, now: datetime, not_before: str | None = None) -> str:
     since = None if everything else db.flag(LAST_RUN)
+    if not everything and not_before is not None:
+        # 2026-12-14: the analysis switch's start bounds a scheduled run, so the first report after it is turned on
+        # does not reach back over the days it was off (--all, typed by hand, still means every trade)
+        since = max(since, not_before) if since else not_before
     data = payload(db, since)
     if not data["trades"]:
         return "nothing new to review"
@@ -172,9 +177,17 @@ def main() -> int:
     if args.reviewed:
         print(f"insights reviewed through id {journal.mark_reviewed(OpsStore())}")
         return 0
+    started = ai_switch.since()
+    if started is None:                                       # owner 2026-12-14: off by default; no request, no failure
+        db = OpsStore()
+        if db.flag("analyst_status") != ai_switch.OFF_WORDS:
+            db.set_flag("analyst_status", ai_switch.OFF_WORDS)
+        print("trade analyst: " + ai_switch.OFF_WORDS)
+        return 0
     if args.luna_notes:
         trade_review.backfill_notes(OpsStore())
-        print("Luna will re-review every noted trade once (the listener's AI loop, a few per minute)")
+        print("Luna will re-review noted trades once (the listener's AI loop, a few per minute): only notes saved "
+              f"since the analysis was turned on ({started:%Y-%m-%d %H:%M} UTC)")
         return 0
     client = oa.client()
     if client is None:
@@ -183,8 +196,8 @@ def main() -> int:
     db = OpsStore()
     try:
         with client:
-            print("trade analyst: " + run(db, client, oa.report_model(), args.all or db.flag(LAST_RUN) is None,
-                                          datetime.now(timezone.utc)))
+            print("trade analyst: " + run(db, client, oa.report_model(), args.all, datetime.now(timezone.utc),
+                                          not_before=started.isoformat()))
     except oa.AIError as exc:
         db.set_flag("analyst_status", f"failed: {str(exc)[:120]}")
         raise

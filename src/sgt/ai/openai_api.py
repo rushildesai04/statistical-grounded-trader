@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from sgt.ai import switch
 from sgt.core.secrets import get_secret
 from sgt.ops.store import OpsStore
 
@@ -28,6 +29,16 @@ class AIError(RuntimeError):
     pass
 
 
+class AIOff(AIError):
+    """The analysis switch is off (``sgt.ai.switch``): no request was made, nothing was reserved or billed."""
+
+
+def _must_be_on() -> None:
+    # 2026-12-14: checked at every request, so a client made while the switch was on cannot spend after it goes off
+    if not switch.on():
+        raise AIOff("AI analysis switched off; no request was made")
+
+
 def trade_model() -> str:
     return os.environ.get("SGT_OPENAI_TRADE_MODEL", TRADE_MODEL)
 
@@ -37,6 +48,8 @@ def report_model() -> str:
 
 
 def client() -> httpx.Client | None:
+    if not switch.on():                       # off: no client, and the key is not even read
+        return None
     key = get_secret("openai_key", required=False)
     if not key:
         return None
@@ -44,6 +57,7 @@ def client() -> httpx.Client | None:
 
 
 def models(c: httpx.Client) -> list[str]:
+    _must_be_on()
     r = c.get(f"{API}/models")
     if r.status_code != 200:
         err = (r.json().get("error") or {}).get("code") if "json" in r.headers.get("content-type", "") else None
@@ -69,6 +83,7 @@ def spent(db: OpsStore, now: datetime) -> int:
 def chat_json(c: httpx.Client, db: OpsStore, model: str, system: str, user: str, schema: dict, max_out: int,
               now: datetime) -> dict:
     """One strict-JSON chat completion; refuses to run past the daily token budget; records usage."""
+    _must_be_on()                                               # before the budget is touched: off reserves nothing
     cap = int(os.environ.get("SGT_AI_DAILY_TOKENS", DAILY_TOKENS))
     reserve = max_out                                           # reserve the worst-case answer up front (F-6)
     if not db.take(_budget_key(now), reserve, cap):            # atomic check-and-add: no two processes both pass
@@ -89,6 +104,7 @@ def chat_json(c: httpx.Client, db: OpsStore, model: str, system: str, user: str,
 
 
 def _call(c: httpx.Client, db: OpsStore, body: dict, reserve: int, now: datetime) -> dict:
+    _must_be_on()
     with c.stream("POST", f"{API}/chat/completions", json=body) as r:
         if r.status_code != 200:
             r.read()
