@@ -181,6 +181,10 @@ if [ "${1:-}" = "job" ]; then
     brokerlink) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py check
                # the page shows what this check found now, not at the next weekday build (2026-12-06)
                "$0" job books || true ;;
+    # Schwab market data, measured read-only inside the session (owner 2026-12-13): what the linked sign-in serves
+    # (real-time flag, sizes, venue ids, trade recency against the feed in use, minute candles). GET only; one small
+    # record a run under reports/brokers/schwab_data; a line in the nightly report; ends by itself (END in the module).
+    schwabdata) mkdir -p reports/brokers; run reports/brokers/run.log python /app/scripts/broker_runner.py data ;;
     # Midnight day summary (owner request 2026-11-05): trades, count, $ made/lost, $ traded.
     summary)   run reports/ops/run.log python /app/scripts/sms_control.py summary ;;
     preflight) run reports/ops/run.log python /app/scripts/preflight.py ;;
