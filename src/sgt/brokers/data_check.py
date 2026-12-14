@@ -14,12 +14,26 @@ def _plain(text: object, limit: int = 20) -> str:
     return "".join(c if " " <= c <= "~" else "?" for c in str(text))[:limit]
 
 
+def _n(d: object, key: str) -> object:
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+
+
+def _stream(s: dict) -> str:
+    st = s.get("stream") if isinstance(s.get("stream"), dict) else {}
+    if st.get("status") != "done":
+        return f"stream test: {_plain(st.get('status') or 'not run', 48)}"
+    lag = st.get("delivery_lag_s") if isinstance(st.get("delivery_lag_s"), dict) else {}
+    return (f"stream test: logged in, quote updates for {_n(st, 'symbols_with_quote_updates')} of {_n(st, 'asked')} symbols in "
+            f"{_n(st, 'listened_s')} s (median delay {_n(lag, 'median')} s), {'closed cleanly' if st.get('closed') is True else 'NOT closed cleanly'}")
+
+
 def report_line(day: str, root: Path = ROOT) -> str | None:
-    """One line for the nightly report, only on a day the check ran: counts with their denominators, and the place
-    the record is kept. None on any other day."""
+    """One line for the nightly report, only on a day the check ran: counts with their denominators. It describes the
+    last run made in regular hours (the last run of any hour when there was none). None on any other day."""
     try:
         paths = sorted(root.glob(f"{day}_*.json"))
-        recs = [json.loads(p.read_text()) for p in paths[-6:]]
+        recs = [json.loads(p.read_text()) for p in paths[-8:]]
     except (OSError, ValueError):
         return "Schwab data check: today's record could not be read"
     recs = [r for r in recs if isinstance(r, dict)]
@@ -28,10 +42,16 @@ def report_line(day: str, root: Path = ROOT) -> str | None:
         return None
     if not done:
         return f"Schwab data check: ran {len(recs)} time(s) today, none completed ({_plain(recs[-1].get('status'))})"
-    s = done[-1]
-    n = {k: s.get(k) if isinstance(s.get(k), int) else "?" for k in ("schwab_trade_newer", "compared", "rounds_served", "rounds", "realtime_true", "looks")}
-    newer = (f"; its last trade was newer than our feed's on {n['schwab_trade_newer']} of {n['compared']} looks"
-             if s.get("compared") else "")
-    return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; session {'open' if s.get('session_open') is True else 'not confirmed open'}): "
-            f"quotes on {n['rounds_served']} of {n['rounds']} looks, marked real time on {n['realtime_true']} of {n['looks']}{newer}. "
-            "A measurement of one day, not a decision")
+    s = ([d for d in done if d.get("hours") == "regular"] or done)[-1]
+    hours = {"regular": "regular hours", "pre": "pre-market", "post": "post-market"}.get(s.get("hours"), "hours not recorded")
+    asked = s.get("pairs_asked") if isinstance(s.get("pairs_asked"), int) else s.get("looks")
+    alert = (s.get("by_class") or {}).get("alert") if isinstance(s.get("by_class"), dict) else None
+    names = (s.get("symbols_by_class") or {}).get("alert") if isinstance(s.get("symbols_by_class"), dict) else None
+    alerts = (f"; {_n({'n': names}, 'n')} alert name(s): two-sided on {_n(alert, 'two_sided')} of {_n(alert, 'looks')} looks, "
+              f"median spread {_n(alert, 'median_spread_bps')} bp, median quote age {_n(alert, 'median_quote_age_s')} s"
+              if isinstance(alert, dict) and alert.get("looks") else "; no alert name was in the check")
+    newer = (f"; last trade newer than our feed's on {_n(s, 'schwab_trade_newer')} of {_n(s, 'compared')} looks" if s.get("compared") else "")
+    return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; this one in {hours}): quotes answered for "
+            f"{_n(s, 'looks')} of {_n({'n': asked}, 'n')} symbol looks, marked real time on {_n(s, 'realtime_true')}{alerts}{newer}; "
+            f"candles for {_n(s, 'candles_served')} of {_n(s, 'candles_asked')} symbols; {_stream(s)}. "
+            "A measurement of one day, not a decision; whether a quote is the national best bid and offer is not shown by it")

@@ -1,28 +1,44 @@
 """What Schwab's market data can actually do for this project, measured read-only inside a session (owner
 2026-12-13: "quote source/coverage, timestamps, bid/ask size, streaming access ... Do not equate one fresh quote
-with a full-market data solution").
+with a full-market data solution"; that night: "include SPY/AAPL plus a bounded selection of current or recent alert
+symbols, chosen without consulting returns. Measure quote freshness, spreads, displayed size, trade/candle
+availability, session filtering, and missing responses").
 
 ``probe`` asks Schwab, with GET requests only and the one token path every Schwab process uses:
 
-* market hours (is the session open at the time of the looks);
+* market hours (is the regular session open at the time of the looks);
 * the user preferences, of which only three facts are kept: whether streamer details are offered, the level-two
   flag and the market-data permission code (no account, customer or correlation identifier is read into the record);
-* the movers list (a handful of the day's largest gainers, the kind of stock the alert books trade);
-* ``ROUNDS`` looks at one batch of quotes, ``GAP_S`` apart: per symbol the real-time flag, the age of the quote and
-  of the last trade, bid / ask with sizes, the venue identifiers, the day's volume, the security status;
-* one minute-candle history for two symbols: how many candles, how old the newest is, whether pre-market is there.
+* the movers list (the day's largest gainers), used only to fill the places the caller's symbols leave;
+* ``ROUNDS`` looks at one batch of quotes, ``GAP_S`` apart, for the two reference names, the caller's symbols (the
+  runner hands in the most recently posted alert symbols: see ``broker_runner.alert_names``) and the movers: per
+  symbol the real-time flag, the ages of the quote, of each side and of the last trade, whether it is two-sided,
+  the spread in basis points, the displayed sizes, the venue identifiers, the day's volume, the security status,
+  and every symbol asked for that the answer left out;
+* one minute-candle history per symbol: how many candles, how old the newest is, how many of today's fall in the
+  pre-market, regular and post-market hours; and for one symbol the same request asking for regular hours only, so
+  the record shows whether the session filter does what its name says;
+* when the caller hands in a stream test (``schwab_stream.run``): one bounded socket session, after the looks.
 
 Beside each look it reads the same symbols from the feed the alert books use today (the vendor's free single-exchange
-feed), through the shared request budget as a diagnostic, so the record shows what Schwab would add: is its last
-trade newer, how much of the day's volume the free feed saw.
+feed), through the shared request budget as a diagnostic, so the record shows what Schwab would add.
 
-What this does NOT show, and the summary says so: streaming itself (no socket is opened here; the preferences only
-say whether one is offered), Schwab's usage terms (its portal refuses automated reading), behaviour over weeks, a
-halt, the open and the close, or anything about fills. Field names and paths were written from the published
-interface as known on 2026-12-13 and are confirmed or refuted by the record itself: every endpoint's status and the
-names of the fields it returned are kept.
+What is kept (v2): ages, flags, sizes, volumes, spreads and differences in basis points, statuses, field names and
+timings. No price level is written (Schwab's terms on keeping its market data on a rented server were not readable:
+its portal refuses automated reading, so the record keeps what the measurement needs and no more).
 
-No order call exists here. Nothing is stored but market data, statuses, field names and timings.
+The borrow fields (``isShortable``, ``isHardToBorrow``, ``htbRate``, ``htbQuantity``) are kept under
+``borrow_indicator`` and are exactly that: Schwab's indicator flags on a quote. They are not a quantity available
+to this account, not a locate, and not Schwab's approval of a short order.
+
+What this does NOT show, and the write-up says so: whether a quote is the consolidated best bid and offer (no
+answer field says it; a volume share is not proof), Schwab's usage terms, behaviour over weeks, a halt, the open
+and the close, or anything about fills. Field names and paths were written from the published interface as known on
+2026-12-13; the quote, reference, candle, market-hours and preference names were then seen in Schwab's own answers
+(runner, 2026-12-13 23:15 ET), the mover ROW names were not (the list was empty off-session). Every endpoint's
+status and the names of the fields it returned are kept, so each record confirms or refutes them again.
+
+No order call exists here.
 """
 from __future__ import annotations
 
@@ -39,17 +55,18 @@ from sgt.brokers.connect import schwab
 from sgt.brokers.data_check import ROOT
 from sgt.brokers.connect.core import ReadOnlyHttp, Secrets, printable
 
-RULE = "schwab-data-probe-v1 2026-12-13"
+RULE = "schwab-data-probe-v2 2026-12-13"
 ET = ZoneInfo("America/New_York")
 BASE = ("SPY", "AAPL")                    # two names every feed has, as the reference
-MOVERS, MAX_SYMBOLS = 6, 10
+GIVEN, MOVERS, MAX_SYMBOLS = 6, 6, 10     # the caller's symbols first, movers only in the places left
 ROUNDS, GAP_S = 6, 20.0
 END = "2026-12-18"                        # the scheduled job stops after the owner's review date; a new date is a change
 SYMBOL = r"[A-Z]{1,5}"
-QUOTE_KEEP = ("bidPrice", "askPrice", "bidSize", "askSize", "lastPrice", "lastSize", "totalVolume", "highPrice", "lowPrice")
+SIZE_KEEP = ("bidSize", "askSize", "lastSize", "totalVolume")
 VENUE_KEEP = ("bidMICId", "askMICId", "lastMICId", "securityStatus")
 SHORT_KEEP = ("isShortable", "isHardToBorrow", "htbQuantity", "htbRate")
 Feed = Callable[[list[str]], tuple[int, dict]]       # the free feed's snapshots: (status, {symbol: snapshot})
+Stream = Callable[[object, str, list[str]], tuple[dict, dict]]
 
 
 def _num(v: object) -> float | None:
@@ -71,42 +88,90 @@ def _age(ms: object, at: float) -> float | None:
     return round(at - v, 1) if v else None
 
 
+def _hours(d: datetime) -> str:
+    """Which part of the trading day a New York time falls in, by the clock alone (a holiday is not known here)."""
+    m = d.hour * 60 + d.minute
+    if d.weekday() >= 5:
+        return "closed"
+    return "pre" if 240 <= m < 570 else "regular" if 570 <= m < 960 else "post" if 960 <= m < 1200 else "closed"
+
+
+def _spread(bid: float | None, ask: float | None) -> tuple[bool, float | None]:
+    two = bool(bid and ask and bid > 0 and ask > 0)
+    return two, round((ask - bid) / ((ask + bid) / 2) * 1e4, 1) if two else None
+
+
 def _get(http: ReadOnlyHttp, token: str, path: str, **params: object) -> tuple[int, Any, int]:
     t0 = time.monotonic()
     code, body = http.get(path, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, params=params or None)
     return code, body, int((time.monotonic() - t0) * 1000)
 
 
-def _quote_row(q: dict, at: float) -> dict:
+def _quote_row(q: dict, at: float) -> tuple[dict, tuple[float | None, float | None, float | None]]:
+    """(what is kept, (bid, ask, last) for comparisons made in memory and never written)."""
     quote = q.get("quote") if isinstance(q.get("quote"), dict) else {}
     ref = q.get("reference") if isinstance(q.get("reference"), dict) else {}
+    bid, ask, last = (_num(quote.get(k)) for k in ("bidPrice", "askPrice", "lastPrice"))
+    two, spread = _spread(bid, ask)
     row: dict[str, Any] = {"realtime": q.get("realtime") if isinstance(q.get("realtime"), bool) else None,
-                           "quote_age_s": _age(quote.get("quoteTime"), at), "trade_age_s": _age(quote.get("tradeTime"), at)}
-    row.update({k: _num(quote.get(k)) for k in QUOTE_KEEP})
+                           "quote_age_s": _age(quote.get("quoteTime"), at), "trade_age_s": _age(quote.get("tradeTime"), at),
+                           "bid_age_s": _age(quote.get("bidTime"), at), "ask_age_s": _age(quote.get("askTime"), at),
+                           "two_sided": two, "spread_bps": spread, "locked_or_crossed": bool(two and ask <= bid)}
+    row.update({k: _num(quote.get(k)) for k in SIZE_KEEP})
     row.update({k: printable(quote[k], 12) for k in VENUE_KEEP if isinstance(quote.get(k), str)})
-    row.update({k: ref[k] if isinstance(ref[k], bool) else _num(ref[k]) for k in SHORT_KEEP if k in ref})
+    flags = {k: ref[k] if isinstance(ref[k], bool) else _num(ref[k]) for k in SHORT_KEEP if k in ref}
+    if flags:
+        row["borrow_indicator"] = flags                 # an indicator on a quote: not a quantity, a locate or an approval
     if isinstance(ref.get("exchangeName"), str):
         row["exchange"] = printable(ref["exchangeName"], 16)
-    return row
+    return row, (bid, ask, last)
 
 
-def _feed_row(snap: object, at: float) -> dict:
+def _when(text: object) -> float | None:
+    try:
+        return datetime.fromisoformat(str(text)[:26].rstrip("Z") + "+00:00").timestamp() if text else None
+    except ValueError:
+        return None
+
+
+def _feed_row(snap: object, at: float) -> tuple[dict, float | None]:
     snap = snap if isinstance(snap, dict) else {}
     trade = snap.get("latestTrade") if isinstance(snap.get("latestTrade"), dict) else {}
+    quote = snap.get("latestQuote") if isinstance(snap.get("latestQuote"), dict) else {}
     day = snap.get("dailyBar") if isinstance(snap.get("dailyBar"), dict) else {}
-    try:
-        when = datetime.fromisoformat(str(trade.get("t"))[:26].rstrip("Z") + "+00:00").timestamp() if trade.get("t") else None
-    except ValueError:
-        when = None
-    return {"trade_age_s": round(at - when, 1) if when else None, "lastPrice": _num(trade.get("p")), "day_volume": _num(day.get("v"))}
+    when, asked = _when(trade.get("t")), _when(quote.get("t"))
+    two, spread = _spread(_num(quote.get("bp")), _num(quote.get("ap")))
+    return ({"trade_age_s": round(at - when, 1) if when else None, "quote_age_s": round(at - asked, 1) if asked else None,
+             "two_sided": two, "spread_bps": spread, "day_volume": _num(day.get("v"))}, _num(trade.get("p")))
+
+
+def _candles(http: ReadOnlyHttp, token: str, symbol: str, clock: Callable[[], float], extended: bool = True) -> dict:
+    code, body, ms = _get(http, token, "/marketdata/v1/pricehistory", symbol=symbol, periodType="day", period=1,
+                          frequencyType="minute", frequency=1, needExtendedHoursData="true" if extended else "false")
+    at = clock()
+    bars = [c for c in body.get("candles") or [] if isinstance(c, dict) and _ms(c.get("datetime"))] \
+        if code == 200 and isinstance(body, dict) and isinstance(body.get("candles"), list) else []
+    times = sorted(c["datetime"] / 1000 for c in bars[-2000:])
+    today = datetime.fromtimestamp(at, ET).date()
+    every, now = dict.fromkeys(("pre", "regular", "post", "closed"), 0), dict.fromkeys(("pre", "regular", "post", "closed"), 0)
+    for t in times:
+        d = datetime.fromtimestamp(t, ET)
+        every[_hours(d)] += 1
+        if d.date() == today:
+            now[_hours(d)] += 1
+    return {"code": code, "ms": ms, "count": len(bars), "fields": _names(bars[-1] if bars else None),
+            "newest_age_s": round(at - times[-1], 1) if times else None, "today": now, "all": every, "pre_market_today": now["pre"]}
 
 
 def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token_client=None, now: datetime | None = None,
-          symbols: tuple[str, ...] = (), rounds: int = ROUNDS, gap_s: float = GAP_S,
-          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> dict:
-    """One bounded pass: at most 4 + ``rounds`` + 2 requests to Schwab and ``rounds`` to the free feed."""
-    rec: dict[str, Any] = {"rule": RULE, "started_at": datetime.fromtimestamp(clock(), timezone.utc).isoformat(timespec="seconds"),
-                           "endpoints": {}, "rounds": [], "candles": {}, "symbols": []}
+          symbols: tuple[str, ...] = (), label: str = "alert", stream: Stream | None = None, rounds: int = ROUNDS,
+          gap_s: float = GAP_S, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> dict:
+    """One bounded pass: at most 3 + ``rounds`` + ``MAX_SYMBOLS`` + 1 requests to Schwab, ``rounds`` to the free feed,
+    and one stream session when a stream test is handed in."""
+    started = clock()
+    rec: dict[str, Any] = {"rule": RULE, "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="seconds"),
+                           "hours": _hours(datetime.fromtimestamp(started, ET)), "endpoints": {}, "rounds": [], "candles": {},
+                           "symbols": [], "classes": {}, "stream": {"status": "not run"}}
     token, why = schwab._token(store, token_client, now)
     if token is None:
         return {**rec, "status": "no token", "why": printable(why, 160)}
@@ -121,27 +186,37 @@ def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token
     code, body, ms = _get(http, token, "/trader/v1/userPreference")
     pref = body if code == 200 and isinstance(body, dict) else {}
     offer = next((o for o in pref.get("offers") or [] if isinstance(o, dict)), {}) if isinstance(pref.get("offers"), list) else {}
+    # the streamer details stay in this variable: they reach the stream test and nothing else, never the record
+    info = next((i for i in pref.get("streamerInfo") or [] if isinstance(i, dict)), None) if isinstance(pref.get("streamerInfo"), list) else None
     ep["preferences"] = {"code": code, "ms": ms, "fields": _names(pref),
                          "streamer_offered": bool(isinstance(pref.get("streamerInfo"), list) and pref["streamerInfo"]) if pref else None,
                          "level_two": offer.get("level2Permissions") if isinstance(offer.get("level2Permissions"), bool) else None,
                          "market_data_permission": printable(offer["mktDataPermission"], 8) if isinstance(offer.get("mktDataPermission"), str) else None}
 
-    names = [s for s in dict.fromkeys((*BASE, *symbols)) if re.fullmatch(SYMBOL, s)]
+    given = [s for s in dict.fromkeys(symbols) if isinstance(s, str) and re.fullmatch(SYMBOL, s) and s not in BASE][:GIVEN]
     code, body, ms = _get(http, token, "/marketdata/v1/movers/EQUITY_ALL", sort="PERCENT_CHANGE_UP", frequency=0)
     rows = body.get("screeners") if code == 200 and isinstance(body, dict) and isinstance(body.get("screeners"), list) else []
     moved = [r["symbol"] for r in rows[:50] if isinstance(r, dict) and isinstance(r.get("symbol"), str) and re.fullmatch(SYMBOL, r["symbol"])]
-    ep["movers"] = {"code": code, "ms": ms, "listed": len(rows), "fields": _names(rows[0] if rows else None)}
-    names = list(dict.fromkeys((*names, *moved[:MOVERS])))[:MAX_SYMBOLS]
+    moved = [s for s in dict.fromkeys(moved) if s not in BASE and s not in given][:min(MOVERS, MAX_SYMBOLS - len(BASE) - len(given))]
+    ep["movers"] = {"code": code, "ms": ms, "listed": len(rows), "usable": len(moved), "list_field": isinstance(body, dict) and "screeners" in body,
+                    "fields": _names(next((r for r in rows if isinstance(r, dict)), None))}
+    names = [*BASE, *given, *moved]
     rec["symbols"] = names
+    rec["classes"] = {**dict.fromkeys(BASE, "reference"), **dict.fromkeys(given, printable(label, 12)), **dict.fromkeys(moved, "mover")}
 
+    prices: dict[str, tuple] = {}
     for k in range(max(1, min(rounds, 12))):
         if k:
             sleep(gap_s)
         code, body, ms = _get(http, token, "/marketdata/v1/quotes", symbols=",".join(names), fields="quote,reference", indicative="false")
         at = clock()
         got = {s: body[s] for s in names if isinstance(body.get(s), dict)} if code == 200 and isinstance(body, dict) else {}
+        kept = {s: _quote_row(q, at) for s, q in got.items()}
+        prices = {s: p for s, (_row, p) in kept.items()}
         look: dict[str, Any] = {"at": datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds"), "code": code, "ms": ms,
-                                "quotes": {s: _quote_row(q, at) for s, q in got.items()}}
+                                "asked": len(names), "missing": [s for s in names if s not in got],
+                                "other_fields": [n for n in _names(body) if n not in names][:6],
+                                "quotes": {s: row for s, (row, _p) in kept.items()}}
         if k == 0 and got:
             first = next(iter(got.values()))
             ep["quotes"] = {"fields": _names(first), "quote_fields": _names(first.get("quote")), "reference_fields": _names(first.get("reference"))}
@@ -152,20 +227,30 @@ def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token
                 fcode, snaps = 0, {}
                 look["feed_error"] = type(exc).__name__
             fat = clock()
-            look["feed"] = {"code": fcode, "trades": {s: _feed_row(snaps.get(s), fat) for s in names if isinstance(snaps, dict) and s in snaps}}
+            there = {s: _feed_row(snaps.get(s), fat) for s in names if isinstance(snaps, dict) and s in snaps}
+            look["feed"] = {"code": fcode, "trades": {s: row for s, (row, _p) in there.items()}}
+            for s, (_row, theirs) in there.items():      # how far apart the two last prices are, kept as a difference only
+                ours = prices.get(s, (None, None, None))[2]
+                if s in look["quotes"] and ours and theirs and theirs > 0:
+                    look["quotes"][s]["last_vs_feed_bps"] = round(abs(ours - theirs) / theirs * 1e4, 1)
         rec["rounds"].append(look)
 
-    for s in names[:1] + names[len(BASE):len(BASE) + 1]:
-        code, body, ms = _get(http, token, "/marketdata/v1/pricehistory", symbol=s, periodType="day", period=1,
-                              frequencyType="minute", frequency=1, needExtendedHoursData="true")
-        at = clock()
-        bars = [c for c in body.get("candles") or [] if isinstance(c, dict) and _ms(c.get("datetime"))] \
-            if code == 200 and isinstance(body, dict) and isinstance(body.get("candles"), list) else []
-        times = sorted(c["datetime"] / 1000 for c in bars[-2000:])
-        today = datetime.fromtimestamp(at, ET).date()
-        early = [t for t in times if (d := datetime.fromtimestamp(t, ET)).date() == today and (d.hour, d.minute) < (9, 30)]
-        rec["candles"][s] = {"code": code, "ms": ms, "count": len(bars), "fields": _names(bars[-1] if bars else None),
-                             "newest_age_s": round(at - times[-1], 1) if times else None, "pre_market_today": len(early)}
+    for s in names:
+        rec["candles"][s] = _candles(http, token, s, clock)
+    rec["candles_regular_only"] = {"symbol": names[0], **_candles(http, token, names[0], clock, extended=False)}
+
+    if stream is not None and info is not None:
+        try:
+            out, first_seen = stream(info, token, names)
+            agree = [abs(v - ref) / ref <= 0.02 for s, vals in first_seen.items() for n, ref in zip(("1", "2", "3"), prices.get(s, ()))
+                     if ref and isinstance(v := vals.get(n), (int, float))]
+            sizes = [v for vals in first_seen.values() for n in ("4", "5") if isinstance(v := vals.get(n), (int, float)) and v > 0]
+            rec["stream"] = {**out, "price_fields_agree": sum(agree), "price_fields_compared": len(agree),
+                             "sizes_seen": len(sizes), "sizes_multiple_of_100": sum(v % 100 == 0 for v in sizes)}
+        except Exception as exc:  # noqa: BLE001 - the stream test is an extra: its failure is recorded, never raised
+            rec["stream"] = {"status": "error", "error": type(exc).__name__}
+    elif stream is not None:
+        rec["stream"] = {"status": "not run", "why": "no streamer details in the preferences answer"}
     rec["ended_at"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat(timespec="seconds")
     rec["status"] = "done"
     return rec
@@ -175,12 +260,28 @@ def _median(xs: list[float]) -> float | None:
     return round(statistics.median(xs), 1) if xs else None
 
 
+def _group(looks: list[dict]) -> dict:
+    """One class of symbols, over every look: counts with their denominator (``looks``)."""
+    sizes = [q[k] for q in looks for k in ("bidSize", "askSize") if q.get(k)]
+    ages = [q["quote_age_s"] for q in looks if q.get("quote_age_s") is not None]
+    return {"looks": len(looks), "realtime_true": sum(q.get("realtime") is True for q in looks),
+            "two_sided": sum(q.get("two_sided") is True for q in looks),
+            "sizes_present": sum(bool(q.get("bidSize")) and bool(q.get("askSize")) for q in looks),
+            "locked_or_crossed": sum(q.get("locked_or_crossed") is True for q in looks),
+            "median_quote_age_s": _median(ages), "max_quote_age_s": round(max(ages), 1) if ages else None,
+            "median_trade_age_s": _median([q["trade_age_s"] for q in looks if q.get("trade_age_s") is not None]),
+            "median_spread_bps": _median([q["spread_bps"] for q in looks if q.get("spread_bps") is not None]),
+            "median_size": _median(sizes), "sizes_seen": len(sizes), "sizes_multiple_of_100": sum(v % 100 == 0 for v in sizes),
+            "median_last_vs_feed_bps": _median([q["last_vs_feed_bps"] for q in looks if q.get("last_vs_feed_bps") is not None])}
+
+
 def summarize(rec: dict) -> dict:
     """Counts with their denominators, from one record. Nothing here is a verdict: the requirements are judged in the
     write-up, on more than one record."""
     if rec.get("status") != "done":
         return {"status": rec.get("status") or "unreadable", "why": rec.get("why")}
     rounds = [r for r in rec.get("rounds") or [] if isinstance(r, dict)]
+    classes = rec.get("classes") or {}
     looks = [(s, q, (r.get("feed") or {}).get("trades", {}).get(s)) for r in rounds for s, q in (r.get("quotes") or {}).items()]
     both = [(q["trade_age_s"], f["trade_age_s"]) for _s, q, f in looks if f and q.get("trade_age_s") is not None and f.get("trade_age_s") is not None]
     last = rounds[-1] if rounds else {}
@@ -192,20 +293,43 @@ def summarize(rec: dict) -> dict:
             p = (a.get("quotes") or {}).get(s)
             if p and q.get("totalVolume") is not None and p.get("totalVolume") is not None:
                 moved[s] = moved.get(s, 0) + (q["totalVolume"] != p["totalVolume"])
+    missing: dict[str, int] = {}
+    for r in rounds:
+        for s in r.get("missing") or []:
+            missing[s] = missing.get(s, 0) + 1
     pref = (rec.get("endpoints") or {}).get("preferences") or {}
+    cand = {s: c for s, c in (rec.get("candles") or {}).items() if isinstance(c, dict)}
+    only = rec.get("candles_regular_only") if isinstance(rec.get("candles_regular_only"), dict) else {}
+    flags = [q["borrow_indicator"] for q in (last.get("quotes") or {}).values() if isinstance(q.get("borrow_indicator"), dict)]
+    stream = rec.get("stream") if isinstance(rec.get("stream"), dict) else {}
+    whole = _group([q for _s, q, _f in looks])
     return {
-        "status": "done", "session_open": rec.get("session_open"), "symbols": len(rec.get("symbols") or []),
+        "status": "done", "hours": rec.get("hours"), "session_open": rec.get("session_open"), "symbols": len(rec.get("symbols") or []),
+        "symbols_by_class": {c: sum(v == c for v in classes.values()) for c in sorted(set(classes.values()))},
         "rounds_served": sum(r.get("code") == 200 and bool(r.get("quotes")) for r in rounds), "rounds": len(rounds),
-        "looks": len(looks), "realtime_true": sum(q.get("realtime") is True for _s, q, _f in looks),
-        "sizes_present": sum(bool(q.get("bidSize")) and bool(q.get("askSize")) for _s, q, _f in looks),
-        "median_quote_age_s": _median([q["quote_age_s"] for _s, q, _f in looks if q.get("quote_age_s") is not None]),
-        "median_trade_age_s": _median([q["trade_age_s"] for _s, q, _f in looks if q.get("trade_age_s") is not None]),
+        "pairs_asked": sum(r.get("asked") or 0 for r in rounds), "pairs_answered": len(looks), "missing_by_symbol": dict(sorted(missing.items())),
+        "looks": len(looks), "realtime_true": whole["realtime_true"], "sizes_present": whole["sizes_present"],
+        "median_quote_age_s": whole["median_quote_age_s"], "median_trade_age_s": whole["median_trade_age_s"],
+        "by_class": {c: _group([q for s, q, _f in looks if classes.get(s) == c]) for c in sorted(set(classes.values()))},
         "venues": sorted({q[k] for _s, q, _f in looks for k in ("lastMICId", "bidMICId", "askMICId") if q.get(k)})[:12],
         "compared": len(both), "schwab_trade_newer": sum(a + 5 < b for a, b in both), "feed_trade_newer": sum(b + 5 < a for a, b in both),
+        "feed_two_sided": sum(bool(f and f.get("two_sided")) for _s, _q, f in looks), "feed_looks": sum(f is not None for _s, _q, f in looks),
+        "feed_median_spread_bps": _median([f["spread_bps"] for _s, _q, f in looks if f and f.get("spread_bps") is not None]),
         "feed_volume_share_median": round(statistics.median(share), 3) if share else None, "feed_volume_share_n": len(share),
         "volume_moved_between_looks": sum(moved.values()), "volume_moved_of": len(moved) * max(0, len(rounds) - 1),
         "candles": {s: {"code": c.get("code"), "count": c.get("count"), "newest_age_s": c.get("newest_age_s"),
-                        "pre_market_today": c.get("pre_market_today")} for s, c in (rec.get("candles") or {}).items()},
+                        "pre_market_today": c.get("pre_market_today"), "today": c.get("today")} for s, c in cand.items()},
+        "candles_served": sum(c.get("code") == 200 and bool(c.get("count")) for c in cand.values()), "candles_asked": len(cand),
+        "regular_only": {"symbol": only.get("symbol"), "code": only.get("code"), "count": only.get("count"),
+                         "outside_regular": sum(v for k, v in (only.get("all") or {}).items() if k != "regular"),
+                         "outside_regular_with_extended": sum(v for k, v in ((cand.get(only.get("symbol")) or {}).get("all") or {}).items() if k != "regular")},
+        # indicator flags on the last look's quotes: not a quantity available, not a locate, not an approval to short
+        "borrow_indicator": {"symbols": len(flags), "marked_shortable": sum(f.get("isShortable") is True for f in flags),
+                             "marked_hard_to_borrow": sum(f.get("isHardToBorrow") is True for f in flags),
+                             "quantity_field_present": sum("htbQuantity" in f for f in flags)},
+        "stream": {k: stream.get(k) for k in ("status", "why", "error", "login_code", "permission", "subscriptions", "asked", "listened_s",
+                                              "symbols_with_quote_updates", "symbols_with_candles", "first_data_s", "delivery_lag_s",
+                                              "marked_delayed", "price_fields_agree", "price_fields_compared", "logout_code", "closed") if k in stream},
         "streamer_offered": pref.get("streamer_offered"), "level_two": pref.get("level_two"),
         "market_data_permission": pref.get("market_data_permission"),
         "statuses": {k: v.get("code") for k, v in (rec.get("endpoints") or {}).items() if isinstance(v, dict) and "code" in v},

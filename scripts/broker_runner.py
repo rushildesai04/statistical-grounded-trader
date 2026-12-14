@@ -4,6 +4,7 @@
     python scripts/broker_runner.py check schwab       # the same for one broker, at any hour (a read between the jobs)
     python scripts/broker_runner.py state              # print the last written state (no secret in it)
     python scripts/broker_runner.py data               # Schwab market data, measured read-only (sgt.brokers.connect.schwab_data)
+                                                       # (a file reports/brokers/schwab_data/STREAM_OFF skips its stream test)
     python scripts/broker_runner.py adopt schwab       # take a hand-over from standard input, store it, verify it
     python scripts/broker_runner.py forget schwab      # delete THIS machine's copy of a link (not the broker's grant)
 
@@ -12,8 +13,9 @@
 (LINKED / HELD, not verified / NOT linked / refused: ``sgt.brokers.connect.runner.adopt`` says what is true after
 each). ``forget`` deletes the file here; withdrawing the authorization is done at the broker, by the owner.
 
-Nothing here can place, change or cancel an order: it calls the connection package, which sends GET requests and POST
-only to a broker's own token endpoint. Exit code: 0 unless the command itself could not run. A broker that is
+Nothing here can place, change or cancel an order: it calls the connection package, which sends GET requests, POST
+only to a broker's own token endpoint, and (``data`` only) one bounded quote-stream session to Schwab's own streaming
+address (sgt.brokers.connect.schwab_stream: log in, two subscriptions, log out). Exit code: 0 unless the command itself could not run. A broker that is
 expired, refused or unreachable is a STATE (shown on the site, a line in the nightly report), not a failed job.
 """
 from __future__ import annotations
@@ -21,7 +23,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sgt.brokers import link_state
 from sgt.brokers.connect import runner
@@ -47,9 +50,34 @@ def free_feed():
     return feed
 
 
+ALERT_DB, ALERT_DAYS, ALERT_NAMES = Path("reports/ops/ops.db"), 7, 6
+
+
+def alert_names(now: datetime, db: Path = ALERT_DB, limit: int = ALERT_NAMES) -> list[str]:
+    """The symbols the data check looks at beside its two reference names (owner 2026-12-13: "a bounded selection of
+    current or recent alert symbols, chosen without consulting returns"). The rule, in full: the ``limit`` symbols most
+    recently POSTED in the alert log within the last ``ALERT_DAYS`` days, newest first, whatever became of the alert.
+    Two columns are read (symbol, time posted) from a database opened read-only: no status, no trade, no price, no
+    result. An unreadable log gives no names, and the check then runs on its reference names and the movers."""
+    import sqlite3
+
+    since = (now - timedelta(days=ALERT_DAYS)).astimezone(timezone.utc).isoformat()
+    try:
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+        try:
+            rows = c.execute("SELECT symbol, MAX(posted_at) AS at FROM alert_events WHERE posted_at >= ? AND posted_at <= ? "
+                             "GROUP BY symbol ORDER BY at DESC LIMIT ?",
+                             (since, now.astimezone(timezone.utc).isoformat(), max(0, min(limit, 20)))).fetchall()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return []
+    return [r[0] for r in rows if isinstance(r[0], str)]
+
+
 def data(store, now: datetime, say, clients: dict) -> int:
     """The scheduled Schwab market-data measurement. Read-only; one record a run; ends by itself after END."""
-    from sgt.brokers.connect import schwab, schwab_data
+    from sgt.brokers.connect import schwab, schwab_data, schwab_stream
     from sgt.brokers.connect.core import ReadOnlyHttp
 
     day = now.astimezone(schwab_data.ET).date().isoformat()
@@ -59,17 +87,25 @@ def data(store, now: datetime, say, clients: dict) -> int:
     if not store.linked("schwab"):
         say("schwab data check: no Schwab link on this machine; nothing was asked")
         return 0
+    root = clients.get("root", schwab_data.ROOT)
+    # The stream test has its own switch, read at every run: a file named STREAM_OFF beside the records ends it with
+    # no restart and no deploy. The rest of the measurement goes on.
+    off = (Path(root) / "STREAM_OFF").exists()
+    stream = None if off else clients["stream"] if "stream" in clients else schwab_stream.run
     http = clients.get("schwab_http") or ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
     try:
         rec = schwab_data.probe(store, http, feed=clients["feed"] if "feed" in clients else free_feed(), now=now,
+                                symbols=tuple(clients["symbols"] if "symbols" in clients else alert_names(now)), stream=stream,
                                 token_client=clients.get("schwab_token_client"), **clients.get("probe", {}))
     finally:
         if "schwab_http" not in clients:
             http.close()
-    path = schwab_data.write(rec, clients.get("root", schwab_data.ROOT))
+    if off and rec.get("status") == "done":
+        rec["stream"] = {"status": "not run", "why": "switched off (STREAM_OFF file)"}
+    path = schwab_data.write(rec, root)
     s = schwab_data.summarize(rec)
     say(f"schwab data check: {s['status']}" + (f" ({s.get('why')})" if s["status"] != "done" else
-        f"; quotes on {s['rounds_served']} of {s['rounds']} looks, {s['symbols']} symbols; record {path}"))
+        f"; quotes on {s['rounds_served']} of {s['rounds']} looks, {s['symbols']} symbols; stream {s['stream'].get('status')}; record {path}"))
     return 0
 
 
