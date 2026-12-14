@@ -1002,11 +1002,13 @@ function mtBoot() {
   });
 }
 
+// 2026-12-14 (owner): the model analysis is off by default; the page says so in one fixed sentence instead of promising a review.
+const JN_AI_OFF = "AI analysis is off: no request is made and nothing is queued. Earlier reviews are kept.";
 // Trade journal (owner 2026-11-09). Notes and AI text are untrusted: rendered with textContent (el()), and the
 // Markdown preview goes through DOMPurify before it is inserted; without the libraries it falls back to plain text.
 const jnApi = () => (location.pathname.endsWith("/") ? location.pathname : location.pathname + "/") + "api/notes";
 const JN_BOOKS = [["all", "All"], ["long", "Long book"], ["fade", "Alert fade"], ["scan", "Scanner"], ["book", "Models"]];
-let jnDrawn = false, jnNotes = {}, jnAI = {}, jnRev = {}, jnDay = null, jnBook = "all", jnViews = {}, jnMd = null;
+let jnAiOn = false, jnDrawn = false, jnNotes = {}, jnAI = {}, jnRev = {}, jnDay = null, jnBook = "all", jnViews = {}, jnMd = null;
 
 const jnEt = v => { if (v == null || v === "") return null; const d = new Date(typeof v === "number" ? v * 1000 : v);
   return isNaN(d) ? String(v) : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: typeof v === "number" ? "UTC" : "America/New_York" }) + " ET"; };
@@ -1211,7 +1213,7 @@ function jnInsights(list) {
   const box = document.getElementById("jn-ai-list"), sub = document.getElementById("jn-ai-sub"), acts = document.getElementById("jn-ai-acts");
   box.textContent = ""; acts.textContent = "";
   list.forEach(run => ((run.body || {}).per_trade || []).forEach(t => { if (t && t.key && !jnAI[t.key]) jnAI[t.key] = t; }));
-  if (!list.length) { sub.textContent = "no analysis yet (runs nightly once the OpenAI key works)"; return; }
+  if (!list.length) { sub.textContent = jnAiOn ? "no analysis yet (runs nightly)" : JN_AI_OFF; return; }
   jnRun = list[0];
   jnBrainRows = (list.find(r => Array.isArray((r.body || {}).brain)) || { body: {} }).body.brain || [];
   sub.textContent = "latest " + new Date(jnRun.run_at).toLocaleString("en-US", { timeZone: "America/New_York" }) + " ET · " + jnRun.model;
@@ -1327,8 +1329,8 @@ function jnNotesBox(e) {
     save.disabled = false;
   });
   const row = el("div", "jn-row"); row.append(save, stt);
-  nb.append(tabs, ta, prev, row, el("span", "jn-lesson", "Markdown works (**bold**, - list, [link](https://…)). After you save, Luna "
-    + "reads your note within a few minutes, checks each idea against what was already tested, and updates its review."));
+  nb.append(tabs, ta, prev, row, el("span", "jn-lesson", "Markdown works (**bold**, - list, [link](https://…)). " + (jnAiOn ? "After you save, Luna "
+    + "reads your note within a few minutes, checks each idea against what was already tested, and updates its review." : "Your note is saved. " + JN_AI_OFF)));
   sel(!(jnNotes[key] || {}).text);
   return nb;
 }
@@ -1370,7 +1372,7 @@ function jnDetail(key) {
   const pair = el("div", "jn-pair"), rv = jnRev[key];
   if (rv) pair.append(jnReviewBox(rv, e));
   else { const ab = el("div", "jn-box jn-luna"); ab.append(jnHead("Luna review"), el("span", "jn-lesson", jnKind(e) === "book"
-      ? "Model-book trades are not reviewed one by one." : "Luna reviews each trade a few minutes after it closes.")); pair.append(ab); }
+      ? "Model-book trades are not reviewed one by one." : jnAiOn ? "Luna reviews each trade a few minutes after it closes." : JN_AI_OFF)); pair.append(ab); }
   pair.append(jnNotesBox(e));
   box.append(pair);
   const facts = el("div", "jn-facts");
@@ -1410,7 +1412,7 @@ async function jnBoot() {
   document.getElementById("jn-q").addEventListener("input", jnBrowse);
   document.getElementById("jn-day-acts").append(jnCopyBtn("Copy day", jnDayMd));
   const days = jnDays();
-  try { const r = await fetch(jnApi()); if (r.ok) { const j = await r.json(); jnNotes = j.notes || {}; jnRev = j.reviews || {}; jnInsights(j.insights || []); }
+  try { const r = await fetch(jnApi()); if (r.ok) { const j = await r.json(); jnNotes = j.notes || {}; jnRev = j.reviews || {}; jnAiOn = !!(j.ai && j.ai.on); jnInsights(j.insights || []); }
         else document.getElementById("jn-ai-sub").textContent = "notes server unavailable (" + r.status + ")"; }
   catch (err) { document.getElementById("jn-ai-sub").textContent = "notes server unavailable"; }
   jnSetDay(days.length ? days[days.length - 1] : new Date().toISOString().slice(0, 10));

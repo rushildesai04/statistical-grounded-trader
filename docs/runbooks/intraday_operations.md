@@ -330,3 +330,27 @@ Added 2026-12-08 (evening), from the first review of the short texts:
 
 To check delivery by hand (read-only, no numbers shown): `bash .claude/work/tools/ro.sh .claude/work/tools/delivery.py` lists each text since a date with Twilio's status.
 
+
+## Optional model analysis: off by default (2026-12-14)
+
+The per-trade reviews ("Luna"), the note re-reviews and the weeknight report ("Sol") are the only things that call
+OpenAI. They explain closed paper trades; no order, size, stop or rule reads them (a test pins that nothing under
+`sgt.fast`, `sgt.megacap`, `sgt.pilot`, `sgt.allocation`, `sgt.options`, `sgt.intraday`, `sgt.strategy`, `sgt.risk` or
+`sgt.brokers` imports `sgt.ai` or reads its tables), so the switch changes no trade.
+
+| State | What it is | What happens |
+|---|---|---|
+| OFF (default) | no file `reports/ai/ON` on the runner | no request to OpenAI from the listener's review loop (not even the hourly model check), none from the 22:58 ET job (it prints one line and ends with code 0), no bars request for a review, no retry of an earlier failed review; the key is not read. Earlier reviews, reports and the brain file stay as they are and stay on the site. The nightly line says `AI: analysis off (no requests)`; the journal page says the same in one sentence |
+| ON | the file exists | as before 2026-12-14, with one difference: only a trade that closed, or a note that was saved, at or after the moment it was turned on is sent. Nothing that happened while it was off is caught up |
+
+Turn it on, off, or read it (no deploy, no restart; takes effect within a minute; each use is written to
+`reports/ai/switch.log`):
+
+    fly ssh console -a sgt-runner -C "/app/deploy/entrypoint.sh ai on"
+    fly ssh console -a sgt-runner -C "/app/deploy/entrypoint.sh ai off"
+    fly ssh console -a sgt-runner -C "/app/deploy/entrypoint.sh ai state"
+
+The check is made again at every single request (`sgt.ai.openai_api`), so turning it off in the middle of a run stops
+the next request, and a review that was not sent is not counted as a failed attempt. The key itself (`openai_key`) is
+not changed by the switch. What is measured: tokens a day in the ops flags `ai_tokens:<UTC date>` (requests of both
+models together). Dollars are not measured here: they are on OpenAI's billing page.

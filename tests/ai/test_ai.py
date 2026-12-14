@@ -25,6 +25,10 @@ REPORT = {"headline": "Two stops, one halt", "summary": "s", "per_book": [{"book
           "brain": [{"principle": "no-news fades pay", "evidence": "prereg", "status": "confirmed"}], "questions": ["q?"]}
 
 
+# the switch (off by default since 2026-12-14; tests/ai/test_ai_switch.py) is on for the tests of the analysis itself
+pytestmark = pytest.mark.usefixtures("analysis_on")
+
+
 @pytest.fixture()
 def db(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
