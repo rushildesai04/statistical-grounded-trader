@@ -358,6 +358,15 @@ def test_the_only_argument_ever_sent_to_robinhood_is_an_account_number_its_own_l
         with pytest.raises(robinhood.Refused):
             w.post(robinhood.RESOURCE, body={"method": "tools/call", "params": {"name": name, "arguments": args}})
     assert len(server.seen) == sent + 1
+    for body in ([ok], [], None, "tools/call"):                 # a batch, or anything that is not one request: refused, not sent
+        with pytest.raises(robinhood.Refused):
+            w.post(robinhood.RESOURCE, body=body)
+    with pytest.raises(robinhood.Refused):
+        w.post(robinhood.RESOURCE, form={"method": "tools/call"})
+    extra = {"method": "tools/call", "params": {"name": "get_portfolio", "arguments": {"account_number": "888999042"}, "confirm": True, "_meta": {"x": 1}}}
+    assert w.post(robinhood.RESOURCE, body=extra, headers={"Authorization": "Bearer " + "RA" * 30})[0] == 200
+    assert json.loads(server.seen[-1][2])["params"] == {"name": "get_portfolio", "arguments": {"account_number": "888999042"}}   # only the checked fields go out
+    sent = len(server.seen) - 1
     w2 = wire_for(server)                                    # what one connection was told does not carry to another
     assert w2.discover() == ""
     with pytest.raises(robinhood.Refused):

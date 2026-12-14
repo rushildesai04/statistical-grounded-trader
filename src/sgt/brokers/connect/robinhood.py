@@ -161,17 +161,21 @@ class Wire:
         if url not in allowed or not _ours(url):
             raise Refused("POST only to Robinhood's registration, token and agent endpoints")
         if url == RESOURCE:
-            m = (body or {}).get("method")
-            params = (body or {}).get("params") if isinstance((body or {}).get("params"), dict) else {}
+            if not isinstance(body, dict):                   # one request, never a batch (a list) and never a form
+                raise Refused("only one JSON request at a time is ever sent to the agent endpoint")
+            m = body.get("method")
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
             if m not in ("initialize", "notifications/initialized", "tools/list", "tools/call") or (
                     m == "tools/call" and not self._call_allowed(params)):
                 raise Refused("only the handshake, the tool list and the reviewed read tools (no argument, or the "
                               "account number the endpoint itself listed) are ever sent to the agent endpoint")
+            if m == "tools/call":                            # what is sent is rebuilt from the two checked fields only
+                body = {**body, "params": {"name": params["name"], "arguments": dict(params.get("arguments") or {})}}
         code, r = bounded(self._http, "POST", url, data=form, json=body if form is None else None, headers=headers)
         if r is None:
             return code, ("no answer" if code == 0 else None), None
         out = _decode(r)
-        if url == RESOURCE and code == 200 and (body or {}).get("method") == "tools/call" and params.get("name") == "get_accounts":
+        if url == RESOURCE and code == 200 and body.get("method") == "tools/call" and params.get("name") == "get_accounts":
             self._accounts = frozenset(a["account_number"] for a in account_rows(out))
         return code, out, r.headers
 
