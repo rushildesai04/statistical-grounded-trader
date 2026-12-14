@@ -60,7 +60,7 @@ def quote(ms: int, looks: int, quiet: bool = False) -> dict:
 class Schwab:
     def __init__(self, token=200, quotes=200, movers=200, prefs=200, history=200, odd=False, shape="published", absent=("ZZZB",), quiet=()):
         self.token, self.quotes, self.movers, self.prefs, self.history, self.odd = token, quotes, movers, prefs, history, odd
-        self.shape, self.absent, self.quiet, self.seen, self.looks = shape, absent, quiet, [], 0
+        self.shape, self.absent, self.quiet, self.seen, self.looks, self.ends = shape, absent, quiet, [], 0, []
 
     def __call__(self, rq: httpx.Request) -> httpx.Response:
         self.seen.append((rq.method, rq.url.path, dict(rq.url.params)))
@@ -89,7 +89,10 @@ class Schwab:
                                              "errors": {"invalidSymbols": list(self.absent)}})
         if path == "/marketdata/v1/pricehistory":
             wide = rq.url.params["needExtendedHoursData"] == "true"
-            bars = [{"datetime": int((T0 - 60 * k) * 1000), "open": 1, "close": 1, "high": 1, "low": 1, "volume": 5} for k in range(100 if wide else 36, 0, -1)]
+            # as measured on Schwab 2026-12-14: with no end time the answer is the previous business day only
+            end = int(rq.url.params["endDate"]) / 1000 if "endDate" in rq.url.params else T0 - 3 * 86400
+            self.ends.append(rq.url.params.get("endDate"))
+            bars = [{"datetime": int((end - 60 * k) * 1000), "open": 1, "close": 1, "high": 1, "low": 1, "volume": 5} for k in range(100 if wide else 36, 0, -1)]
             return httpx.Response(self.history, json={"candles": bars, "symbol": rq.url.params["symbol"], "empty": False} if self.history == 200 else {})
         return httpx.Response(404)
 
@@ -114,7 +117,7 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     server = Schwab()
     rec = run(server, symbols=("ALRA", "ALRB", "SPY", "bad sym", "ALRA"))
     s = schwab_data.summarize(rec)
-    assert rec["status"] == "done" and rec["session_open"] is True and rec["hours"] == "regular" and rec["rule"].startswith("schwab-data-probe-v3")
+    assert rec["status"] == "done" and rec["session_open"] is True and rec["hours"] == "regular" and rec["rule"].startswith("schwab-data-probe-v4")
     # two references, then the caller's symbols (plain, once, never a reference twice), then movers in the places left
     assert rec["symbols"] == ["SPY", "AAPL", "ALRA", "ALRB", "ZZZA", "ZZZB", "ZZZC", "ZZZD", "ZZZE", "ZZZF"]
     assert s["symbols_by_class"] == {"alert": 2, "mover": 6, "reference": 2}
@@ -137,10 +140,12 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     assert s["feed_volume_share_median"] == round(250 / 6000, 3) and s["feed_volume_share_n"] == 8
     assert (s["volume_moved_between_looks"], s["volume_moved_of"]) == (45, 45)
     # a candle history for every symbol, with today's minutes by part of the day; and the regular-hours request beside it
-    assert (s["candles_served"], s["candles_asked"]) == (10, 10)
-    assert s["candles"]["ALRA"] == {"code": 200, "count": 100, "newest_age_s": 160.0, "pre_market_today": 63,
-                                    "today": {"pre": 63, "regular": 37, "post": 0, "closed": 0}}
-    assert s["regular_only"] == {"symbol": "SPY", "code": 200, "count": 36, "outside_regular": 0, "outside_regular_with_extended": 63}
+    assert (s["candles_served"], s["candles_asked"], s["candles_answered"]) == (10, 10, 10)
+    # every candle request names its end time (the run's own clock), so the answer holds today's minutes
+    assert len(server.ends) == 11 and all(e and T0 * 1000 <= int(e) <= (T0 + 600) * 1000 for e in server.ends)
+    assert s["candles"]["ALRA"] == {"code": 200, "count": 100, "newest_age_s": 60.0, "pre_market_today": 62,
+                                    "today": {"pre": 62, "regular": 38, "post": 0, "closed": 0}}
+    assert s["regular_only"] == {"symbol": "SPY", "code": 200, "count": 36, "outside_regular": 0, "outside_regular_with_extended": 62}
     # the borrow fields are an indicator on a quote, and are named so
     assert s["borrow_indicator"] == {"symbols": 9, "marked_shortable": 9, "marked_hard_to_borrow": 0, "quantity_field_present": 0}
     assert rec["rounds"][0]["quotes"]["SPY"]["borrow_indicator"] == {"isShortable": True, "isHardToBorrow": False, "htbRate": 0.0}
@@ -160,7 +165,7 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     assert line == ("Schwab data check (1 of 1 run(s) completed; this one in regular hours): quotes answered for 54 of 60 symbol looks, marked real "
                     "time on 54; 2 alert name(s): 2 traded in the last 5 minutes, 0 quiet (answered, no recent trade: a quiet stock, not a failed "
                     "answer), 0 not answered; on the ones that traded, two-sided on 12 of 12 looks, median spread 198.0 bp, median quote age "
-                    "1.0 s; last trade newer than our feed's on 48 of 48 looks; candles for 10 of 10 symbols; stream test: not run. A measurement "
+                    "1.0 s; last trade newer than our feed's on 48 of 48 looks; minute candles answered for 10 of 10 symbols, 10 with a candle in the answer; stream test: not run. A measurement "
                     "of one day, not a decision; whether a quote is the national best bid and offer is not shown by it, and the unit of a "
                     "displayed size is not verified")
     assert data_check.report_line("2026-12-15", tmp_path) is None                                    # a line only on a day it ran

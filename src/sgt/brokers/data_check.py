@@ -63,6 +63,8 @@ def report_line(day: str, root: Path = ROOT) -> str | None:
     newer = (f"; last trade newer than our feed's on {_n(s, 'schwab_trade_newer')} of {_n(s, 'compared')} looks" if s.get("compared") else "")
     return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; this one in {hours}): quotes answered for "
             f"{_n(s, 'looks')} of {_n({'n': asked}, 'n')} symbol looks, marked real time on {_n(s, 'realtime_true')}{alerts}{newer}; "
-            f"candles for {_n(s, 'candles_served')} of {_n(s, 'candles_asked')} symbols; {_stream(s)}. "
+            + (f"minute candles answered for {_n(s, 'candles_answered')} of {_n(s, 'candles_asked')} symbols, "
+               f"{_n(s, 'candles_served')} with a candle in the answer" if "candles_answered" in s
+               else f"candles for {_n(s, 'candles_served')} of {_n(s, 'candles_asked')} symbols") + f"; {_stream(s)}. "
             "A measurement of one day, not a decision; whether a quote is the national best bid and offer is not shown by it, "
             "and the unit of a displayed size is not verified")

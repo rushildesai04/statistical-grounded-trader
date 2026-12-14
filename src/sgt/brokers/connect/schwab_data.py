@@ -55,7 +55,7 @@ from sgt.brokers.connect import schwab
 from sgt.brokers.data_check import ROOT
 from sgt.brokers.connect.core import ReadOnlyHttp, Secrets, printable
 
-RULE = "schwab-data-probe-v3 2026-12-14"
+RULE = "schwab-data-probe-v4 2026-12-14"
 ET = ZoneInfo("America/New_York")
 BASE = ("SPY", "AAPL")                    # two names every feed has, as the reference
 GIVEN, MOVERS, MAX_SYMBOLS = 6, 6, 10     # the caller's symbols first, movers only in the places left
@@ -154,8 +154,12 @@ def _feed_row(snap: object, at: float) -> tuple[dict, float | None]:
 
 
 def _candles(http: ReadOnlyHttp, token: str, symbol: str, clock: Callable[[], float], extended: bool = True) -> dict:
+    # 2026-12-14 (brief #41, measured 08:07 ET): without an end time this request was answered with the previous
+    # business day only (SPY: 732 bars, all Friday); with the end time named it held today's bars (68 from 07:00, the
+    # newest 49 s old). The end time is named so the record measures today. An observation, not Schwab's documentation.
     code, body, ms = _get(http, token, "/marketdata/v1/pricehistory", symbol=symbol, periodType="day", period=1,
-                          frequencyType="minute", frequency=1, needExtendedHoursData="true" if extended else "false")
+                          frequencyType="minute", frequency=1, needExtendedHoursData="true" if extended else "false",
+                          endDate=int(clock() * 1000))
     at = clock()
     bars = [c for c in body.get("candles") or [] if isinstance(c, dict) and _ms(c.get("datetime"))] \
         if code == 200 and isinstance(body, dict) and isinstance(body.get("candles"), list) else []
@@ -363,7 +367,10 @@ def summarize(rec: dict) -> dict:
         "volume_moved_between_looks": sum(moved.values()), "volume_moved_of": len(moved) * max(0, len(rounds) - 1),
         "candles": {s: {"code": c.get("code"), "count": c.get("count"), "newest_age_s": c.get("newest_age_s"),
                         "pre_market_today": c.get("pre_market_today"), "today": c.get("today")} for s, c in cand.items()},
+        # answered = the request came back 200; served = it also held a bar. A stock with no trade yet today is answered
+        # with no bar: a quiet stock, not a failed answer.
         "candles_served": sum(c.get("code") == 200 and bool(c.get("count")) for c in cand.values()), "candles_asked": len(cand),
+        "candles_answered": sum(c.get("code") == 200 for c in cand.values()),
         "regular_only": {"symbol": only.get("symbol"), "code": only.get("code"), "count": only.get("count"),
                          "outside_regular": sum(v for k, v in (only.get("all") or {}).items() if k != "regular"),
                          "outside_regular_with_extended": sum(v for k, v in ((cand.get(only.get("symbol")) or {}).get("all") or {}).items() if k != "regular")},
