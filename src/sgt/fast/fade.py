@@ -470,13 +470,17 @@ SWEEP_EVERY = 10.0      # seconds: while entries are being worked on, open posit
 # check (same level, same print, same booking). What this does NOT give: a look within 2 s of the full tape's crossing.
 # The feed is one exchange; its last print moves only when that exchange prints a round lot, and on 2026-12-14 that was
 # 0.8 to 4.3 s after the full tape's first trade over the level (once 322 s, SCAG 2026-11-23). No other feed is read.
-# Bounded: one request per open short per look, and the looks slow down so that they never ask for more than
-# STOP_LOOKS_A_MINUTE requests a minute however many shorts are open (the vendor's limit is shared, vendor_budget).
+# Bounded: one last-print request per open short per look, and the looks slow down so that these never exceed
+# STOP_LOOKS_A_MINUTE a minute however many shorts are open (the vendor's limit is shared, vendor_budget). Beside them:
+# a short whose print is stale after a large move costs one more request (the halt judgement) at most every 8 s
+# (about 7 a minute per such short, fade_live.HALT_RECHECK_S), and a close makes its own few requests once.
 STOP_LOOK_RULE = "stop-look-v2 2026-12-14"
 STOP_LOOK_S = 2.0
 STOP_LOOKS_A_MINUTE = 60
 LOOK_PASS, LOOK_BETWEEN = "pass", "between passes"
-_LOOKS: dict[int, dict] = {}              # open short -> its looks so far in THIS process (a record, never a rule)
+# open short -> its looks so far in THIS process (a record, never a rule). Bounded at _LOOKS_MAX: beyond that many
+# open at once the oldest entry is dropped and that short's count starts again (said in its record by a missing gap).
+_LOOKS: dict[int, dict] = {}
 _LOOKS_MAX = 64
 
 

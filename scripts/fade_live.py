@@ -154,7 +154,8 @@ def iex_quote(client: httpx.Client, now=lambda: datetime.now(timezone.utc), role
     def _halted(symbol: str, at: datetime) -> bool:
         """``halted_like`` for a stale print, asked at most once every HALT_RECHECK_S while the print is the same one.
         2026-12-14 (stop-look-v2): the open shorts are now looked at every 2 s, and each look of a halted stock would
-        otherwise add one bars request. A pass (every 10 s) still judges afresh, as it always did."""
+        otherwise add one bars request. The verdict is reused by whoever asks within those seconds, a pass included:
+        it is about the same print, so it would be the same verdict. A new print is always judged on its own."""
         was = halt_seen.get(symbol)
         if was is not None and was[0] == at and time.monotonic() - was[2] < HALT_RECHECK_S:
             return was[1]
@@ -627,6 +628,17 @@ def ai_bars(client: httpx.Client, symbol: str, start: datetime, end: datetime,
     return pd.DataFrame()
 
 
+def stop_look_once(db: OpsStore, send, quote, health) -> int:
+    """One look between two passes (stop-look-v2, owner 2026-12-14): the exit check of the open shorts only.
+    Not run while the feed is marked unavailable: the pass's own guard decides that, and a look never probes and
+    never texts about the feed. Its requests are not counted towards the pass's feed verdict (``Health.unnoted``):
+    a pass is judged on its own requests, exactly as before the looks existed. Returns how many shorts were open."""
+    if health.blocked():
+        return 0
+    with health.unnoted():
+        return fade.look_stops(db, send, quote)
+
+
 async def looks_between_passes(run_look, *, tick: float = TICK, clock=time.monotonic, sleep=asyncio.sleep) -> int:
     """Spend the ``tick`` between two passes looking at the open shorts (stop-look-v2, owner 2026-12-14).
     ``run_look()`` runs one look and returns how many shorts were open; the next look comes ``fade.stop_look_every``
@@ -894,13 +906,8 @@ async def run() -> int:
     short_thread, long_thread = own_thread.OwnThread("short-book"), own_thread.OwnThread("long-book")
     short_pace, long_pace = own_thread.Pace(ops_dir, "short book", TICK), own_thread.Pace(ops_dir, "long book", LONG_EVERY)
 
-    def stop_look() -> int:
-        """Between two passes (stop-look-v2, owner 2026-12-14): the exit check of the open shorts only. Not run while
-        the feed cannot be read (the pass's own guard decides that; this never probes or texts). Returns how many
-        shorts were open, so the loop can pace the next look inside the request bound."""
-        if health.blocked():
-            return 0
-        return fade.look_stops(db, send, quote)
+    def stop_look() -> int:                    # between two passes: see stop_look_once
+        return stop_look_once(db, send, quote, health)
 
     def short_pass() -> None:                  # the pace is taken at every stop check, not once a pass
         # 2026-12-10 (feed-failure-v1): reconciliation and the failure text run every pass on the database alone;

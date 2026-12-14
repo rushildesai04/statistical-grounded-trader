@@ -51,6 +51,7 @@ import json
 import logging
 import re
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable
 
@@ -86,9 +87,26 @@ class Health:
         self._last_why = ""
         self._failed = self._good = 0        # consecutive failed passes / answered probes
         self.answered = False                # has any live request of this process been answered yet
+        self._quiet = threading.local()      # this thread's requests are not counted right now (``unnoted``)
+
+    @contextmanager
+    def unnoted(self):
+        """Requests made by THIS thread inside the block are not counted towards a pass (2026-12-14, stop-look-v2).
+        The stop looks between two passes read the same feed on the same client as the pass. Counted, one answered
+        look could clear a pass whose own requests all failed, and "two failed passes" would no longer mean what it
+        meant when the feed-failure rule was written. So a pass is judged on the pass's own requests, as before; the
+        looks neither help nor hurt it. Other threads (the long book) are counted as always."""
+        was = getattr(self._quiet, "on", False)
+        self._quiet.on = True
+        try:
+            yield
+        finally:
+            self._quiet.on = was
 
     def note(self, ok: bool, why: str = "") -> None:
         """One live request's outcome (called by ``watched``)."""
+        if getattr(self._quiet, "on", False):
+            return
         with self._lock:
             if ok:
                 self._ok += 1

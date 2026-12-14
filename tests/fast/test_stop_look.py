@@ -262,10 +262,103 @@ def test_a_halted_stocks_stale_print_is_judged_once_for_the_looks_of_eight_secon
     assert len(asked) == 2                                  # a fresh print is not stale: no halt question at all
 
 
-def test_the_listener_runs_the_looks_on_the_books_own_thread_and_not_while_the_feed_is_away():
+class Wire:
+    """The vendor's answer to a last-print request, as the watched client sees it; every request counted."""
+
+    def __init__(self, price=12.6, code=200):
+        self.price, self.code, self.n = price, code, 0
+
+    def get(self, path, params=None):
+        self.n += 1
+        if isinstance(self.code, Exception):
+            raise self.code
+        at = datetime.now(timezone.utc).isoformat()
+
+        class R:
+            status_code = self.code
+
+            def json(_):
+                return {"trade": {"p": self.price, "t": at, "x": "V"}}
+        return R()
+
+
+def live_quote(wire, health):
+    from sgt.fast import feed_health, live_feed
+    return fl.iex_quote(feed_health.watched(wire, health, live_feed.feeds))
+
+
+@pytest.fixture()
+def during_the_hold(monkeypatch):
+    """The listener's look takes the time from the clock; these shorts were opened at T10, so the clock is set inside
+    their hour (otherwise the timer, correctly, closes them at the first look)."""
+    monkeypatch.setattr(fade, "utcnow", lambda: T10 + timedelta(seconds=40))
+
+
+def test_no_look_runs_while_the_feed_is_marked_unavailable_and_none_is_made_up_when_it_returns(db, during_the_hold):
+    from sgt.fast import feed_health
+    out, health, wire = Outbox(), feed_health.Health(), Wire(price=12.6)
+    opened(db, out, "DOWN")
+    quote = live_quote(wire, health)
+    health.state = feed_health.UNAVAILABLE                      # the pass's guard has marked the feed away
+    for _ in range(5):
+        assert fl.stop_look_once(db, out, quote, health) == 0
+    assert wire.n == 0 and rows(db)[0]["status"] == "open"       # no request, no exit, nothing invented
+    health.state = feed_health.OK                               # the guard has seen it answer again
+    assert fl.stop_look_once(db, out, quote, health) == 1 and wire.n == 1
+    r = rows(db)[0]
+    assert (r["status"], r["reason"], r["est_exit"]) == ("est_closed", "stop", 12.6)
+
+
+def test_a_looks_requests_never_count_towards_a_pass_so_the_feed_failure_rule_reads_what_it_read_before(db, during_the_hold):
+    from sgt.fast import feed_health
+    out, health, wire = Outbox(), feed_health.Health(), Wire(price=10.2)
+    opened(db, out, "TALLY")
+    quote = live_quote(wire, health)
+    now = datetime.now(timezone.utc)
+    for _ in range(4):                                           # answered looks between two passes
+        assert fl.stop_look_once(db, out, quote, health) == 1
+    assert wire.n == 4 and (health._ok, health._bad) == (0, 0)   # not counted
+    # the pass's own request fails twice running: the feed is down after two failed passes, looks or no looks
+    wire.code = 503
+    assert quote("TALLY") is None and (health._ok, health._bad) == (0, 1)
+    wire.code = 200
+    fl.stop_look_once(db, out, quote, health)                    # an answered look in between changes nothing
+    assert health.pass_done(now) is None and health._failed == 1
+    wire.code = 503
+    quote("TALLY")
+    wire.code = 200
+    fl.stop_look_once(db, out, quote, health)
+    assert health.pass_done(now) == "down" and health.blocked()
+    # and failed looks alone never take the feed down either: the pass decides
+    health2, wire2 = feed_health.Health(), Wire(code=503)
+    q2 = live_quote(wire2, health2)
+    for _ in range(6):
+        fl.stop_look_once(db, out, q2, health2)
+    assert (health2._ok, health2._bad) == (0, 0) and health2.pass_done(now) is None and not health2.blocked()
+    # the quiet is this thread's and ends with the block
+    with health2.unnoted():
+        health2.note(True)
+    health2.note(True)
+    assert health2._ok == 1
+
+
+def test_a_request_that_raises_inside_a_look_is_no_exit_and_the_next_look_reads_again(db, during_the_hold):
+    import httpx
+
+    from sgt.fast import feed_health
+    out, health, wire = Outbox(), feed_health.Health(), Wire(code=httpx.ConnectError("gone"))
+    opened(db, out, "DROP")
+    quote = live_quote(wire, health)
+    for _ in range(3):
+        assert fl.stop_look_once(db, out, quote, health) == 1    # the connection is gone: no price, no exit, no crash
+    assert rows(db)[0]["status"] == "open" and wire.n == 3
+    wire.code, wire.price = 200, 12.9                            # reconnected
+    fl.stop_look_once(db, out, quote, health)
+    assert (rows(db)[0]["status"], rows(db)[0]["est_exit"]) == ("est_closed", 12.9)
+
+
+def test_the_listener_runs_the_looks_on_the_books_own_thread():
     src = (Path(fl.__file__)).read_text()
     assert "await looks_between_passes(lambda: short_thread.run(stop_look))" in src
-    body = src.split("def stop_look() -> int:")[1].split("def short_pass()")[0]
-    assert "if health.blocked():\n            return 0" in body and "fade.look_stops(db, send, quote)" in body
-    assert "feed_guard.step()" not in body and "sms" not in body.lower()          # a look never probes and never texts on its own
+    assert "return stop_look_once(db, send, quote, health)" in src
     assert fl.TICK == 10 and fl.STOP_LOOK_MARGIN_S == 0.5 and fl.HALT_RECHECK_S == 8.0

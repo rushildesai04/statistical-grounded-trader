@@ -378,9 +378,10 @@ price, the texts and the nightly official replay are exactly as before. Entries,
 stay in the pass.
 
 **Bounds.**
-- One request per open short per look, and the looks slow down so they never ask for more than 60 requests a minute:
+- One last-print request per open short per look, and the looks slow down so these never exceed 60 a minute:
   1 or 2 open, every 2 s; 3 open, every 3 s; 6 open, every 6 s. With no short open there is one database read a
-  pass and no request.
+  pass and no request. On top of those 60: a short whose print is stale after a large move costs one halt judgement
+  (one request) at most every 8 s, about 7 a minute per such short; and a close makes its own few requests once.
 - Measured before the change (vendor ledger, 2026-12-14): the limit is 200 a minute by the vendor's own header;
   the day's busiest minute was 60 requests (34 monitoring, 26 background), no request was refused. The looks are
   monitoring requests (never held); background and diagnostic requests are the ones that wait when a minute is busy
@@ -388,6 +389,8 @@ stay in the pass.
 - A halted stock's stale print is judged ("likely halted") once per 8 s for the looks in between, not once a look.
 - A look that finds the same print writes nothing; the veto check is a read. No look runs while the feed is marked
   unavailable; a failed request is no price and no exit, and the next look or pass reads again.
+- The feed-failure rule is untouched: a look's requests are not counted towards a pass's verdict
+  (`Health.unnoted`), so "two failed passes" is judged on the passes' own requests, as before.
 
 **What it does not give.** A look within 2 s of the full tape's crossing. That needs a consolidated real-time feed
 (the vendor's paid tape, or a broker stream whose terms allow it); neither is read today. A halt gap is not touched
