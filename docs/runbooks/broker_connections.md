@@ -135,7 +135,7 @@ the connection package.
 One fresh quote is not a data solution. `python scripts/broker_runner.py data` (runner job `schwabdata`, on weekdays at
 07:35 pre-market, 10:07 and 14:07 in regular hours and 16:37 post-market, all ET; it stops itself after 2026-12-18)
 writes one record a run under `reports/brokers/schwab_data/` and one line in the nightly report on a day it ran (the
-line describes the last regular-hours run). Rule name `schwab-data-probe-v2 2026-12-13`. A run is read-only: at most 20
+line describes the last regular-hours run). Rule name `schwab-data-probe-v3 2026-12-14`. A run is read-only: at most 20
 GET requests to Schwab, 6 to the feed in use (counted by the shared request budget as a diagnostic, the class that
 yields to the books), and one stream session of 45 seconds.
 
@@ -143,15 +143,23 @@ yields to the books), and one stream session of 45 seconds.
 seven days, newest first, whatever became of the alert (two columns are read: symbol and time posted; no status, trade,
 price or result); then Schwab's own movers list in the places left, ten symbols at most.
 
+**A quiet name is not a failed answer.** A symbol posted days ago may hardly trade now. Each run gives every symbol
+one of three states by a rule fixed on 2026-12-14, before any record was read: *not answered* (no look returned it),
+*active* (its last trade was at most 300 seconds old at some look), *quiet* (answered, no such trade). The record
+keeps, per symbol, the looks answered, the youngest trade age, how often the day's volume changed between looks,
+today's candle count and the hours since its alert was posted. The nightly line counts the three states for the alert
+names and gives spread and quote age for the active ones only. The time posted is context: it never changes which
+names are chosen.
+
 | Question | What the record holds | What it cannot show |
 |---|---|---|
-| Quotes | per symbol and look: the real-time flag, the age of the quote and of each side, two-sided or not, the spread in basis points, locked or crossed, displayed sizes (and how many are multiples of 100), the security status; every symbol asked for and not answered | whether the quote is the consolidated best bid and offer: no field of the answer says so, and a volume share cannot establish it. That needs Schwab's documentation |
+| Quotes | per symbol and look: the real-time flag, the age of the quote and of each side, two-sided or not, the spread in basis points, locked or crossed, displayed sizes as Schwab gave them, the security status; every symbol asked for and not answered | whether the quote is the consolidated best bid and offer: no field of the answer says so, and a volume share cannot establish it. That needs Schwab's documentation. The **unit of a size** (shares or round lots) is not verified either, for the request answers and for the stream apart: the record says `size_units: not verified`, nothing converts a size, and no figure made from one may feed order sizing, a capacity estimate or a comparison with another source's size |
 | Trade detection | the age of the last trade and the day's volume at each look, beside the same symbols on the feed the alert books read now (is Schwab's last trade newer; how far apart the two last prices are; what share of the day's volume the free feed saw) | every print between two looks: a poll sees the last trade, not the tape. Complete trade coverage is not shown by a volume ratio either |
 | Candles | minute history for every symbol: count, age of the newest, today's minutes in pre-market, regular and post-market hours; and for SPY the same request asking for regular hours only, so the record shows whether the session filter works | whether Schwab's minute candle follows the same print rules as the registered ones |
-| Stream | one bounded session (`sgt.brokers.connect.schwab_stream`): log in, subscribe the same symbols to level-one quotes and minute candles, listen 45 s, log out, close. Kept: answer codes, updates per symbol, field numbers and value kinds, the delay between Schwab's stamp and receipt, the longest gap, whether stream fields 1 / 2 / 3 agree with the polled bid / ask / last | a session longer than 45 s, reconnection, a busy open, more than ten symbols. No book reads the stream |
+| Stream | one bounded session (`sgt.brokers.connect.schwab_stream`): log in, subscribe the same symbols to level-one quotes and minute candles, listen 45 s, log out, close. Kept: answer codes, updates per symbol, field numbers and value kinds, the delay between Schwab's stamp and receipt, the longest gap, whether stream fields 1 / 2 / 3 agree with the polled bid / ask / last, how many size values came (their unit not verified) | a session longer than 45 s, reconnection, a busy open, more than ten symbols. No book reads the stream |
 | Borrow fields | `isShortable`, `isHardToBorrow`, `htbRate` as given on the quote, under `borrow_indicator` | **an indicator only.** It is not a quantity available to the account, not a locate, and not Schwab's approval of a short order |
 | Authentication | each run renews through the one token manager; a failed renewal is a recorded state | more than the days it ran; the weekly browser sign-in stays the owner's |
-| Usage terms | nothing | Schwab's portal refuses automated reading (seven official pages, 2026-12-13: all refused). Whether the agreement allows keeping its market data on a rented server, or showing it on the private site, is the owner's reading of the terms accepted at developer.schwab.com, not this program's |
+| Usage terms | nothing | Schwab's portal refuses automated reading (seven official pages, 2026-12-13: all refused). A plain headless browser was refused the same way on 2026-12-14 (three pages), and that was not worked around. Whether the agreement allows keeping its market data on a rented server, or showing it on the private site, is the owner's reading of the terms accepted at developer.schwab.com, not this program's |
 
 **What is kept.** Ages, flags, sizes, volumes, spreads and differences in basis points, statuses, field names and
 timings. No price level, account, customer or instrument identifier, and nothing of the streamer details.
@@ -161,7 +169,10 @@ session from the next run on, with no deploy and no restart; the rest of the mea
 `switched off`. The access token travels on the stream socket, so the address Schwab's preferences give is checked
 first (`wss`, a host under schwab.com or schwabapi.com, the standard port); anything else and nothing is sent. The
 basis for running it: Schwab's own preferences answer hands this sign-in the streamer details and marks the stream as
-offered; the terms themselves were not readable by this program.
+offered; the terms themselves were not readable by this program. Owner 2026-12-14: receiving the streamer details
+shows technical access, not permission for every use. Until the terms are read the test stays exactly this size
+(one 45-second session a run, ten symbols at most, the scheduled runs through 2026-12-18), nothing more is kept from
+it, and no reader is built on it.
 
 **What was checked against Schwab itself, and what was not (2026-12-13 23:15 ET, runner, market closed).** Seen in
 Schwab's own answers: the market-hours, preferences, quote (25 names), reference (9 names) and candle field names;

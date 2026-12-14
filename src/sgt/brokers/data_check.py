@@ -50,8 +50,19 @@ def report_line(day: str, root: Path = ROOT) -> str | None:
     alerts = (f"; {_n({'n': names}, 'n')} alert name(s): two-sided on {_n(alert, 'two_sided')} of {_n(alert, 'looks')} looks, "
               f"median spread {_n(alert, 'median_spread_bps')} bp, median quote age {_n(alert, 'median_quote_age_s')} s"
               if isinstance(alert, dict) and alert.get("looks") else "; no alert name was in the check")
+    act = s.get("activity") if isinstance(s.get("activity"), dict) else {}
+    if isinstance(act.get("alert_counts"), dict) and names:
+        # A recently posted name may hardly trade now: the quiet ones are counted apart, and the spread and the quote
+        # age are given for the ones that traded, so a quiet stock is never read as a failure of the source.
+        c, live = act["alert_counts"], act.get("alert_active")
+        alerts = (f"; {_n({'n': names}, 'n')} alert name(s): {_n(c, 'active')} traded in the last 5 minutes, {_n(c, 'quiet')} quiet "
+                  f"(answered, no recent trade: a quiet stock, not a failed answer), {_n(c, 'not answered')} not answered"
+                  + (f"; on the ones that traded, two-sided on {_n(live, 'two_sided')} of {_n(live, 'looks')} looks, median spread "
+                     f"{_n(live, 'median_spread_bps')} bp, median quote age {_n(live, 'median_quote_age_s')} s"
+                     if isinstance(live, dict) and live.get("looks") else ""))
     newer = (f"; last trade newer than our feed's on {_n(s, 'schwab_trade_newer')} of {_n(s, 'compared')} looks" if s.get("compared") else "")
     return (f"Schwab data check ({len(done)} of {len(recs)} run(s) completed; this one in {hours}): quotes answered for "
             f"{_n(s, 'looks')} of {_n({'n': asked}, 'n')} symbol looks, marked real time on {_n(s, 'realtime_true')}{alerts}{newer}; "
             f"candles for {_n(s, 'candles_served')} of {_n(s, 'candles_asked')} symbols; {_stream(s)}. "
-            "A measurement of one day, not a decision; whether a quote is the national best bid and offer is not shown by it")
+            "A measurement of one day, not a decision; whether a quote is the national best bid and offer is not shown by it, "
+            "and the unit of a displayed size is not verified")

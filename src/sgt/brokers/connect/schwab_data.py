@@ -55,7 +55,7 @@ from sgt.brokers.connect import schwab
 from sgt.brokers.data_check import ROOT
 from sgt.brokers.connect.core import ReadOnlyHttp, Secrets, printable
 
-RULE = "schwab-data-probe-v2 2026-12-13"
+RULE = "schwab-data-probe-v3 2026-12-14"
 ET = ZoneInfo("America/New_York")
 BASE = ("SPY", "AAPL")                    # two names every feed has, as the reference
 GIVEN, MOVERS, MAX_SYMBOLS = 6, 6, 10     # the caller's symbols first, movers only in the places left
@@ -63,6 +63,14 @@ ROUNDS, GAP_S = 6, 20.0
 END = "2026-12-18"                        # the scheduled job stops after the owner's review date; a new date is a change
 SYMBOL = r"[A-Z]{1,5}"
 SIZE_KEEP = ("bidSize", "askSize", "lastSize", "totalVolume")
+# Owner 2026-12-14: a size is kept as Schwab gave it and its unit stays "not verified" until Schwab's documentation is
+# read, for the request answers and for the stream apart. Nothing in this module converts a size, and no figure made
+# from one may feed order sizing, a capacity estimate or a comparison with another source's size.
+SIZE_UNITS = {"rest": "not verified", "stream": "not verified"}
+# A symbol's state in one run, fixed before any record was read (2026-12-14): "not answered" when no look returned it;
+# "active" when its last trade was at most RECENT_TRADE_S old at some look; "quiet" otherwise. A quiet symbol was
+# answered: an old quote on it describes the stock that minute, not a fault of the source.
+RECENT_TRADE_S = 300.0
 VENUE_KEEP = ("bidMICId", "askMICId", "lastMICId", "securityStatus")
 SHORT_KEEP = ("isShortable", "isHardToBorrow", "htbQuantity", "htbRate")
 Feed = Callable[[list[str]], tuple[int, dict]]       # the free feed's snapshots: (status, {symbol: snapshot})
@@ -164,14 +172,15 @@ def _candles(http: ReadOnlyHttp, token: str, symbol: str, clock: Callable[[], fl
 
 
 def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token_client=None, now: datetime | None = None,
-          symbols: tuple[str, ...] = (), label: str = "alert", stream: Stream | None = None, rounds: int = ROUNDS,
+          symbols: tuple[str, ...] = (), label: str = "alert", context: dict | None = None, stream: Stream | None = None,
+          rounds: int = ROUNDS,
           gap_s: float = GAP_S, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> dict:
     """One bounded pass: at most 3 + ``rounds`` + ``MAX_SYMBOLS`` + 1 requests to Schwab, ``rounds`` to the free feed,
     and one stream session when a stream test is handed in."""
     started = clock()
     rec: dict[str, Any] = {"rule": RULE, "started_at": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="seconds"),
                            "hours": _hours(datetime.fromtimestamp(started, ET)), "endpoints": {}, "rounds": [], "candles": {},
-                           "symbols": [], "classes": {}, "stream": {"status": "not run"}}
+                           "symbols": [], "classes": {}, "stream": {"status": "not run"}, "size_units": dict(SIZE_UNITS)}
     token, why = schwab._token(store, token_client, now)
     if token is None:
         return {**rec, "status": "no token", "why": printable(why, 160)}
@@ -203,6 +212,10 @@ def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token
     names = [*BASE, *given, *moved]
     rec["symbols"] = names
     rec["classes"] = {**dict.fromkeys(BASE, "reference"), **dict.fromkeys(given, printable(label, 12)), **dict.fromkeys(moved, "mover")}
+    # what the caller knows about a symbol it handed in (hours since its alert was posted): numbers only, kept as context
+    rec["symbol_context"] = {s: {k: round(n, 1) for k, v in list(c.items())[:8] if isinstance(k, str) and re.fullmatch(r"[a-z_]{1,20}", k)
+                                 and (n := _num(v)) is not None}
+                             for s in given if isinstance(c := (context or {}).get(s), dict)}
 
     prices: dict[str, tuple] = {}
     for k in range(max(1, min(rounds, 12))):
@@ -245,8 +258,8 @@ def probe(store: Secrets, http: ReadOnlyHttp, *, feed: Feed | None = None, token
             agree = [abs(v - ref) / ref <= 0.02 for s, vals in first_seen.items() for n, ref in zip(("1", "2", "3"), prices.get(s, ()))
                      if ref and isinstance(v := vals.get(n), (int, float))]
             sizes = [v for vals in first_seen.values() for n in ("4", "5") if isinstance(v := vals.get(n), (int, float)) and v > 0]
-            rec["stream"] = {**out, "price_fields_agree": sum(agree), "price_fields_compared": len(agree),
-                             "sizes_seen": len(sizes), "sizes_multiple_of_100": sum(v % 100 == 0 for v in sizes)}
+            # how many size values the stream gave, and nothing made from them: their unit is not verified (SIZE_UNITS)
+            rec["stream"] = {**out, "price_fields_agree": sum(agree), "price_fields_compared": len(agree), "sizes_seen": len(sizes)}
         except Exception as exc:  # noqa: BLE001 - the stream test is an extra: its failure is recorded, never raised
             rec["stream"] = {"status": "error", "error": type(exc).__name__}
     elif stream is not None:
@@ -271,8 +284,36 @@ def _group(looks: list[dict]) -> dict:
             "median_quote_age_s": _median(ages), "max_quote_age_s": round(max(ages), 1) if ages else None,
             "median_trade_age_s": _median([q["trade_age_s"] for q in looks if q.get("trade_age_s") is not None]),
             "median_spread_bps": _median([q["spread_bps"] for q in looks if q.get("spread_bps") is not None]),
-            "median_size": _median(sizes), "sizes_seen": len(sizes), "sizes_multiple_of_100": sum(v % 100 == 0 for v in sizes),
+            "median_size_raw": _median(sizes), "sizes_seen": len(sizes),          # raw values, unit not verified (SIZE_UNITS)
             "median_last_vs_feed_bps": _median([q["last_vs_feed_bps"] for q in looks if q.get("last_vs_feed_bps") is not None])}
+
+
+def _activity(rec: dict, rounds: list[dict], classes: dict) -> dict:
+    """Each symbol's state in this run (see RECENT_TRADE_S), so a quiet name is never read as a failure of the source.
+    The states are counted for the alert symbols apart: a name posted days ago may simply not be trading now."""
+    ctx = rec.get("symbol_context") if isinstance(rec.get("symbol_context"), dict) else {}
+    cand = rec.get("candles") if isinstance(rec.get("candles"), dict) else {}
+    rows: dict[str, dict] = {}
+    for s in [x for x in rec.get("symbols") or [] if isinstance(x, str)]:
+        seen = [q for r in rounds if isinstance(q := (r.get("quotes") or {}).get(s), dict)]
+        ages = [q["trade_age_s"] for q in seen if q.get("trade_age_s") is not None]
+        vols = [q["totalVolume"] for q in seen if q.get("totalVolume") is not None]
+        state = "not answered" if not seen else "active" if ages and min(ages) <= RECENT_TRADE_S else "quiet"
+        today = (cand.get(s) or {}).get("today") if isinstance(cand.get(s), dict) else None
+        rows[s] = {"class": classes.get(s), "state": state, "looks_answered": len(seen), "looks": len(rounds),
+                   "min_trade_age_s": round(min(ages), 1) if ages else None,
+                   "volume_changes": sum(a != b for a, b in zip(vols, vols[1:])),
+                   "realtime_true": sum(q.get("realtime") is True for q in seen), "two_sided": sum(q.get("two_sided") is True for q in seen),
+                   "candles_today": sum(v for v in today.values() if isinstance(v, int)) if isinstance(today, dict) else None,
+                   **{k: v for k, v in (ctx.get(s) or {}).items() if k == "alert_age_h"}}
+    states = ("active", "quiet", "not answered")
+    looks = {st: [q for s, row in rows.items() if row["state"] == st and row["class"] == "alert"
+                  for r in rounds if isinstance(q := (r.get("quotes") or {}).get(s), dict)] for st in states[:2]}
+    return {"rule": f"active = last trade at most {RECENT_TRADE_S:.0f} s old at some look; quiet = answered, no such trade; "
+                    "not answered = in no look. A quiet symbol is not a failure of the source",
+            "counts": {st: sum(r["state"] == st for r in rows.values()) for st in states},
+            "alert_counts": {st: sum(r["state"] == st and r["class"] == "alert" for r in rows.values()) for st in states},
+            "alert_active": _group(looks["active"]), "alert_quiet": _group(looks["quiet"]), "by_symbol": rows}
 
 
 def summarize(rec: dict) -> dict:
@@ -311,10 +352,13 @@ def summarize(rec: dict) -> dict:
         "looks": len(looks), "realtime_true": whole["realtime_true"], "sizes_present": whole["sizes_present"],
         "median_quote_age_s": whole["median_quote_age_s"], "median_trade_age_s": whole["median_trade_age_s"],
         "by_class": {c: _group([q for s, q, _f in looks if classes.get(s) == c]) for c in sorted(set(classes.values()))},
+        "activity": _activity(rec, rounds, classes),
+        "size_units": rec.get("size_units") if isinstance(rec.get("size_units"), dict) else dict(SIZE_UNITS),
         "venues": sorted({q[k] for _s, q, _f in looks for k in ("lastMICId", "bidMICId", "askMICId") if q.get(k)})[:12],
         "compared": len(both), "schwab_trade_newer": sum(a + 5 < b for a, b in both), "feed_trade_newer": sum(b + 5 < a for a, b in both),
         "feed_two_sided": sum(bool(f and f.get("two_sided")) for _s, _q, f in looks), "feed_looks": sum(f is not None for _s, _q, f in looks),
         "feed_median_spread_bps": _median([f["spread_bps"] for _s, _q, f in looks if f and f.get("spread_bps") is not None]),
+        # a ratio of two day volumes, each as its source gave it (same unit assumed, not verified): never evidence of coverage
         "feed_volume_share_median": round(statistics.median(share), 3) if share else None, "feed_volume_share_n": len(share),
         "volume_moved_between_looks": sum(moved.values()), "volume_moved_of": len(moved) * max(0, len(rounds) - 1),
         "candles": {s: {"code": c.get("code"), "count": c.get("count"), "newest_age_s": c.get("newest_age_s"),
@@ -329,7 +373,7 @@ def summarize(rec: dict) -> dict:
                              "quantity_field_present": sum("htbQuantity" in f for f in flags)},
         "stream": {k: stream.get(k) for k in ("status", "why", "error", "login_code", "permission", "subscriptions", "asked", "listened_s",
                                               "symbols_with_quote_updates", "symbols_with_candles", "first_data_s", "delivery_lag_s",
-                                              "marked_delayed", "price_fields_agree", "price_fields_compared", "logout_code", "closed") if k in stream},
+                                              "marked_delayed", "price_fields_agree", "price_fields_compared", "sizes_seen", "logout_code", "closed") if k in stream},
         "streamer_offered": pref.get("streamer_offered"), "level_two": pref.get("level_two"),
         "market_data_permission": pref.get("market_data_permission"),
         "statuses": {k: v.get("code") for k, v in (rec.get("endpoints") or {}).items() if isinstance(v, dict) and "code" in v},

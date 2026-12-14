@@ -46,19 +46,21 @@ def signed_in() -> MemorySecrets:
     return MemorySecrets({**APP, "schwab_refresh_token": REFRESH, "schwab_refresh_issued_at": at, "schwab_login_at": at})
 
 
-def quote(ms: int, looks: int) -> dict:
+def quote(ms: int, looks: int, quiet: bool = False) -> dict:
     q = dict.fromkeys(QUOTE_SEEN, 1.5)
     q.update({"quoteTime": ms - 1000, "tradeTime": ms - 2000, "bidTime": ms - 1000, "askTime": ms - 3000, "bidPrice": 1.0, "askPrice": 1.02,
               "bidSize": 300, "askSize": 500, "lastPrice": 1.01, "lastSize": 100, "totalVolume": 1000 * looks, "securityStatus": "Normal"})
+    if quiet:                                          # a name that is answered and simply not trading: an old trade, an old quote
+        q.update({"quoteTime": ms - 3_600_000, "tradeTime": ms - 7_200_000, "bidTime": ms - 3_600_000, "askTime": ms - 3_600_000, "totalVolume": 40})
     ref = dict.fromkeys(REFERENCE_SEEN, "x")
     ref.update({"exchangeName": "NASDAQ", "isShortable": True, "isHardToBorrow": False, "htbRate": 0.0, "cusip": "037833100"})
     return {"assetMainType": "EQUITY", "assetSubType": "COE", "quoteType": "NBBO", "realtime": True, "ssid": 1, "symbol": "x", "quote": q, "reference": ref}
 
 
 class Schwab:
-    def __init__(self, token=200, quotes=200, movers=200, prefs=200, history=200, odd=False, shape="published", absent=("ZZZB",)):
+    def __init__(self, token=200, quotes=200, movers=200, prefs=200, history=200, odd=False, shape="published", absent=("ZZZB",), quiet=()):
         self.token, self.quotes, self.movers, self.prefs, self.history, self.odd = token, quotes, movers, prefs, history, odd
-        self.shape, self.absent, self.seen, self.looks = shape, absent, [], 0
+        self.shape, self.absent, self.quiet, self.seen, self.looks = shape, absent, quiet, [], 0
 
     def __call__(self, rq: httpx.Request) -> httpx.Response:
         self.seen.append((rq.method, rq.url.path, dict(rq.url.params)))
@@ -83,7 +85,7 @@ class Schwab:
             if self.odd:
                 return httpx.Response(200, json={"SPY": "text", "AAPL": {"quote": {"quoteTime": "soon", "bidSize": True, "lastMICId": "\x1b[31mXNAS" * 9}, "realtime": "yes"}})
             ms = int((T0 + 20 * (self.looks - 1)) * 1000)
-            return httpx.Response(200, json={**{s: quote(ms, self.looks) for s in rq.url.params["symbols"].split(",") if s not in self.absent},
+            return httpx.Response(200, json={**{s: quote(ms, self.looks, s in self.quiet) for s in rq.url.params["symbols"].split(",") if s not in self.absent},
                                              "errors": {"invalidSymbols": list(self.absent)}})
         if path == "/marketdata/v1/pricehistory":
             wide = rq.url.params["needExtendedHoursData"] == "true"
@@ -112,7 +114,7 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     server = Schwab()
     rec = run(server, symbols=("ALRA", "ALRB", "SPY", "bad sym", "ALRA"))
     s = schwab_data.summarize(rec)
-    assert rec["status"] == "done" and rec["session_open"] is True and rec["hours"] == "regular" and rec["rule"].startswith("schwab-data-probe-v2")
+    assert rec["status"] == "done" and rec["session_open"] is True and rec["hours"] == "regular" and rec["rule"].startswith("schwab-data-probe-v3")
     # two references, then the caller's symbols (plain, once, never a reference twice), then movers in the places left
     assert rec["symbols"] == ["SPY", "AAPL", "ALRA", "ALRB", "ZZZA", "ZZZB", "ZZZC", "ZZZD", "ZZZE", "ZZZF"]
     assert s["symbols_by_class"] == {"alert": 2, "mover": 6, "reference": 2}
@@ -123,7 +125,11 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     a = s["by_class"]["alert"]
     assert (a["looks"], a["two_sided"], a["locked_or_crossed"], a["median_spread_bps"]) == (12, 12, 0, 198.0)      # 0.02 on a 1.01 middle
     assert (a["median_quote_age_s"], a["max_quote_age_s"], a["median_trade_age_s"]) == (1.0, 1.0, 2.0)
-    assert (a["sizes_seen"], a["sizes_multiple_of_100"], a["median_size"]) == (24, 24, 400.0) and a["median_last_vs_feed_bps"] == 100.0
+    assert (a["sizes_seen"], a["median_size_raw"]) == (24, 400.0) and a["median_last_vs_feed_bps"] == 100.0
+    # a size is kept as given and its unit is said to be unverified, for the answers and for the stream apart (owner
+    # 2026-12-14): nothing in the record is made from a guessed unit
+    assert rec["size_units"] == s["size_units"] == {"rest": "not verified", "stream": "not verified"}
+    assert rec["rounds"][0]["quotes"]["ALRA"]["bidSize"] == 300.0 and "multiple" not in json.dumps({**rec, "summary": s})
     assert rec["rounds"][0]["quotes"]["ALRA"]["ask_age_s"] == 3.0 and rec["rounds"][0]["quotes"]["ALRA"]["bid_age_s"] == 1.0
     # against the feed in use: compared only where both answered (AAPL is missing there), Schwab newer on every one
     assert (s["compared"], s["schwab_trade_newer"], s["feed_trade_newer"]) == (48, 48, 0)
@@ -152,9 +158,11 @@ def test_the_measurement_is_bounded_read_only_and_keeps_every_look_with_its_deno
     assert "streamerInfo" in rec["endpoints"]["preferences"]["fields"] and rec["candles"]["SPY"]["fields"] == ["close", "datetime", "high", "low", "open", "volume"]
     line = data_check.report_line("2026-12-14", tmp_path)
     assert line == ("Schwab data check (1 of 1 run(s) completed; this one in regular hours): quotes answered for 54 of 60 symbol looks, marked real "
-                    "time on 54; 2 alert name(s): two-sided on 12 of 12 looks, median spread 198.0 bp, median quote age 1.0 s; last trade newer than "
-                    "our feed's on 48 of 48 looks; candles for 10 of 10 symbols; stream test: not run. A measurement of one day, not a decision; "
-                    "whether a quote is the national best bid and offer is not shown by it")
+                    "time on 54; 2 alert name(s): 2 traded in the last 5 minutes, 0 quiet (answered, no recent trade: a quiet stock, not a failed "
+                    "answer), 0 not answered; on the ones that traded, two-sided on 12 of 12 looks, median spread 198.0 bp, median quote age "
+                    "1.0 s; last trade newer than our feed's on 48 of 48 looks; candles for 10 of 10 symbols; stream test: not run. A measurement "
+                    "of one day, not a decision; whether a quote is the national best bid and offer is not shown by it, and the unit of a "
+                    "displayed size is not verified")
     assert data_check.report_line("2026-12-15", tmp_path) is None                                    # a line only on a day it ran
     # the backstop: a record that somehow held a token-like text is not written; the file says so and the line reports it
     leaky = schwab_data.write({**rec, "stream": {"status": "done", "why": "x " + ACCESS}}, tmp_path / "leak")
@@ -369,7 +377,7 @@ def test_the_measurement_hands_the_streamer_details_to_the_stream_test_only_and_
     assert got["info"] == INFO and got["token"] == ACCESS and got["names"] == rec["symbols"]
     st = rec["stream"]
     # stream fields 1 / 2 / 3 against the request-answer bid / ask / last: within 2 %, counted, never stored
-    assert (st["price_fields_agree"], st["price_fields_compared"], st["sizes_seen"], st["sizes_multiple_of_100"]) == (3, 4, 2, 1)
+    assert (st["price_fields_agree"], st["price_fields_compared"], st["sizes_seen"]) == (3, 4, 2) and "sizes_multiple_of_100" not in st
     text = schwab_data.write(rec, tmp_path).read_text()
     assert not any(x in text for x in (CUSTOMER, CORREL, "wss://", ACCESS)) and json.loads(text)["summary"]["stream"]["status"] == "done"
     assert data_check.report_line("2026-12-14", tmp_path).split("; ")[-2] == \
@@ -393,6 +401,37 @@ def alert_log(path: Path, rows) -> Path:
     return path
 
 
+def test_a_quiet_alert_name_is_told_apart_from_a_symbol_the_source_did_not_answer(tmp_path):
+    """Owner 2026-12-14: a recently posted name may hardly trade now. The record says which names traded, which were
+    answered and quiet, and which were not answered, and the figures on freshness are given for the ones that traded."""
+    ctx = {"ALRA": {"alert_age_h": 2.04, "note": "text is dropped", "Bad Key": 1}, "ALRB": {"alert_age_h": 96.0}, "SPY": {"alert_age_h": 1.0}, "ALRC": "junk"}
+    rec = run(Schwab(absent=("ALRC",), quiet=("ALRB",)), symbols=("ALRA", "ALRB", "ALRC"), context=ctx)
+    assert rec["symbol_context"] == {"ALRA": {"alert_age_h": 2.0}, "ALRB": {"alert_age_h": 96.0}}      # numbers only, the caller's symbols only
+    act = schwab_data.summarize(rec)["activity"]
+    assert act["alert_counts"] == {"active": 1, "quiet": 1, "not answered": 1} and act["counts"]["active"] == 8
+    rows = act["by_symbol"]
+    assert (rows["ALRA"]["state"], rows["ALRA"]["min_trade_age_s"], rows["ALRA"]["volume_changes"], rows["ALRA"]["alert_age_h"]) == ("active", 2.0, 5, 2.0)
+    assert (rows["ALRB"]["state"], rows["ALRB"]["min_trade_age_s"], rows["ALRB"]["volume_changes"], rows["ALRB"]["looks_answered"]) == ("quiet", 7200.0, 0, 6)
+    assert (rows["ALRB"]["realtime_true"], rows["ALRB"]["two_sided"], rows["ALRB"]["alert_age_h"], rows["ALRB"]["candles_today"]) == (6, 6, 96.0, 100)
+    assert (rows["ALRC"]["state"], rows["ALRC"]["looks_answered"], rows["ALRC"]["looks"], rows["ALRC"]["min_trade_age_s"]) == ("not answered", 0, 6, None)
+    assert "alert_age_h" not in rows["SPY"] and rows["SPY"]["class"] == "reference"
+    # the quiet name's hour-old quote stays out of the figures given for the names that traded
+    assert (act["alert_active"]["looks"], act["alert_active"]["median_quote_age_s"]) == (6, 1.0)
+    assert (act["alert_quiet"]["looks"], act["alert_quiet"]["median_quote_age_s"]) == (6, 3600.0) and "300 s" in act["rule"]
+    schwab_data.write(rec, tmp_path)
+    line = data_check.report_line("2026-12-14", tmp_path)
+    assert ("3 alert name(s): 1 traded in the last 5 minutes, 1 quiet (answered, no recent trade: a quiet stock, not a failed answer), 1 not answered; "
+            "on the ones that traded, two-sided on 6 of 6 looks, median spread 198.0 bp, median quote age 1.0 s;") in line
+    # the boundary of the rule: a last trade exactly 300 s old at a look is active, one second older is quiet
+    for age, state in ((300.0, "active"), (301.0, "quiet")):
+        one = {"status": "done", "symbols": ["X"], "classes": {"X": "alert"}, "rounds": [{"quotes": {"X": {"trade_age_s": age}}}]}
+        assert schwab_data.summarize(one)["activity"]["by_symbol"]["X"]["state"] == state
+    # a record written before this rule has no such part: the line falls back to the looks of every alert name
+    old = {"status": "done", "hours": "regular", "symbols_by_class": {"alert": 2}, "by_class": {"alert": {"looks": 4, "two_sided": 3}}}
+    (tmp_path / "2026-12-11_1007.json").write_text(json.dumps({"summary": old}))
+    assert "2 alert name(s): two-sided on 3 of 4 looks" in data_check.report_line("2026-12-11", tmp_path)
+
+
 def test_the_alert_symbols_are_the_most_recently_posted_ones_and_nothing_but_symbol_and_time_is_read(tmp_path):
     sys.path.insert(0, str(ROOT / "scripts"))
     import broker_runner as br
@@ -405,6 +444,10 @@ def test_the_alert_symbols_are_the_most_recently_posted_ones_and_nothing_but_sym
     assert br.alert_names(NOW, db, limit=2) == ["AAA", "BBB"] and br.alert_names(NOW, tmp_path / "none.db") == []
     (tmp_path / "junk.db").write_text("not a database")
     assert br.alert_names(NOW, tmp_path / "junk.db") == [] and not (tmp_path / "none.db").exists()   # read-only: nothing is created
+    # the time posted goes along as context (hours since), and never changes which names are chosen
+    got = br.alert_rows(NOW, db, limit=3)
+    assert [s for s, _at in got] == ["AAA", "BBB", "CCC"]
+    assert br.alert_context(got + [("ODD", "not a time")], NOW) == {"AAA": {"alert_age_h": 0.1}, "BBB": {"alert_age_h": 5.0}, "CCC": {"alert_age_h": 24.0}}
     src = (ROOT / "scripts/broker_runner.py").read_text()
     query = src[src.index("SELECT symbol, MAX(posted_at)"):src.index("LIMIT ?")]
     assert not any(w in query for w in ("channel", "status", "fade", "pnl", "message_id", "reason"))
