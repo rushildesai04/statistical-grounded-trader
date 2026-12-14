@@ -170,8 +170,13 @@ def resize(s: dict, dollars: float | None) -> dict:
 
 
 def line(s: dict) -> str | None:
-    """One plain sentence for a text or a card: 'expected +$34 a day (swing about $990): GO'. A model call's figures
-    are per day held (audit 2026-11-15: a card can span many sessions)."""
+    """One plain sentence for a text or a card: 'kind average +$34 a day (swing about $990): GO'. A model call's
+    figures are per day held (audit 2026-11-15: a card can span many sessions).
+
+    2026-12-14 (owner: "the repeated 'expected +$3' appears to be a population average, not an individualized
+    forecast"): the sentence used to begin "expected". The figure is the tested average of the KIND of trade on the
+    dollars in this position (two tests found nothing that ranks one trade of a kind above another), so it is named
+    that way."""
     if s.get("ev") is None:
         return None
     usd = s.get("usd")
@@ -182,4 +187,4 @@ def line(s: dict) -> str | None:
     stop = f" ({s['stopped']})" if s.get("stopped") else ""
     if s.get("go") is None:                 # an average that cannot carry a verdict (see FADE_CAVEAT)
         return f"average {money}{swing}: no GO / NO-GO (an average of every alert, not of the trades entered)"
-    return f"expected {money}{swing}: {'GO' if s['go'] else 'NO-GO'}{stop}"
+    return f"kind average {money}{swing}: {'GO' if s['go'] else 'NO-GO'}{stop}"
