@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sgt.brokers import link_state
+from sgt.brokers import link_state, store_owner
 from sgt.brokers.connect import runner
 
 
@@ -144,7 +144,11 @@ def main(argv: list[str] | None = None, *, stdin=None, say=print, now: datetime 
     if root is None:
         say(f"broker link: {runner.STORE_ENV} is not set on this machine; nothing was read or written")
         return 2
-    store = runner.FileSecrets(root)
+    try:
+        store = runner.FileSecrets(root)
+    except store_owner.WrongUser as exc:       # 2026-12-14: e.g. typed as root over a shell; the store is left as it is
+        say(f"broker link: {exc}")
+        return 2
     if a.action == "check":
         st = runner.run(store, now, only=a.broker, clients=clients, say=lambda t: say("broker link: " + t))
         say(f"broker link: order path {st['order_path']}")

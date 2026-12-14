@@ -34,10 +34,12 @@ import logging
 import os
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable
 
 import httpx
 
+from sgt.brokers import store_owner
 from sgt.config import get_settings
 from sgt.core.interfaces import BrokerAuthError
 from sgt.core.secrets import get_secret, set_secret
@@ -245,6 +247,9 @@ class SchwabTokenManager:
 
     def _acquire_file_lock(self) -> None:
         data_dir = get_settings().data_dir
+        # 2026-12-14: a lock file made by another user (root over a shell) would stop every later renewal by the job
+        # user, so the wrong user is refused before the file is made or opened
+        store_owner.require(Path(data_dir), _LOCK_FILENAME)
         os.makedirs(data_dir, exist_ok=True)
         self._lock_fh = open(os.path.join(data_dir, _LOCK_FILENAME), "w")
         fcntl.flock(self._lock_fh.fileno(), fcntl.LOCK_EX)
