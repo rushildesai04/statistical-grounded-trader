@@ -49,7 +49,7 @@ A sign-in completed on the Mac is a local read-only link. It is not an unattende
 | Remove | `python scripts/broker_setup.py disconnect schwab --runner` | deletes our copy on the runner (the runner's word for it is `forget`). It does not withdraw the authorization at the broker: do that in the broker's own settings. The volume keeps daily snapshots for 14 days: a deleted file stays in them until they age out, so withdrawing at the broker is what ends a sign-in for certain |
 
 Whose the link files are (2026-12-14). Every scheduled job, every hand-over and every check runs as the unprivileged
-job user `sgt`: `deploy/entrypoint.sh` drops to it before it runs anything, and both the schedule and the Mac's
+job user `sgt`: `/app/deploy/entrypoint.sh` (in the repository `deploy/fly/entrypoint.sh`) drops to it before it runs anything, and both the schedule and the Mac's
 `broker_setup.py` call only that file. A command typed directly over `fly ssh` is root. On 2026-12-14 a diagnostic
 script run that way asked for a Schwab token at 08:07 ET; the renewal replaced the link file, the new file belonged to
 root, and the 08:20 ET check stopped with `PermissionError` until a restart re-owned the volume. Since then:

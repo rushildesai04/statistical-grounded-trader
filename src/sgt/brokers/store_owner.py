@@ -20,7 +20,7 @@ class WrongUser(PermissionError):
 
 def _say(what: str, uid: int, me: int) -> str:
     return (f"{what} belongs to user id {uid} and this process runs as user id {me}: on the runner every command goes "
-            "through deploy/entrypoint.sh, which runs it as the job user; nothing was read or written")
+            "through /app/deploy/entrypoint.sh, which runs it as the job user; nothing was read or written")
 
 
 def gap(root: Path, *inside: str) -> str:
