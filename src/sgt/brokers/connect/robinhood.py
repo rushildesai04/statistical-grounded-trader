@@ -368,9 +368,10 @@ def verify(store: Secrets, wire: Wire, token: str | None = None, now: datetime |
         return Status(NAME, REFUSED, ENVIRONMENT, f"the agent endpoint refused the sign-in (HTTP 401){_why(out)}",
                       "Run: broker_setup.py connect robinhood")
     if code == 403:
-        # 2026-12-13: one handshake with the stored sign-in was answered 403 and the next, a minute later, was served, so
-        # a single 403 is not evidence that the sign-in ended. It is reported as not verified, with Robinhood's own
-        # reason when it gives one; nothing is sent again from here.
+        # 2026-12-13: 2 of 9 handshakes with the same stored sign-in were answered 403 (no reason this code could read
+        # then) and each was followed, about a minute later, by one that was served. Cause not established. So a 403
+        # is not evidence that the sign-in ended: it is reported as not verified, with Robinhood's own reason when it
+        # gives one, and nothing is sent again from here.
         return Status(NAME, st.stage, ENVIRONMENT, f"the agent endpoint refused this request (HTTP 403){_why(out)}; one "
                       "refusal is not proof the sign-in ended (a later request has been served after one)",
                       "Run again: broker_setup.py verify robinhood   (if it repeats: broker_setup.py connect robinhood)",
