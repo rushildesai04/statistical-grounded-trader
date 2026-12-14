@@ -150,6 +150,9 @@ COLUMNS = {
         # longest gap between two looks while the position was open in that process. NULL on earlier rows (the
         # cadence then was one look a pass, every 10 s): unknown per row, never backfilled. A record only.
         "stop_look": "TEXT",
+        # 2026-12-14 (entry-look-v1): how an entry decision was timed (JSON; a record, never a rule): the monitoring
+        # version, the source print's time, the decision time, seconds from the registered minute's start, the looks.
+        "entry_look": "TEXT",
         # 2026-11-25 (amendment_stop_arithmetic, option A): ``calc`` names the arithmetic that made the settled
         # figures of this row ("binary-v0", the registered one; empty on rows settled before the label existed, which
         # are binary-v0 too). The ``*_v1`` columns hold the SAME replay under price-decimal-v1, written beside it by

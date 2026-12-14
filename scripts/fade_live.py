@@ -639,15 +639,32 @@ def stop_look_once(db: OpsStore, send, quote, health) -> int:
         return fade.look_stops(db, send, quote)
 
 
-async def looks_between_passes(run_look, *, tick: float = TICK, clock=time.monotonic, sleep=asyncio.sleep) -> int:
-    """Spend the ``tick`` between two passes looking at the open shorts (stop-look-v2, owner 2026-12-14).
-    ``run_look()`` runs one look and returns how many shorts were open; the next look comes ``fade.stop_look_every``
-    of that later (2 s, longer when many are open, so the looks stay inside their request bound); when none is open
-    it is the only look of this tick (one database read, no request). No look is started
-    within STOP_LOOK_MARGIN_S of the next pass, which checks the exits first itself. A look that fails is logged and
-    the looks go on. Returns the number of looks made. The wait is never longer than the tick: a slow look only
-    means fewer looks, never a later pass than the look itself took."""
-    until, wait, n = clock() + tick, fade.STOP_LOOK_S, 0
+def entry_look_once(db: OpsStore, send, quote, health, pace, **how) -> int:
+    """One entry look between two passes (entry-look-v1, owner 2026-12-14): the entry check of the shorts waiting
+    inside their registered minute, by the pass's own ``fade._enter``. Like a stop look it is not run while the feed
+    is marked unavailable (the pass's guard decides that, and the pass enters nothing then either) and its requests
+    are not counted towards the pass's feed verdict. ``how``: the borrow, context, news, beta and start-time readers
+    the pass itself uses. Returns how many shorts are in, or within one pass of, their registered minute."""
+    if health.blocked():
+        return 0
+    with health.unnoted():
+        return fade.look_entries(db, send, quote, pace=pace, **how)
+
+
+async def looks_between_passes(run_look, *, tick: float = TICK, clock=time.monotonic, sleep=asyncio.sleep,
+                               changed=None) -> int:
+    """Spend the ``tick`` between two passes looking at the open shorts (stop-look-v2) and at the shorts waiting in
+    their registered minute (entry-look-v1), owner 2026-12-14.
+    ``run_look()`` runs one round and returns how many shorts were open, or ``(open, waiting to enter)``. The next
+    round comes ``fade.stop_look_every(open)`` later whenever a short is open: the stop looks keep that pace whatever
+    is waiting to enter. With none open and some waiting it comes ``fade.entry_look_every(waiting)`` later. With
+    neither there is nothing to look at: no further round is run in this tick (a round is a database read) unless
+    ``changed()`` reads differently than at the last round, which is how the loop learns that an alert has arrived
+    since (an in-memory counter, checked every STOP_LOOK_S). No round is started within STOP_LOOK_MARGIN_S of the
+    next pass, which checks the exits first itself. A round that fails is logged and the looks go on. Returns the
+    number of rounds made. The wait is never longer than the tick: a slow look only means fewer looks, never a later
+    pass than the look itself took."""
+    until, wait, n, idle, mark = clock() + tick, fade.STOP_LOOK_S, 0, False, None
     while True:
         left = until - clock()
         if left <= 0:
@@ -655,14 +672,19 @@ async def looks_between_passes(run_look, *, tick: float = TICK, clock=time.monot
         await sleep(min(wait, left))
         if until - clock() < STOP_LOOK_MARGIN_S:
             continue
+        if idle and (changed is None or changed() == mark):
+            continue                               # nothing open, nothing waiting, no alert since: no database read
         try:
-            held = await run_look()
+            mark = changed() if changed is not None else None
+            got = await run_look()
             n += 1
-            # nothing open: a short opens only in a pass, so there is nothing to look at before the next one
-            wait = fade.stop_look_every(held) if held else tick
-        except Exception:  # noqa: BLE001 - a look must never stop the loop; the next pass checks the exits
-            log.exception("stop look failed")
-            wait = fade.STOP_LOOK_S
+            held, entering = got if isinstance(got, tuple) else (got, 0)
+            idle = not held and not entering
+            wait = (fade.stop_look_every(held) if held else
+                    fade.entry_look_every(entering) if entering else fade.STOP_LOOK_S)
+        except Exception:  # noqa: BLE001 - a look must never stop the loop; the next pass checks exits and entries
+            log.exception("look between passes failed")
+            idle, wait = False, fade.STOP_LOOK_S
 
 
 class AIState:
@@ -906,8 +928,17 @@ async def run() -> int:
     short_thread, long_thread = own_thread.OwnThread("short-book"), own_thread.OwnThread("long-book")
     short_pace, long_pace = own_thread.Pace(ops_dir, "short book", TICK), own_thread.Pace(ops_dir, "long book", LONG_EVERY)
 
-    def stop_look() -> int:                    # between two passes: see stop_look_once
-        return stop_look_once(db, send, quote, health)
+    entry_pace = fade.EntryPace()
+
+    def stop_look() -> tuple[int, int]:        # one round between two passes: the open shorts FIRST, then entries
+        held = stop_look_once(db, send, quote, health)
+        try:                                   # entry-look-v1: an entry look that fails never costs a stop look
+            entering = entry_look_once(db, send, quote, health, entry_pace, borrow=book.lookup, context=context,
+                                       news=news_check, beta=beta_check, up_since=rec.up_since)
+        except Exception:  # noqa: BLE001 - logged; the pass enters as it always did
+            log.exception("entry look failed")
+            entering = 0
+        return held, entering
 
     def short_pass() -> None:                  # the pace is taken at every stop check, not once a pass
         # 2026-12-10 (feed-failure-v1): reconciliation and the failure text run every pass on the database alone;
@@ -936,7 +967,9 @@ async def run() -> int:
             # stop-look-v2: the TICK between two passes is spent looking at the open shorts every STOP_LOOK_S (longer
             # when many are open: fade.stop_look_every). On the book's own thread, one after another with the passes,
             # so a look and a pass never run together. With no short open a look is one database read and no request.
-            await looks_between_passes(lambda: short_thread.run(stop_look))
+            # entry-look-v1: the same rounds also look at a short waiting inside its registered minute (after the
+            # stop looks of that round, at its own bounded pace); an alert arriving in an idle tick starts them.
+            await looks_between_passes(lambda: short_thread.run(stop_look), changed=fade.rows_taken)
 
     await client.start()
     if not await client.is_user_authorized():

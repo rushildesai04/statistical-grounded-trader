@@ -276,6 +276,7 @@ def _insert(db: OpsStore, a: LiveAlert, session: str, status: str, reason: str, 
                             (a.symbol, session, a.alert_type, iso(a.posted_at), a.channel, a.message_id, status, reason,
                              w, iso(now), a.via, iso(rec) if rec else None, _feed_json(now))).lastrowid
             alert_log.put(c, k, a.posted_at, now, a.via, rec, status, reason, rid)
+            _row_taken()
             event_q = (first_event.mark(c, rid, a.symbol, session, a.posted_at, now)
                        if a.alert_type == "news" and status == "filtered" and reason == NEWS_REASON else None)
     how = {"via": a.via, "recovered_at": iso(rec) if rec else None,                  # the replay label, on the record
@@ -488,6 +489,145 @@ def stop_look_every(open_shorts: int) -> float:
     """Seconds between two looks between the passes: STOP_LOOK_S, longer when more shorts are open than the request
     bound allows at that pace (3 open: 3 s; 6 open: 6 s)."""
     return max(STOP_LOOK_S, max(0, int(open_shorts)) * 60.0 / STOP_LOOKS_A_MINUTE)
+
+
+# Entry looks between the passes (entry-look-v1, owner 2026-12-14: "implement entry checks targeting two-second
+# intervals within the existing shared request budget ... Preserve eligibility, thresholds, sizing, and registered
+# reference calculations. Give open-position monitoring priority").
+# What was wrong: the tested rule enters at the OPEN of the registered minute; the live book looked for that minute's
+# print once a pass (SWEEP_EVERY seconds, the configured interval), so its decision came a median 18 s after the
+# minute began on the 64 live shorts on record (day_audit_2026-12-14.md, section 7.1).
+# What changed: a short waiting INSIDE its registered minute is looked at every STOP_LOOK_S between the passes, by the
+# pass's own ``_enter``: the same gates, the same print, the same reference, the same texts, the same records.
+# What did not change: which alerts are eligible, the registered minute, the price band, the borrow rule, the size.
+# Bounds: at most ENTRY_LOOKS_A_MINUTE last-print requests a minute for the entry looks of all waiting shorts together
+# (2 waiting: every 4 s), beside and never instead of the stop looks, which keep their own pace and run first.
+# An entry look makes the quote request only: a row whose borrow facts, news flags or beta are not on record yet is
+# left to the pass (those reads can wait on the network and must not stand in front of a stop look).
+# What this does NOT give: a print the one-exchange feed does not have, the minute's official open, or anything about
+# whether a fade is a good trade. It shortens the wait between a print the feed has and the book's decision.
+ENTRY_LOOK_RULE = "entry-look-v1 2026-12-14"
+ENTRY_LOOKS_A_MINUTE = 30
+ENTRY_LOOK_AHEAD = timedelta(seconds=SWEEP_EVERY)     # a minute that starts within one pass keeps the looks going
+LOOK_SLACK_S = 0.25                                   # a look this much early still counts as due (timer jitter)
+WAITED_FOR_PRINT = "for a qualifying print: an earlier look of this minute found none"
+PRINT_WAS_THERE = "no: a qualifying print was on the feed at the first look of this minute"
+# pending short -> its entry looks so far in THIS process (a record, never a rule); bounded like _LOOKS
+_ENTRY_LOOKS: dict[int, dict] = {}
+_ROWS_TAKEN = 0                                       # alert rows written by this process (see rows_taken)
+
+
+def _row_taken() -> None:
+    global _ROWS_TAKEN
+    _ROWS_TAKEN += 1
+
+
+def entry_look_every(entering: int) -> float:
+    """Seconds between two entry looks between the passes: STOP_LOOK_S, longer when more shorts are waiting in their
+    registered minute than the entry looks' request bound allows at that pace (2 waiting: 4 s)."""
+    return max(STOP_LOOK_S, max(0, int(entering)) * 60.0 / ENTRY_LOOKS_A_MINUTE)
+
+
+def rows_taken() -> int:
+    """How many alert rows this process has written. The listener's loop compares two readings to learn, without a
+    database read, that an alert arrived while nothing was open or waiting."""
+    return _ROWS_TAKEN
+
+
+class EntryPace:
+    """When the entry looks last made a request (monotonic seconds), kept by the listener's loop."""
+
+    def __init__(self) -> None:
+        self.last: float | None = None
+
+
+def _entry_looked(rid: int, kind: str, after_start_s: float, got: bool) -> dict:
+    """Note one read of the entry print of a waiting short and return its timing so far: which kind of look, the
+    seconds since the read before it, how many reads, how many of them found no qualifying print, how long after the
+    registered minute began the first one was made, the longest gap between two."""
+    now, m = monotonic(), _ENTRY_LOOKS.get(rid)
+    if m is None:
+        if len(_ENTRY_LOOKS) >= _LOOKS_MAX:
+            _ENTRY_LOOKS.pop(next(iter(_ENTRY_LOOKS)))
+        m = _ENTRY_LOOKS[rid] = {"n": 0, "last": None, "max_gap": None, "empty": 0, "first_s": round(after_start_s, 2)}
+    gap = None if m["last"] is None else now - m["last"]
+    m["n"], m["last"] = m["n"] + 1, now
+    if gap is not None:
+        m["max_gap"] = gap if m["max_gap"] is None else max(m["max_gap"], gap)
+    if not got:
+        m["empty"] += 1
+    return {"look": kind, "since_prev_look_s": None if gap is None else round(gap, 2), "looks": m["n"],
+            "looks_without_print": m["empty"], "first_look_after_start_s": m["first_s"],
+            "longest_gap_s": None if m["max_gap"] is None else round(m["max_gap"], 2)}
+
+
+def _entry_look_cols(rid: int, seen: dict | None, start: datetime, now: datetime, print_at: object) -> dict:
+    """The column that says how an entry decision was timed (a record, never a rule; owner 2026-12-14): the monitoring
+    version, the source print's own time, the decision time, the seconds from the registered minute's start to each,
+    the looks made and the gaps between them, and whether the book had been waiting for a qualifying print or the
+    print was already there at its first look. Never in the way of a decision: a record that cannot be built is
+    logged and left empty."""
+    _ENTRY_LOOKS.pop(rid, None)
+    try:
+        at = datetime.fromisoformat(print_at) if isinstance(print_at, str) and print_at else None
+        at = at if at is not None and at.tzinfo is not None else None
+        seen = dict(seen or {})
+        rec = {"rule": ENTRY_LOOK_RULE, "look": seen.get("look"), "every_s": STOP_LOOK_S, "pass_every_s": SWEEP_EVERY,
+               "bar_start": iso(start), "print_at": at.isoformat() if at else None, "decided_at": iso(now),
+               "print_after_start_s": round((at - start).total_seconds(), 2) if at else None,
+               "decided_after_start_s": round((now - start).total_seconds(), 2),
+               "decided_after_print_s": round((now - at).total_seconds(), 2) if at else None,
+               "looks": seen.get("looks"), "looks_without_print": seen.get("looks_without_print"),
+               "first_look_after_start_s": seen.get("first_look_after_start_s"),
+               "since_prev_look_s": seen.get("since_prev_look_s"), "longest_gap_s": seen.get("longest_gap_s"),
+               "waited": WAITED_FOR_PRINT if seen.get("looks_without_print") else PRINT_WAS_THERE}
+        return {"entry_look": json.dumps(rec)}
+    except Exception:  # noqa: BLE001 - a record: failing to build it must never stop or change a decision
+        log.exception("entry look of fade %s not recorded", rid)
+        return {}
+
+
+def look_entries(db: OpsStore, send, quote: Quote, now: datetime | None = None, borrow: Borrow | None = None,
+                 context: Callable[[str], dict] | None = None, news: NewsCheck | None = None,
+                 beta: BetaCheck | None = None, up_since: datetime | None = None,
+                 pace: EntryPace | None = None) -> int:
+    """Between two passes: the entry check of every short waiting inside its registered minute, and nothing else (no
+    approval request, no qualification of a NEWS alert, no borrow, news or beta read, no exit check). The same
+    ``_enter`` the pass runs. Returns how many shorts are inside their registered minute or within ENTRY_LOOK_AHEAD
+    of it (0: nothing to look at before the next pass). ``pace``: no request is made while the last entry look is
+    younger than ``entry_look_every`` of that count."""
+    when = now or utcnow()
+    with db.read() as c:                                  # a read: it does not wait for a writer
+        rows = c.execute("SELECT * FROM fade_trades WHERE status='pending' ORDER BY id").fetchall()
+    near = []
+    for r in rows:
+        start = entry_start(datetime.fromisoformat(r["posted_at"]))
+        if start - ENTRY_LOOK_AHEAD <= when < start + ENTRY_MINUTE:
+            near.append((r, start))
+    if not near:
+        return 0
+    if pace is not None and pace.last is not None and \
+            monotonic() - pace.last < entry_look_every(len(near)) - LOOK_SLACK_S:
+        return len(near)                                  # not due yet: the stop looks keep their own pace
+    looked = False
+    for r, start in near:
+        if when < start:
+            continue                                      # its minute has not begun: nothing to read yet
+        if borrow is not None and r["ib_snap"] is None and r["alp_etb"] is None:
+            continue                                      # borrow facts not on record yet: the pass stamps them
+        if NO_NEWS and news is not None and r["news_own"] is None:
+            continue                                      # news flags not on record yet: the pass reads them
+        if beta is not None and r["beta"] is None:
+            continue                                      # beta not on record yet: the pass reads it
+        looked = True
+        try:
+            _enter(db, send, quote, r, when, context, news, beta, need_borrow=borrow is not None, up_since=up_since,
+                   look=LOOK_BETWEEN)
+        except Exception:  # noqa: BLE001 - one bad row must not stall the others; logged with its id
+            log.exception("entry look of fade row %s failed", r["id"])
+    if looked and pace is not None:
+        pace.last = monotonic()
+    return len(near)
 
 
 def _looked(rid: int, kind: str) -> dict:
@@ -720,7 +860,8 @@ def _entry_print(quote: Quote, r, start: datetime, now: datetime, up_since: date
 
 
 def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, news: NewsCheck | None = None,
-           beta: BetaCheck | None = None, need_borrow: bool = False, up_since: datetime | None = None) -> None:
+           beta: BetaCheck | None = None, need_borrow: bool = False, up_since: datetime | None = None,
+           look: str = LOOK_PASS) -> None:
     posted = datetime.fromisoformat(r["posted_at"])
     start = entry_start(posted)
     if now < start:
@@ -744,6 +885,8 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
             return
         no_beta = b is None                           # owner 2026-11-21: unknown beta is no short (BETA_UNKNOWN)
     px, saw, late, over, aware = _entry_print(quote, r, start, now, up_since)
+    # the timing of this read of the entry print (entry-look-v1): a record, never a rule
+    seen = _entry_looked(r["id"], look, (now - start).total_seconds(), px is not None and px > 0)
     if px is None or not px > 0:
         if "entry_wait" in r.keys() and r["entry_wait"] is None:
             # 2026-11-24: the FIRST pass without a price writes down why, once. What the live CODE does is unchanged:
@@ -762,7 +905,8 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
                 log.exception("entry wait of fade %s not recorded", r["id"])
         if over:                                    # the tested rule: no bar within 5 minutes -> no trade (halts)
             traded = late and (not aware or (quote(r["symbol"], since=start) or 0) > 0)   # it printed; we were away
-            _set(db, r["id"], "pending", status="skipped", reason=RESTART_NO_PRINT if traded else NO_PRINT_REASON)
+            _set(db, r["id"], "pending", status="skipped", reason=RESTART_NO_PRINT if traded else NO_PRINT_REASON,
+                 **_entry_look_cols(r["id"], seen, start, now, None))
         return
     if not PRICE_MIN <= px <= PRICE_MAX:
         _set(db, r["id"], "pending", status="filtered", reason=f"price {_fmt(px)} outside $1-50")
@@ -799,12 +943,13 @@ def _enter(db: OpsStore, send, quote: Quote, r, now: datetime, context=None, new
                        if got >= start + ENTRY_MINUTE else "")
             _set(db, r["id"], "pending", status="skipped", reason=SUBSTITUTE_REASON, entry_elig=what,
                  entry_evidence=(arrived + evidence + f"; the print not used: ${_fmt(px)}")[:400],
-                 entry_rule=ENTRY_RULE, **when)
+                 entry_rule=ENTRY_RULE, **when, **_entry_look_cols(r["id"], seen, start, now, _print_at(saw, px)))
             return                                    # recorded, never shorted; no text (as every skip)
         elig = ELIG_EXEMPT + exempt
     if _set(db, r["id"], "pending", status="open", est_entry=px, est_last=px, est_entry_at=iso(now), entry_elig=elig,
             entry_rule=ENTRY_RULE, est_last_print_at=_print_at(saw, px),
-            entry_feed=_feed_json(now, print_exchange=saw.get("x"), print_at=_print_at(saw, px)), **when):
+            entry_feed=_feed_json(now, print_exchange=saw.get("x"), print_at=_print_at(saw, px)), **when,
+            **_entry_look_cols(r["id"], seen, start, now, _print_at(saw, px))):
         out = _exit_at(r["session"], now)[0].astimezone(ET)
         if r["reason"] == VETO:
             _veto_text(db, send, r, px, now, out, context, print_age_s=_age_s(now, when.get("est_print_at")))
