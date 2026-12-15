@@ -643,6 +643,40 @@ def scanner_today(db: OpsStore, day: date) -> tuple[list[str], float]:
             + ", ".join(f"{r['symbol']} {r['net']:+.1%}" for r in rows)], today
 
 
+def _span(xs: list[float]) -> str:
+    xs = sorted(xs)
+    return f"{xs[0]:.1f} s" if xs[0] == xs[-1] else f"{xs[0]:.1f} to {xs[-1]:.1f} s"
+
+
+def look_lines(db: OpsStore, day: date) -> list[str]:
+    """How the day's REAL short entries and exits were timed, from the records they carry (``entry_look``,
+    ``stop_look``; owner 2026-12-15: "Confirm their actual production behavior when genuine entries and exits occur").
+    One line, only on a day with such a record. Seconds only: no price and no result. What it shows is the book's own
+    cadence on the one-exchange feed; it says nothing about the full tape and nothing about returns."""
+    with db.read() as c:
+        rows = c.execute("SELECT status, est_entry_at, entry_look, stop_look FROM fade_trades WHERE session=? AND "
+                         "(entry_look IS NOT NULL OR stop_look IS NOT NULL) ORDER BY id", (day.isoformat(),)).fetchall()
+    ins = [json.loads(r["entry_look"]) for r in rows if r["entry_look"] and r["est_entry_at"]]
+    noprint = sum(1 for r in rows if r["entry_look"] and not r["est_entry_at"])
+    outs = [json.loads(r["stop_look"]) for r in rows if r["stop_look"]]
+    said = []
+    if ins:
+        first = [e["first_look_after_start_s"] for e in ins if e.get("first_look_after_start_s") is not None]
+        lag = [e["decided_after_print_s"] for e in ins if e.get("decided_after_print_s") is not None]
+        waited = sum(1 for e in ins if e.get("looks_without_print"))
+        said.append(f"{len(ins)} entr{'y' if len(ins) == 1 else 'ies'}"
+                     + (f", first check {_span(first)} into the minute" if first else "")
+                     + (f", decided {_span(lag)} after the print used" if lag else "")
+                     + (f" ({waited} waited for a print)" if waited else ""))
+    if noprint:
+        said.append(f"{noprint} alert{'s' if noprint != 1 else ''} checked to the limit with no print (no trade)")
+    if outs:
+        gaps = [x["longest_gap_s"] for x in outs if x.get("longest_gap_s") is not None]
+        said.append(f"{len(outs)} exit{'s' if len(outs) != 1 else ''}"
+                     + (f", longest gap between two looks {_span(gaps)}" if gaps else ""))
+    return [f"{bold('looks')} (2 s target, one-exchange feed): " + "; ".join(said)] if said else []
+
+
 def _safe(fn, fallback: str, *a):
     try:
         return fn(*a)
@@ -926,13 +960,21 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         lines += [f"{bold('fade exec')}: " + x.removeprefix("fade exec: ") for x in realism.lines(db)]
     except Exception:  # noqa: BLE001 - one digest line must never block the digest
         lines.append("fade exec: unavailable")
+    try:
+        lines += look_lines(db, day)
+    except Exception:  # noqa: BLE001 - one digest line must never block the digest
+        lines.append("looks: unavailable")
     from sgt.ai import switch as ai_switch
 
     if ai_switch.on():
         ai = [x for x in (db.flag("analyst_status") and f"report {db.flag('analyst_status')}",
                           db.flag("ai_review_status") and f"reviews {db.flag('ai_review_status')}") if x]
     else:                                    # owner 2026-12-14: off by default; one fixed phrase, never a stale "ok"
-        ai = ["analysis off (no requests)"]
+        # owner 2026-12-15: an unexpected request or counter increase while off is said here (``switch.off_watch``)
+        try:
+            ai = [ai_switch.off_watch(db)]
+        except Exception:  # noqa: BLE001 - said, never dropped: a watch that cannot be read is not "no requests"
+            ai = ["⚠️ analysis off; its watch could not be read"]
     try:
         from sgt.ops import journal
 

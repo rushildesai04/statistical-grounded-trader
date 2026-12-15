@@ -59,6 +59,7 @@ class Feed:
 def db(tmp_path):
     fade._LOOKS.clear()
     fade._ENTRY_LOOKS.clear()
+    fade._GATE_READS.clear()
     return OpsStore(tmp_path / "ops.db")
 
 
@@ -83,7 +84,7 @@ def test_the_entry_looks_stay_inside_their_own_request_bound_however_many_shorts
     for n in range(1, 41):                       # a burst of alerts in one minute: one request each a look
         assert n * 60.0 / fade.entry_look_every(n) <= fade.ENTRY_LOOKS_A_MINUTE
     assert fade.ENTRY_LOOKS_A_MINUTE == 30 and fade.entry_look_every(-2) == fade.STOP_LOOK_S
-    assert fade.ENTRY_LOOK_RULE == "entry-look-v1 2026-12-14"
+    assert fade.ENTRY_LOOK_RULE == "entry-look-v2 2026-12-15"
 
 
 def test_a_look_between_passes_enters_exactly_as_a_pass_does_and_records_its_timing(db, tmp_path):
@@ -104,7 +105,7 @@ def test_a_look_between_passes_enters_exactly_as_a_pass_does_and_records_its_tim
     assert {k: r[k] for k in same} == {k: p[k] for k in same} and r["status"] == "open" and r["est_entry"] == 10.0
     assert len(out) == 1 and out == out2                                   # one entry text, the pass's own words
     rec, rec2 = look_of(r), look_of(p)
-    assert rec["rule"] == "entry-look-v1 2026-12-14" and rec["look"] == "between passes" and rec2["look"] == "pass"
+    assert rec["rule"] == "entry-look-v2 2026-12-15" and rec["look"] == "between passes" and rec2["look"] == "pass"
     assert rec["bar_start"] == fade.iso(T10) and rec["decided_at"] == fade.iso(at(3))
     assert rec["print_at"] == at(1).isoformat()
     assert (rec["print_after_start_s"], rec["decided_after_start_s"], rec["decided_after_print_s"]) == (1.0, 3.0, 2.0)
@@ -148,27 +149,82 @@ def test_no_request_before_the_registered_minute_and_none_after_it(db):
     assert look_of(r)["look"] == "pass" and look_of(r)["decided_after_start_s"] == 61.0
 
 
-def test_an_entry_look_reads_the_quote_only_and_leaves_unread_gates_to_the_pass(db):
-    out, feed = Outbox(), Feed(AAA=10.0)
-    waiting(db, "AAA")
+class Gate:
+    """A news or beta reader as the pass hands it over: every call counted, the answers given in order."""
 
-    def never(*a, **k):
-        raise AssertionError("an entry look must not make this read")
-    how = {"borrow": never, "news": never, "beta": never}
-    assert fade.look_entries(db, out, feed, now=at(2), **how) == 1         # borrow facts not on record
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, symbol, at):
+        self.calls.append((symbol, at))
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+NO_NEWS_FLAGS = {"news_own": False, "news_earn": False, "headline": None, "news_kind": None}
+
+
+def borrow_on_record(db):
     with db.tx() as c:
         c.execute("UPDATE fade_trades SET ib_snap='2026-11-02', ib_avail=1000000, alp_etb=1")
-    assert fade.look_entries(db, out, feed, now=at(4), **how) == 1         # news flags not on record
-    with db.tx() as c:
-        c.execute("UPDATE fade_trades SET news_own=0")
-    assert fade.look_entries(db, out, feed, now=at(6), **how) == 1         # beta not on record
-    assert feed.calls == [] and rows(db)[0]["status"] == "pending" and out == []
-    with db.tx() as c:
-        c.execute("UPDATE fade_trades SET beta=1.2")
-    assert fade.look_entries(db, out, feed, now=at(8), **how) == 1         # everything on record: the quote, once
+
+
+def never(*a, **k):
+    raise AssertionError("an entry look must not make this read")
+
+
+def test_the_first_check_of_the_minute_does_not_wait_for_the_pass(db):
+    """entry-look-v2 (2026-12-15). In production the pass reads news and beta only once the minute has begun, so
+    under v1 the first check of every real row waited for the next pass (0.7 to 8.4 s into the minute)."""
+    out, feed, news, beta = Outbox(), Feed(AAA=10.0), Gate(NO_NEWS_FLAGS), Gate(1.2)
+    feed.at["AAA"] = at(0.4).isoformat()
+    waiting(db, "AAA")
+    borrow_on_record(db)                                                   # stamped by the pass that took the alert
+    assert fade.look_entries(db, out, feed, now=at(1.5), borrow=never, news=news, beta=beta) == 1
     r = rows(db)[0]
-    assert feed.calls == ["AAA"] and (r["status"], r["est_entry"]) == ("open", 10.0) and len(out) == 1
-    assert look_of(r)["first_look_after_start_s"] == 8.0
+    assert (r["status"], r["est_entry"], r["news_own"], r["beta"]) == ("open", 10.0, 0, 1.2) and len(out) == 1
+    assert len(news.calls) == 1 and len(beta.calls) == 1 and feed.calls == ["AAA"]
+    rec = look_of(r)
+    assert (rec["look"], rec["first_look_after_start_s"], rec["decided_after_start_s"]) == ("between passes", 1.5, 1.5)
+    assert rec["decided_after_print_s"] == 1.1 and rec["rule"] == "entry-look-v2 2026-12-15"
+
+
+def test_a_look_reads_the_gates_once_and_an_unknown_answer_is_the_passs_to_read_again(db):
+    out, feed, news, beta = Outbox(), Feed(AAA=10.0), Gate(None), Gate(None, None, 1.2)
+    waiting(db, "AAA")
+    borrow_on_record(db)
+    how = {"borrow": never, "news": news, "beta": beta}
+    for s in (1, 3, 5, 7):                                                 # four looks: ONE read of each gate
+        assert fade.look_entries(db, out, feed, now=at(s), **how) == 1
+    assert len(news.calls) == 1 and len(beta.calls) == 1
+    r = rows(db)[0]
+    assert r["status"] == "pending" and r["beta"] is None and out == []     # unknown beta: no short (as in a pass)
+    fade.monitor(db, out, feed, now=at(9), news=news, beta=beta)           # the pass reads again: still unknown
+    assert len(beta.calls) == 2 and rows(db)[0]["status"] == "pending"
+    assert fade.look_entries(db, out, feed, now=at(11), **how) == 1 and len(beta.calls) == 2
+    fade.monitor(db, out, feed, now=at(19), news=news, beta=beta)          # the pass reads it: known, entered
+    r = rows(db)[0]
+    assert len(beta.calls) == 3 and (r["status"], r["beta"]) == ("open", 1.2) and len(out) == 1
+    assert fade._GATE_READS == {}                                          # dropped with the row's decision
+
+
+def test_a_gate_that_refuses_refuses_from_a_look_exactly_as_from_a_pass(db):
+    out, feed = Outbox(), Feed(AAA=10.0, BBB=10.0)
+    waiting(db, "AAA", "BBB")
+    borrow_on_record(db)
+    news = Gate({"news_own": True, "news_earn": False, "headline": "company news", "news_kind": "pr"}, NO_NEWS_FLAGS)
+    beta = Gate(fade.HIGH_BETA_SKIP + 0.5)
+    assert fade.look_entries(db, out, feed, now=at(2), borrow=never, news=news, beta=beta) == 2
+    a, b = rows(db)
+    assert (a["status"], a["reason"]) == ("filtered", fade.NEWS_REASON)
+    assert (b["status"], b["reason"]) == ("filtered", fade.BETA_REASON) and out == [] and feed.calls == []
+
+
+def test_a_row_without_borrow_facts_is_left_to_the_pass(db):
+    out, feed, news, beta = Outbox(), Feed(AAA=10.0), Gate(NO_NEWS_FLAGS), Gate(1.2)
+    waiting(db, "AAA")
+    for s in (1, 3):                                                       # a look never refuses it as "borrow unknown"
+        assert fade.look_entries(db, out, feed, now=at(s), borrow=never, news=news, beta=beta) == 1
+    assert feed.calls == [] and news.calls == [] and beta.calls == [] and rows(db)[0]["status"] == "pending"
 
 
 def test_more_frequent_checks_never_enter_a_short_twice(db):
@@ -340,3 +396,24 @@ def test_the_listener_looks_at_the_open_shorts_first_and_an_entry_look_can_never
     assert body.index("held = stop_look_once(db, send, quote, health)") < body.index("entry_look_once(")
     assert "except Exception" in body and "entering = 0" in body and "return held, entering" in body
     assert "borrow=book.lookup, context=context" in body and "news=news_check, beta=beta_check, up_since=rec.up_since" in body
+
+
+# ---- the nightly line (owner 2026-12-15: "Confirm their actual production behavior when genuine entries and exits
+# occur, without inducing trades.") ----
+def test_the_nightly_line_reads_the_timing_real_entries_and_exits_carry_and_is_silent_without_any(db, monkeypatch):
+    from sgt.ops import digest
+    day = T10.astimezone(ET).date()
+    assert digest.look_lines(db, day) == []                                # no record: no line
+    out, feed = Outbox(), Feed(AAA=None, BBB=10.0, CCC=None)
+    waiting(db, "AAA", "BBB", "CCC")
+    fade.look_entries(db, out, feed, now=at(1.5))                          # BBB: its print was there
+    feed.px["AAA"], feed.at["AAA"], feed.at["BBB"] = 10.0, at(4.0).isoformat(), at(0.5).isoformat()
+    fade.look_entries(db, out, feed, now=at(5.0))                          # AAA: waited, then 1.0 s after its print
+    fade.monitor(db, out, feed, now=ALERT_AT + fade.MAX_ENTRY_DELAY + timedelta(seconds=1))   # CCC: never printed
+    feed.px["BBB"] = 12.5
+    fade.look_stops(db, out, feed, now=at(400))                            # BBB: over its stop
+    line, = digest.look_lines(db, day)
+    assert "2 entries, first check 1.5 s into the minute, decided 1.0 s after the print used (1 waited for a print)" in line
+    assert "1 alert checked to the limit with no print (no trade)" in line and "1 exit" in line
+    assert "2 s target, one-exchange feed" in line and "$" not in line and "%" not in line
+    assert digest.look_lines(db, day + timedelta(days=1)) == []            # another day's report: nothing

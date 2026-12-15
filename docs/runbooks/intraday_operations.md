@@ -435,3 +435,27 @@ was already on the feed at its first look. NULL on earlier rows; never backfille
 **What it does not give.** A print the one-exchange feed does not have (a feed that is silent for the first 40
 seconds of a minute still gives its first print after 40 seconds), the minute's official open, or any evidence that
 a faster look earns more. Two seconds is a target: the interval is the wait plus the time the round takes.
+
+**What production showed, and `entry-look-v2` (2026-12-15).** On the first five real rows carrying the record
+(2026-12-15: two entries, three alerts that never printed) the looks ran every 2.0 to 2.1 s once they ran, and the
+two exits carried `stop_look` with a longest gap of 2.1 and 2.7 s over 267 and 1,793 looks. But the FIRST check of
+each minute came 0.7 to 8.4 s into it: `entry-look-v1` left a row whose news flags or beta were not on record to
+the pass, and the pass reads those two gates only once the minute has begun, so every first check waited for the
+next pass. No decision of that day was changed by it (neither entry had a print waiting that long). `entry-look-v2`:
+a look makes that one news read and one beta read itself, through the pass's own entry check, once per row; a gate
+that stays unknown after it is the pass's to read again, as before. A row without borrow facts is still left to
+the pass. The reads are the ones the pass would have made a few seconds later, after the stop looks of the round.
+
+**Reported every night.** On a day with such a record the nightly report carries one line, `looks`: how many
+entries, how far into the minute their first check came, how long after the print they were decided, how many
+waited for a print; alerts checked to the limit with no print; exits and the longest gap between two looks. Seconds
+only. It describes the book's cadence on the one-exchange feed, not the full tape and not returns.
+
+## Optional model analysis while off: what the nightly report watches (2026-12-15)
+
+Owner: "Report any unexpected request or counter increase through normal monitoring; no further dedicated audit is
+needed." While the switch is off the nightly line reads "analysis off (no requests)" only after a check
+(`sgt.ai.switch.off_watch`): the sum of the token counters against its value when the watch began, and request
+lines naming the model vendor's host in the listener's and the nightly job's logs since then. Either one is said in
+full every night until the switch is turned on (which ends the watch; turning it off again starts a new one). It
+cannot see the vendor's billing or a process that neither counts nor logs.
