@@ -964,6 +964,12 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         lines += look_lines(db, day)
     except Exception:  # noqa: BLE001 - one digest line must never block the digest
         lines.append("looks: unavailable")
+    try:        # 2026-12-15 (evidence-collector-v1): the record-only collector's own counts, or that it is not running
+        from sgt.evidence import collector as evidence
+
+        lines += evidence.report_line(Path(db.path).resolve().parent.parent / "evidence")
+    except Exception:  # noqa: BLE001 - one digest line must never block the digest
+        lines.append("evidence record: unavailable")
     from sgt.ai import switch as ai_switch
 
     if ai_switch.on():

@@ -112,6 +112,28 @@ def flags(sub: dict, at: datetime, since_8k: datetime | None = None) -> dict:
     return out
 
 
+MAX_RECENT = 20
+
+
+def recent(sub: dict, at: datetime) -> list[dict]:
+    """The filings behind ``flags``, newest first, at most MAX_RECENT: form, EDGAR's acceptance time and accession
+    number, for filings accepted in (at - 30 days, at]. 2026-12-15 (evidence record): the flags say THAT a filing
+    exists; this keeps WHEN it was accepted, so "published before the alert" can be told from "found afterwards".
+    Public information (sec.gov: "may be copied or further distributed")."""
+    rec = ((sub.get("filings") or {}).get("recent") or {}) if isinstance(sub, dict) else {}
+    forms, acc, nums = rec.get("form") or [], rec.get("acceptanceDateTime") or [], rec.get("accessionNumber") or []
+    nums = nums if isinstance(nums, list) else []
+    rows = []
+    for i, (f, a) in enumerate(zip(forms, acc)):
+        t = _accepted(a)
+        if t is None or not isinstance(f, str) or not _FORM.match(f) or not (at - LOOKBACK < t <= at):
+            continue
+        n = nums[i] if i < len(nums) and isinstance(nums[i], str) else None
+        rows.append((t, f, n))
+    rows.sort(key=lambda x: x[0], reverse=True)
+    return [{"form": f, "accepted": t.isoformat(), "accession": (n or None) and n[:25]} for t, f, n in rows[:MAX_RECENT]]
+
+
 def lookup(symbol: str, at: datetime, since_8k: datetime | None = None, client: httpx.Client | None = None) -> dict | None:
     """Filing flags for ``symbol`` at ``at``; None = unknown (no SEC contact, unknown ticker, EDGAR down)."""
     if not _SYMBOL.match(symbol or ""):
@@ -131,6 +153,10 @@ def lookup(symbol: str, at: datetime, since_8k: datetime | None = None, client: 
         if sub is None:
             return None
         out = flags(sub, at, since_8k)
+        try:                                     # beside the flags; no caller reads it to decide, and a record that
+            out["recent"] = recent(sub, at)      # cannot be built never changes what the lookup returns
+        except Exception:  # noqa: BLE001 - logged; the flags above are the answer
+            log.exception("edgar recent filings for %s not listed", symbol)
         log.info("edgar %s ok in %.1fs", symbol, time.monotonic() - t0)
         return out
     finally:

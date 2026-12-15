@@ -122,6 +122,10 @@ COLUMNS = {
         # has not judged an alert yet, so this read must never fill news_own / news_earn.
         "news_kind": "TEXT", "ctx_news_own": "INTEGER", "ctx_news_earn": "INTEGER", "ctx_head": "TEXT",
         "ctx_at": "TEXT", "ctx_note": "TEXT",
+        # 2026-12-15 (ctx-meta-v1; evidence record): how the every-alert context read went, as JSON: when it was asked,
+        # per source whether it answered and in how many seconds, the news items' own publication / update times (no
+        # text: a digest), the filings' acceptance times. A record: nothing reads it to decide. NULL on earlier rows.
+        "ctx_meta": "TEXT",
         # audit 2026-11-21 (sgt.fast.exec_check): the same short from the first official minute after the bot's own
         # decision (the official entry assumes alert + 10 s; the alert often reaches us later). A measurement.
         "dec_entry": "REAL", "dec_net": "REAL", "dec_note": "TEXT",

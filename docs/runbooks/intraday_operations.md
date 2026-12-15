@@ -473,3 +473,57 @@ see the vendor's billing or a process that neither counts tokens nor writes one 
 run the check at all says "request check could not be made (not a confirmation of no requests)".
 Building the report only reads the watch; the nightly job stores its state once the report has been sent, so a
 report that is built twice, or not sent, moves nothing.
+
+## The evidence record (2026-12-15, `evidence-collector-v1`; record only)
+
+**What it is.** A process of its own on the runner (`scripts/evidence_collector.py run`, lowest priority, restarted on
+exit) that writes, for every alert the listener handles, WHEN each of the listener's own observations about it
+first appeared: the book's status and reason at intake and at entry, the feed, the borrow facts, the news gate, the
+every-alert context read (news, filings, StockTwits, Reddit), the beta, and the print and timing the entry used. It
+is step 1 of `docs/findings/proposal_agent_council_2026-12-15.md` and feeds nothing: no book, gate, size, review or
+study reads it.
+
+**What it reads and writes.** The ops database, opened read-only, one poll a second: `alert_events` and an allowlist
+of `fade_trades` columns (no exit, result or outcome column). It opens a connection for each poll and closes it (none is kept open, so the listener's own connections open and close as before); it starts with a clean environment (no trading secret); it makes no request to any vendor and writes only
+`reports/evidence/`: `obs.<UTC day>.jsonl` (append-only lines), `cursor.json`, `status.json`, `switch.log`,
+`collector.log` (starts and failures).
+
+**The lines.** `event` (the alert: stock, kind, posting time, receipt time, the book's intake status and reason, how
+long after receipt the collector saw it, and whether it is watched), `obs` (one source's values, `at` = when the
+collector first saw them, `after_receipt_s`, `system_at` = the listener's own time where the row has one,
+`baseline` = already on the row at the first look), `close` (the watch ended after 660 s: which sources were seen
+and which never), `gap` and `note`. Every alert is in it, entered or refused or not a tested kind, with the book's
+own reason; an alert the book gave no row has an `event` line only. Headline text is not copied: its length and a
+digest are. Whether the news vendor's terms allow the text to be kept apart or sent on is unresolved (its agreement
+was not readable on 2026-12-15); filings are public (sec.gov: "may be copied or further distributed").
+
+**No outcome, and what that does not cover.** No exit or result column is read. Once a row says how a trade ended, the
+book's status and reason are never read again; every other source goes on being read to the watch's ordinary end,
+and the watch closes with its ordinary line at its ordinary time. A trade's end can still be INFERRED from what is
+missing in two cases, both needing a stretch without looks: the first look at a row came after its end (no status
+line exists at all), or entry and end both fell between two looks. Every such stretch is on the record by a rule
+that does not depend on an outcome: a watch seen late is marked so at its start, and a gap over 5 seconds writes a
+`look_gap` line on every watch it crossed. `pack` marks those watches not usable. Left open: an entry and an end
+inside one gap of under 5 seconds.
+
+**Never backfilled.** A value is stamped when the collector saw it, never earlier. An alert whose window passed
+while the collector was down, or that arrived while it was off, is recorded as not collected (or counted in a `gap`
+line) and nothing about it is gathered afterwards. "What was available by a deadline" is derived on request
+(`evidence_collector.py pack EVENT SECONDS`) and never stored. A pack lists what was available and, in ONE list,
+what was not: whether a source turned up later is information from after the deadline and is not given.
+
+**The context read's own record (`ctx-meta-v1`).** The listener's every-alert read now also stores `ctx_meta` on the
+alert's row: when it asked, which sources answered and in how many seconds, the news items' publication and update
+times (ids and digests, no text) and the filings' acceptance times and accession numbers. That is what lets "published
+before the alert" be told from "found by us afterwards". A record: nothing reads it to decide.
+
+**Bounds and the switch.** 64 alerts watched at once (beyond that: "not watched: at capacity"), 20 MB a day and 500
+MB in all (then it stops writing and says so; it never deletes). Off: `fly ssh console -a sgt-runner -C
+"/app/deploy/entrypoint.sh evidence off"` (the file `reports/evidence/OFF`; read at every poll, no restart); `on`,
+`state`, `status` the same way. The nightly report carries one line: the day's alerts, watched and observations, or
+that the collector is off, has stopped reporting, was at capacity, or stopped writing.
+
+**What it is not.** Evidence that any of this predicts anything. Request and response times exist for the context
+read only; the news gate, the beta read and the quote are recorded by when their result appeared (and the quote by
+its print time and decision time), not by their request times.
+

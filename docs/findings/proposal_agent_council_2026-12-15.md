@@ -6,7 +6,15 @@ investment committee that contributes to decisions before trades, rather than ex
 and more agents are not success measures." "This brief does not authorize new paid inference, GPU rental,
 subscriptions, or enabling a trading decision path."
 
-**Status.** Research and architecture only. Nothing here is registered, nothing is switched on, no model was
+**Status (updated 2026-12-15 evening).** Step 1 of section 7, the record-only evidence collector, was approved by the
+owner and built (`sgt.evidence.collector`, `evidence-collector-v1`; runbook `intraday_operations.md`). The model study
+stays a draft: "Before registering the paid study, directly verify the papers supporting the recommendation and link
+their exact experiments. Distinguish results in those settings from conclusions about SGT. Also source the hosting
+estimates and checkpoint claims." (owner). Two statements of the first version went further than their evidence and
+are corrected in section 3: hardware feasibility was inferred from file size, and an untested derivative was called
+non-existent.
+
+**Status (first version).** Research and architecture only. Nothing here is registered, nothing is switched on, no model was
 called, no money was spent. The evaluation plan in section 6 is a DRAFT: a registration is the owner's to approve.
 The scaffold of section 7 is merged as isolated research plumbing with no provider and no path to a trade.
 
@@ -125,9 +133,11 @@ scaffold here needs none of them and imports nothing.
 | Does the vendor's API serve a modified build | no: its ids map to official builds only. Four small routers claim to host one; each claim is the router's own | delegated |
 | Measured effect of the modification on quality | general benchmarks within about 1.5 points, a truthfulness benchmark down 1.0 to 3.5 in every model (2406.11717); arithmetic word problems from +1.5 to -18.8 across 16 small models (2512.13655); calibration or hallucination: not measured anywhere found | delegated |
 
-Two conclusions. **A credible modified checkpoint of this model does not exist today**: two-day-old community
-builds with no independent test, served only by routers of unknown provenance, where the one careful study of such
-builds found a broken prompt template in a community repository that silently changed the input. **And the vendor's
+Two conclusions. **No modified checkpoint of this model has been independently tested yet**: the community builds
+are two days old and are served only by routers on their own description. Untested is not unusable; what would
+establish one is the provenance test of section 6 (same base and quantization, prompt template verified token for
+token, an independent capability test). The one careful study of such builds, on other models, found a broken
+prompt template in a community repository that silently changed the input. **And the vendor's
 own API cannot be used for an evaluation that lasts longer than one build**: the alias moves about every five to
 eight weeks. A study needs a host with a dated id, a stated quantization, and the answering model id recorded on
 every call; a changed build is a new arm, never pooled.
@@ -136,9 +146,9 @@ every call; a changed build is a new arm, never pooled.
 
 | Option | Feasible | Cost | Note |
 |---|---|---|---|
-| This model on the runner (2 shared vCPU, 2 GB) | no | - | 114 GB is the smallest in-memory build |
-| This model on the owner's Mac (M4 Pro, 24 GB, 49 GB disk free) | no | - | same |
-| This model on rented GPUs | 8 x 80 GB | about $36.72 an hour, about $239 for one US session | against cents a day through an API |
+| This model on the runner (2 shared vCPU, 2 GB) | not with any published build | - | the smallest build found needs 114 GB in memory; the runner has 2 GB |
+| This model on the owner's Mac (M4 Pro, 24 GB, 49 GB disk free) | not with any published build | - | same figure against 24 GB; the weights alone exceed the free disk |
+| This model on rented GPUs | not established per configuration | native weights are about 510 GB, which is about 7 to 8 GPUs of 80 GB (about $36.72 an hour at one provider's list price, about $239 for a US session); quantised community builds of 114 to 236 GB could run on fewer GPUs with host-memory offload | no throughput figure was found for ANY configuration, so cost per decision on rented hardware is unknown, not merely high; file size alone does not settle it |
 | This model through a host with a dated id | yes | see below | the only practical route |
 | A small open model on the Mac (e.g. gpt-oss-20b: Apache-2.0, fits 16 GB, function calling, **training cutoff 2024-06-01**; Qwen3-30B-A3B 4-bit, 19 GB) | yes, after installing a runtime and 14 to 19 GB of weights (the owner's permission) | $0 | not durable (the Mac sleeps): usable for replays, not for real-time decisions |
 
