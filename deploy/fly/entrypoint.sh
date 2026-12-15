@@ -67,6 +67,17 @@ if [ "${1:-}" = "ai" ]; then
   exit "$rc"
 fi
 
+# Evidence collector (owner 2026-12-15; sgt.evidence.collector): record only. `entrypoint.sh evidence on|off|state|status`
+# is the one place to switch it by hand; off = the file reports/evidence/OFF, read at every poll (no restart).
+if [ "${1:-}" = "evidence" ]; then
+  mkdir -p reports/evidence
+  case "${2:-state}" in on|off|state|status) ;; *) echo "usage: entrypoint.sh evidence on|off|state|status"; exit 2 ;; esac
+  if out=$(python /app/scripts/evidence_collector.py "${2:-state}" 2>&1); then rc=0; else rc=$?; fi
+  case "${2:-state}" in on|off) echo "=== $(date '+%F %T %Z') evidence ${2}: $out" >> reports/evidence/switch.log ;; esac
+  printf '%s\n' "$out"
+  exit "$rc"
+fi
+
 if [ "${1:-}" = "job" ]; then
   JOB="${2:-}"                                  # names the job in plain-English failure texts (ops_notify)
   case "${2:-}" in
@@ -228,6 +239,15 @@ if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then
       sleep 30
     done ) &
 fi
+# Evidence collector (2026-12-15, evidence-collector-v1): a process of its own, lowest priority, restarted on exit.
+# It reads the ops database read-only, makes no request and writes only reports/evidence; its log holds starts and
+# failures only (its counts are in reports/evidence/status.json and on the nightly report).
+mkdir -p reports/evidence
+( while true; do
+    nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log 2>&1 || true
+    echo "=== $(date '+%F %T %Z') evidence collector exited; restart in 30s" >> reports/evidence/collector.log
+    sleep 30
+  done ) &
 # Fade Tape server (2026-11-05): only with a valid secret link token (>= 32 chars); restarted on exit. It runs with
 # a clean environment holding ONLY its token, never the trading secrets (security review L2/L4).
 mkdir -p reports/charts

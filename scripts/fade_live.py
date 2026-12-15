@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import re
 import subprocess
@@ -449,7 +450,31 @@ def live_news(client: httpx.Client, symbol: str, at: datetime) -> dict | None:
         return None
     rows = [{"created_at": a.get("created_at"), "symbols": ",".join(str(x) for x in (a.get("symbols") or [])[:20]),
              "headline": news.clean(a.get("headline"))} for a in items[:50] if isinstance(a, dict)]
-    return news.flags(symbol, at, pd.DataFrame(rows, columns=["created_at", "symbols", "headline"]))
+    out = news.flags(symbol, at, pd.DataFrame(rows, columns=["created_at", "symbols", "headline"]))
+    try:        # 2026-12-15 (ctx-meta-v1): the items' own times beside the flags; no gate reads this key
+        out["meta"] = news_meta(items, at)
+    except Exception:  # noqa: BLE001 - a record: failing to build it must never change what the news read returns
+        log.exception("news meta for %s not built", symbol)
+    return out
+
+
+NEWS_META_MAX = 20
+
+
+def news_meta(items: list, at: datetime) -> dict:
+    """What the vendor's answer says about WHEN: per item its id, creation and update times, how many symbols it
+    names, its feed, and a digest of the headline (never the text: whether the vendor's terms allow the text to be
+    kept apart from the trade's own row or sent on is unresolved). At most NEWS_META_MAX items, newest first as
+    served."""
+    rows = [a for a in items if isinstance(a, dict)]
+    return {"window_end": at.isoformat(), "items_served": len(rows), "items": [
+        {"id": a.get("id") if isinstance(a.get("id"), (int, str)) else None,
+         "created_at": str(a.get("created_at"))[:40] if a.get("created_at") else None,
+         "updated_at": str(a.get("updated_at"))[:40] if a.get("updated_at") else None,
+         "symbols": len(a.get("symbols") or []) if isinstance(a.get("symbols"), list) else None,
+         "feed": str(a.get("source"))[:24] if a.get("source") else None,
+         "headline_sha256_16": hashlib.sha256(str(a.get("headline") or "").encode()).hexdigest()[:16]}
+        for a in rows[:NEWS_META_MAX]]}
 
 
 SCAN_TIMEOUT = 15.0                            # the multi-symbol bars request is large

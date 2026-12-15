@@ -16,8 +16,10 @@ entry text), and it never writes ``news_own`` / ``news_earn``: NULL there is how
 that the read still describes the moment of the alert."""
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Callable
 
 from sgt.ops.store import OpsStore, iso, utcnow
@@ -59,6 +61,42 @@ def columns(ctx: dict) -> dict:
     return cols
 
 
+CTX_META_RULE = "ctx-meta-v1 2026-12-15"
+
+
+class _Timed:
+    """A source's answer with the seconds its read took (None answer = unknown, as before)."""
+    __slots__ = ("value", "seconds")
+
+    def __init__(self, value, seconds: float) -> None:
+        self.value, self.seconds = value, seconds
+
+
+def _timed(f: Lookup, symbol: str, at: datetime) -> _Timed:
+    t0 = monotonic()
+    return _Timed(f(symbol, at), round(monotonic() - t0, 3))
+
+
+def meta(asked: datetime, res: dict, took: dict, asked_of: list[str]) -> str | None:
+    """The read's own record for ``ctx_meta`` (JSON): when it was asked and of which sources, which answered and in how
+    many seconds (None: not timed, or no answer inside the budget), and the source times the answers carry (news
+    items' publication times, filings' acceptance times). Never in the way of the stamp: unbuildable = NULL, logged."""
+    try:
+        src = {}
+        for k in asked_of:
+            v = res.get(k)
+            one = {"answered": bool(v), "seconds": took.get(k)}
+            if k == "news" and isinstance(v, dict) and isinstance(v.get("meta"), dict):
+                one["news"] = v["meta"]
+            if k == "filings" and isinstance(v, dict) and isinstance(v.get("recent"), list):
+                one["filings"] = v["recent"][:20]
+            src[k] = one
+        return json.dumps({"rule": CTX_META_RULE, "asked_at": iso(asked), "budget_s": BUDGET, "sources": src})[:20_000]
+    except Exception:  # noqa: BLE001 - a record: failing to build it must never stop or change the stamp
+        log.exception("ctx meta not built")
+        return None
+
+
 def due(db: OpsStore, now: datetime) -> list[dict]:
     """Alert rows not yet read and still fresh, oldest first, at most MAX_PER_PASS. Every status counts: an alert the
     short book filtered is still an alert the long book may trade and the site lists.
@@ -80,19 +118,22 @@ def stamp(db: OpsStore, lookups: dict[str, Lookup], gather: Gather, now: datetim
     for r in due(db, now):
         try:
             at = datetime.fromisoformat(r["posted_at"])
-            jobs = {k: (lambda f=lookups[k], sym=r["symbol"], at=at: f(sym, at))     # bound now: a job that outlives
+            asked = utcnow()
+            jobs = {k: (lambda f=lookups[k], sym=r["symbol"], at=at: _timed(f, sym, at))   # bound now: a job that outlives
                     for k in SOURCES if k in lookups}                                # the budget must not see the next alert
-            res = gather(jobs, BUDGET) if jobs else {}
+            raw = gather(jobs, BUDGET) if jobs else {}
+            took = {k: v.seconds for k, v in raw.items() if isinstance(v, _Timed)}
+            res = {k: (v.value if isinstance(v, _Timed) else v) for k, v in raw.items()}
             got = [k for k in SOURCES if res.get(k)]
             if not got:
                 continue                                   # nothing answered: unknown, retried while fresh
             cols = columns(res)
             missing = [k for k in SOURCES if k not in got]
             note = "read: " + ", ".join(got) + ("; no answer: " + ", ".join(missing) if missing else "")
-            sets = ", ".join([f"{k}=COALESCE({k}, ?)" for k in cols] + ["ctx_at=?", "ctx_note=?"])   # never overwrite
-            with db.tx() as c:                                               # another path's stamp
+            sets = ", ".join([f"{k}=COALESCE({k}, ?)" for k in cols] + ["ctx_at=?", "ctx_note=?", "ctx_meta=?"])
+            with db.tx() as c:                                               # never overwrite another path's stamp
                 n = c.execute(f"UPDATE fade_trades SET {sets} WHERE id=? AND ctx_at IS NULL",  # noqa: S608 - fixed names
-                              (*cols.values(), iso(now), note, r["id"])).rowcount
+                              (*cols.values(), iso(now), note, meta(asked, res, took, list(jobs)), r["id"])).rowcount
             done += n
         except Exception:  # noqa: BLE001 - a read for the record: one alert failing never stops the pass; logged
             log.exception("alert context for %s failed", r["id"])

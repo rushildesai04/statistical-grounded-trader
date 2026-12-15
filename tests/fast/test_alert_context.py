@@ -233,3 +233,69 @@ def test_longs_are_scored_by_case_in_the_nightly_summary(db):
                       (fid, sym, "2026-11-09", "settled" if net is not None else "open", net, "x"))
     assert ac.long_cases_line(db) == ("longs by case: company news 2 avg +1.00% · no company news 1 avg -3.00% · "
                                       "news unknown 1 avg +1.00%")
+
+
+# ---- ctx-meta-v1 (2026-12-15, evidence record): the read's own timing and the sources' own times ----------------------
+
+def test_the_read_keeps_when_it_was_asked_how_long_each_source_took_and_the_sources_own_times(db):
+    import json
+
+    rid = put(db, "META")
+    news_answer = {**NEWS, "meta": {"window_end": ALERT_AT.isoformat(), "items_served": 1, "items": [
+        {"id": 7, "created_at": "2026-11-09T14:40:00Z", "updated_at": "2026-11-09T14:41:00Z", "symbols": 1,
+         "feed": "benzinga", "headline_sha256_16": "0123456789abcdef"}]}}
+    filing_answer = {**FILING, "recent": [{"form": "424B5", "accepted": "2026-11-09T13:05:11+00:00", "accession": "0001-26-1"}]}
+    n = ac.stamp(db, looks(news=lambda s, at: news_answer, filings=lambda s, at: filing_answer, reddit=lambda s, at: None),
+                 gather, now=T10 + timedelta(seconds=20))
+    r = row(db, rid)
+    m = json.loads(r["ctx_meta"])
+    assert n == 1 and m["rule"] == "ctx-meta-v1 2026-12-15" and m["budget_s"] == ac.BUDGET and m["asked_at"]
+    assert set(m["sources"]) == {"news", "filings", "social", "reddit"}
+    assert m["sources"]["news"]["answered"] is True and m["sources"]["news"]["seconds"] >= 0
+    assert m["sources"]["news"]["news"]["items"][0]["created_at"] == "2026-11-09T14:40:00Z"     # published 20 min earlier
+    assert m["sources"]["filings"]["filings"][0]["accepted"] == "2026-11-09T13:05:11+00:00"
+    assert m["sources"]["reddit"] == {"answered": False, "seconds": m["sources"]["reddit"]["seconds"]}
+    assert NEWS["headline"] not in r["ctx_meta"]                          # times and a digest, never the text
+    assert r["ctx_head"] == NEWS["headline"] and r["ctx_note"] == "read: news, filings, social; no answer: reddit"
+
+
+def test_a_record_that_cannot_be_built_never_stops_the_stamp(db, monkeypatch):
+    rid = put(db, "SAFE")
+    monkeypatch.setattr(ac.json, "dumps", lambda *a, **k: (_ for _ in ()).throw(TypeError("no")))
+    assert ac.stamp(db, looks(), gather, now=T10 + timedelta(seconds=20)) == 1
+    r = row(db, rid)
+    assert r["ctx_meta"] is None and r["ctx_news_own"] == 1 and r["ctx_at"] is not None
+
+
+def test_a_gather_that_hands_back_plain_answers_is_still_read(db):
+    rid = put(db, "PLAIN")
+    assert ac.stamp(db, looks(), lambda jobs, budget: {"news": NEWS, "filings": None, "social": None, "reddit": None},
+                    now=T10 + timedelta(seconds=20)) == 1
+    import json
+
+    m = json.loads(row(db, rid)["ctx_meta"])
+    assert m["sources"]["news"] == {"answered": True, "seconds": None} and row(db, rid)["ctx_news_own"] == 1
+
+
+def test_the_news_meta_holds_times_and_a_digest_and_the_filings_keep_their_acceptance_times():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import fade_live as fl
+    from sgt.fast import filings
+
+    items = [{"id": 11, "created_at": "2026-11-09T14:40:00Z", "updated_at": "2026-11-09T14:41:00Z", "symbols": ["ABC"],
+              "source": "benzinga", "headline": "ABC prices $5M registered direct offering"}, "junk",
+             {"headline": None}]
+    m = fl.news_meta(items, ALERT_AT)
+    assert m["items_served"] == 2 and m["window_end"] == ALERT_AT.isoformat() and len(m["items"]) == 2
+    assert m["items"][0] == {"id": 11, "created_at": "2026-11-09T14:40:00Z", "updated_at": "2026-11-09T14:41:00Z",
+                             "symbols": 1, "feed": "benzinga", "headline_sha256_16": m["items"][0]["headline_sha256_16"]}
+    assert "offering" not in str(m) and m["items"][1]["created_at"] is None
+    assert len(fl.news_meta([{"id": i} for i in range(60)], ALERT_AT)["items"]) == fl.NEWS_META_MAX
+    sub = {"filings": {"recent": {"form": ["424B5", "8-K", "S-3"], "accessionNumber": ["0001-26-000001", "0001-26-000002"],
+                                  "acceptanceDateTime": ["2026-11-09T13:05:11.000Z", "2026-11-09T14:59:00.000Z",
+                                                         "2026-09-01T10:00:00.000Z"]}}}
+    rec = filings.recent(sub, ALERT_AT)                   # the 8-K was accepted before the alert; the S-3 is older than 30 days
+    assert [(x["form"], x["accession"]) for x in rec] == [("8-K", "0001-26-000002"), ("424B5", "0001-26-000001")]
+    assert rec[0]["accepted"] == "2026-11-09T14:59:00+00:00" and filings.recent({}, ALERT_AT) == []
+    late = {"filings": {"recent": {"form": ["8-K"], "acceptanceDateTime": ["2026-11-09T15:30:00.000Z"]}}}
+    assert filings.recent(late, ALERT_AT) == []           # accepted AFTER the alert: not part of what was knowable then
