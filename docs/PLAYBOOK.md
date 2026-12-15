@@ -1584,6 +1584,43 @@ Loss review asked by the owner and corrected by him the same afternoon; full rec
 - **Counts.** Registered short review 21 of 50 (early look at 25); forward record 212 of 300. The keys still do not
   read the real-time consolidated tape (checked 21:52 ET).
 
+### 2026-12-14 (Mon): four shorts audited (ESYN, YAAS, EPSM loss; CNEY gain); the looks were slower than the tested timing; three halt populations told apart
+
+Loss review of the whole day, winners and refused alerts included; full record
+`docs/findings/day_audit_2026-12-14.md`. Paper, 1.25% each. Running at the end of the day: v162 = `f12fb05`.
+
+- **Facts.** 41 alert events, 4 shorts, 4 refused at intake, no long. Live estimates, gross: ESYN -44.7%, YAAS -26.6%,
+  EPSM -23.2%, CNEY +21.5%. Settled replay by the tested rule, net: -29.5%, -21.8%, -21.2%, +20.4%. All four came
+  from the general fade rule; nothing else on record supported any of them. Borrow: on the IBKR list, not shortable
+  at the paper broker. Execution feasibility not established.
+- **How 20% became 23% to 45%.** Three parts, in points of the entry reference beyond the level: a halt gap (ESYN
+  8.6: the reopening cross was already over the level; no monitoring speed changes that), the one-exchange feed's
+  first print over the level (1.2 to 3.7), and the wait until the book's next look (2.0 to 12.4, over 6.7 to 9.7 s).
+  A stop is a trigger, not a limit; none of these differences is a measured saving.
+- **Classification.** Rule losses on three; the third part above was a production-versus-test timing defect, on the
+  stop side and on the entry side, and was fixed the same day. Not a reason for a filter.
+- **Fixed.** `stop-look-v2` (#303): open shorts looked at every 2 s between passes (measured on isolated rows: 2.02 s
+  median with one open; 3 s and 4 s with three and four, by design). `entry-look-v1` (#304, owner's decision A): a
+  short waiting inside its registered minute looked at every 2 s (2.02 s median; an open short's stop looks stayed
+  at 2.04 s beside it). Each exit and entry now carries a timing record. Neither gives a print the feed does not
+  have; neither is evidence of better returns. Also: the model analysis is off by default (#301; no request since
+  15:23 ET, the nightly job included; billing not verifiable from here) and the credential store refuses any user
+  but its owner (#300).
+- **Halts, three populations.** (1) The backtest's dropped events: any alert after which no traded minute began
+  within 5 minutes (no halt field is read); the live book skips these since 11-09; none of this day's four. (2) The
+  "resumed" cell, the best at backtest fills (+3.16%, 218 of the 764 held-out events): this day's three belong to
+  it by kind and timing. (3) Halts during the hold: inside the tested population, paid at the reopening; no result
+  of their own in the saved research. On real quotes 9 of 12 earlier halt-reopen alerts carried an exclusion flag.
+  The saved test of dropping the kind was "not supported"; three losses do not overturn it. Four conforming trades
+  do not show the live and tested populations to be the same.
+- **Hold length.** Comparisons exist (15 / 30 / 60 / 90 / 120 minutes, to the close, the half-time cuts) and did not
+  favour another hold on the backtest population; they are not yet read on the forward one (registered shadow, at
+  300 alerts).
+- **Schwab data.** Measured in regular hours as a candidate supplement (real-time two-sided quote, a halt status
+  field, a stream of changed quotes); coverage, size units and permitted use are unread; nothing switched.
+- **Counts.** Registered short review 23 of 50 (YAAS and EPSM counted; ESYN and CNEY carry the price-test flag and
+  are not); early look at 25 not due; no average read.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
