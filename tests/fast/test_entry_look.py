@@ -417,3 +417,40 @@ def test_the_nightly_line_reads_the_timing_real_entries_and_exits_carry_and_is_s
     assert "1 alert checked to the limit with no print (no trade)" in line and "1 exit" in line
     assert "2 s target, one-exchange feed" in line and "$" not in line and "%" not in line
     assert digest.look_lines(db, day + timedelta(days=1)) == []            # another day's report: nothing
+
+
+# ---- failures of the two gate reads (owner 2026-12-15: "Verify those reads happen once as intended, failures preserve
+# existing eligibility behavior") ----
+def test_a_gate_read_that_raises_in_a_look_enters_nothing_and_the_pass_decides_as_it_always_did(db):
+    class Down(Gate):
+        def __call__(self, symbol, at):
+            self.calls.append((symbol, at))
+            raise RuntimeError("the news request failed")
+    out, feed, news, beta = Outbox(), Feed(AAA=10.0), Down(None), Gate(1.2)
+    waiting(db, "AAA")
+    borrow_on_record(db)
+    for s in (1, 3, 5):                                                    # three looks: ONE attempt, no entry, no text
+        assert fade.look_entries(db, out, feed, now=at(s), borrow=never, news=news, beta=beta) == 1
+    assert len(news.calls) == 1 and beta.calls == [] and feed.calls == []
+    assert rows(db)[0]["status"] == "pending" and out == []
+    fade.monitor(db, out, feed, now=at(9), news=Gate(NO_NEWS_FLAGS), beta=beta)     # the pass, with the reader back
+    r = rows(db)[0]
+    assert (r["status"], r["news_own"], r["beta"]) == ("open", 0, 1.2) and len(out) == 1 and look_of(r)["look"] == "pass"
+
+
+def test_unknown_news_is_treated_by_a_look_exactly_as_by_a_pass(db, tmp_path):
+    """The existing rule: news that cannot be read (None) never blocks a short. A look must neither tighten nor loosen it."""
+    def book(d, by_look):
+        fade._ENTRY_LOOKS.clear()
+        fade._GATE_READS.clear()
+        out, feed, news, beta = Outbox(), Feed(AAA=10.0), Gate(None), Gate(1.2)
+        waiting(d, "AAA")
+        borrow_on_record(d)
+        if by_look:
+            fade.look_entries(d, out, feed, now=at(2), borrow=never, news=news, beta=beta)
+        else:
+            fade.monitor(d, out, feed, now=at(2), news=news, beta=beta)
+        r = rows(d)[0]
+        return (r["status"], r["reason"], r["est_entry"], r["news_own"], r["beta"], r["entry_elig"]), out, len(news.calls), len(beta.calls)
+    looked, passed = book(db, True), book(OpsStore(tmp_path / "pass.db"), False)
+    assert looked == passed and looked[0][0] == "open" and looked[0][3] is None and looked[2:] == (1, 1)

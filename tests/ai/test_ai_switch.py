@@ -189,8 +189,10 @@ def test_the_hand_command_keeps_the_start_and_anything_odd_at_the_path_is_off(db
 
 def test_the_nightly_line_and_the_page_say_off_in_one_fixed_phrase():
     digest = (ROOT / "src/sgt/ops/digest.py").read_text()
-    assert "ai = [ai_switch.off_watch(db)]" in digest and "if ai_switch.on():" in digest
-    assert switch.OFF_CLEAN == "analysis off (no requests)"
+    assert "_, said, state = ai_switch.off_check(db)" in digest and "if ai_switch.on():" in digest
+    assert "marks[ai_switch.WATCH_FLAG] = state" in digest
+    assert "db.set_flag(ai_switch.WATCH_FLAG, marks[ai_switch.WATCH_FLAG])" in (ROOT / "scripts/sms_control.py").read_text()
+    assert "not a confirmation of no requests" in digest                 # a check that cannot be made is never "no requests"
     server = (ROOT / "src/sgt/ops/chartserver.py").read_text()
     assert '"ai": {"on": ai_switch.on()}' in server
     page = (ROOT / "src/sgt/ops/templates/trade_charts.html").read_text()
@@ -221,66 +223,132 @@ def test_the_runner_has_one_hand_command_for_the_switch_and_it_runs_as_the_job_u
 
 
 # ---- while OFF: the nightly report's watch (owner 2026-12-15: "Report any unexpected request or counter increase
-# through normal monitoring; no further dedicated audit is needed.") ----
-def _log(path: Path, *lines: str) -> Path:
+# through normal monitoring"; "distinguish: verified zero requests within a stated observation window; a detected
+# request or token increase; missing or incomplete monitoring evidence. Missing logs must not produce 'no requests'.") ----
+OTHER = '2026-12-15 10:00:00,000 INFO httpx HTTP Request: GET https://data.alpaca.markets/v2/x "HTTP/1.1 200 OK"'
+VENDOR = '2026-12-15 11:00:00,000 INFO httpx HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"'
+
+
+def _add(path: Path, *lines: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n")
+    with open(path, "a") as f:
+        f.write("".join(line + "\n" for line in lines))
     return path
 
 
-def _stamp(t: datetime) -> str:
-    return t.astimezone().strftime("%Y-%m-%d %H:%M:%S") + ",000"      # as the listener's logger writes it: local time
-
-
-def test_while_off_the_nightly_line_stays_one_fixed_phrase_until_something_unexpected_is_seen(tmp_path, monkeypatch):
+@pytest.fixture()
+def watch(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
     d = OpsStore(tmp_path / "ops.db")
     d.set_flag("ai_tokens:2026-12-14", "59525")
-    logs = (_log(tmp_path / "listener.log", f"{_stamp(NOW - timedelta(hours=3))} INFO httpx HTTP Request: GET "
-                 'https://api.openai.com/v1/models "HTTP/1.1 200 OK"'), tmp_path / "missing.log")
-    assert switch.off_watch(d, NOW, logs) == switch.OFF_CLEAN            # the watch begins: the earlier line is before it
-    assert json.loads(d.flag(switch.WATCH_FLAG)) == {"sum": 59525, "at": NOW.isoformat()}
-    assert switch.off_watch(d, NOW + timedelta(days=1), logs) == switch.OFF_CLEAN
-    assert switch.off_watch(d, NOW + timedelta(days=9), logs) == switch.OFF_CLEAN      # quiet for as long as nothing moves
+    logs = (_add(tmp_path / "fast" / "listener.log", VENDOR, OTHER), _add(tmp_path / "insights" / "run.log", "=== job"))
+    return d, logs
 
 
-def test_a_counter_that_rises_while_off_is_said_every_night_in_full(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
+def test_the_first_check_only_starts_the_watch_and_claims_nothing(watch):
+    d, logs = watch
+    kind, words = switch.off_watch(d, NOW, logs)
+    assert kind == switch.SAID_STARTED and "request watch started 12-14 18:00 UTC" in words and "no request" not in words
+    was = json.loads(d.flag(switch.WATCH_FLAG))
+    assert was["sum"] == 59525 and was["seen"] == 0 and was["logs"] == {str(p): p.stat().st_size for p in logs}
+
+
+def test_verified_zero_names_its_window_and_reads_only_what_was_written_since(watch):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)                                       # the vendor line already in the log is before it
+    _add(logs[0], OTHER, OTHER)
+    _add(logs[1], "trade analyst: off (switch reports/ai/ON absent; no request is made)")
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_VERIFIED
+    assert "no request and no counter change, 12-14 18:00 to 12-15 18:00 UTC" in words and "billing not visible" in words
+    kind, words = switch.off_watch(d, NOW + timedelta(days=9), logs)     # quiet for as long as nothing moves; one window
+    assert kind == switch.SAID_VERIFIED and "12-14 18:00 to 12-23 18:00 UTC" in words
+
+
+def test_a_request_line_or_a_counter_rise_is_detected_and_said_every_night_until_the_switch_is_turned(watch):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)
+    _add(logs[1], VENDOR)                                                # the nightly job asked the vendor
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_DETECTED and "1 request line to the model vendor in the logs" in words
+    assert "token counter" not in words and "chat/completions" not in words          # a count, never the line itself
+    d.set_flag("ai_tokens:2026-12-16", "1200")
+    _add(logs[0], OTHER, VENDOR)
+    for night in (2, 3):                                                 # never re-based, never counted twice
+        kind, words = switch.off_watch(d, NOW + timedelta(days=night), logs)
+        assert kind == switch.SAID_DETECTED and "2 request lines to the model vendor" in words
+        assert "the token counter rose by 1,200" in words and "12-14 18:00 to" in words
+    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 59525
+
+
+@pytest.mark.parametrize("damage, said", [
+    (lambda logs: logs[0].unlink(), "listener.log missing or unreadable"),
+    (lambda logs: logs[1].write_text(""), "run.log is shorter than at the last check (replaced or cut)"),
+    (lambda logs: (logs[0].unlink(), logs[0].mkdir()), "listener.log missing or unreadable"),
+])
+def test_missing_or_cut_logs_are_incomplete_evidence_and_never_no_requests(watch, damage, said):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)
+    damage(logs)
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_INCOMPLETE and said in words and "Not a confirmation of no requests" in words
+    assert "no request and no counter change" not in words and "12-14 18:00 to 12-15 18:00 UTC" in words
+    assert json.loads(d.flag(switch.WATCH_FLAG))["at"] == (NOW + timedelta(days=1)).isoformat()   # the next window starts here
+
+
+def test_a_log_that_was_missing_when_the_watch_began_is_never_assumed_empty(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     d = OpsStore(tmp_path / "ops.db")
-    d.set_flag("ai_tokens:2026-12-14", "59525")
-    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
-    d.set_flag("ai_tokens:2026-12-16", "1200")                           # a new day's counter appears while off
-    for night in (2, 3):
-        line = switch.off_watch(d, NOW + timedelta(days=night), ())
-        assert line.startswith("⚠️ analysis is OFF, yet since 2026-12-14 18:00 UTC the token counter rose by 1,200")
-        assert "unexpected" in line and "request line" not in line
-    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 59525         # never quietly re-based
+    logs = (_add(tmp_path / "listener.log", OTHER), tmp_path / "insights" / "run.log")
+    kind, words = switch.off_watch(d, NOW, logs)
+    assert kind == switch.SAID_STARTED and "not readable now: run.log" in words
+    _add(logs[1], "=== job")                                             # it appears later: its earlier content is unknown
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_INCOMPLETE and "run.log was not readable when the watch began" in words
+    kind, words = switch.off_watch(d, NOW + timedelta(days=2), logs)     # both there since the restart: a full window
+    assert kind == switch.SAID_VERIFIED and "12-15 18:00 to 12-16 18:00 UTC" in words
 
 
-def test_a_request_line_to_the_vendor_while_off_is_said_even_when_no_counter_moved(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
-    d = OpsStore(tmp_path / "ops.db")
-    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
-    other = f"{_stamp(NOW + timedelta(hours=1))} INFO httpx HTTP Request: GET https://data.alpaca.markets/v2/x \"HTTP/1.1 200 OK\""
-    vendor = f"{_stamp(NOW + timedelta(hours=2))} INFO httpx HTTP Request: POST https://api.openai.com/v1/chat/completions \"HTTP/1.1 200 OK\""
-    logs = (_log(tmp_path / "fast" / "listener.log", other), _log(tmp_path / "insights" / "run.log", "=== job", "trade analyst: off"))
-    assert switch.off_watch(d, NOW + timedelta(days=1), logs) == switch.OFF_CLEAN     # other hosts are not the vendor
-    _log(logs[1], "=== job", vendor)
-    line = switch.off_watch(d, NOW + timedelta(days=1), logs)
-    assert "1 request line to the model vendor in the logs" in line and "token counter" not in line
-    _log(logs[0], other, vendor)
-    assert "2 request lines to the model vendor" in switch.off_watch(d, NOW + timedelta(days=1), logs)
+def test_a_detection_is_kept_even_when_a_log_is_also_missing(watch):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)
+    _add(logs[0], VENDOR)
+    logs[1].unlink()
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_DETECTED and "1 request line" in words and "also not checked: run.log missing" in words
 
 
-def test_turning_the_analysis_on_ends_the_watch_and_off_again_starts_a_new_one(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
-    d = OpsStore(tmp_path / "ops.db")
-    d.set_flag("ai_tokens:2026-12-14", "100")
-    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
+def test_a_request_line_split_across_read_chunks_is_still_counted(watch, monkeypatch):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)
+    monkeypatch.setattr(switch, "CHUNK", 37)                             # smaller than one line
+    _add(logs[0], OTHER, VENDOR, OTHER, VENDOR)
+    kind, words = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert kind == switch.SAID_DETECTED and "2 request lines" in words
+
+
+def test_turning_the_analysis_on_ends_the_watch_and_off_again_starts_a_new_one(watch):
+    d, logs = watch
+    switch.off_watch(d, NOW, logs)
     turn_on(NOW + timedelta(hours=1))
     d.set_flag("ai_tokens:2026-12-15", "5000")                           # spent while ON: expected, never a warning
-    assert switch.off_watch(d, NOW + timedelta(days=1), ()) == "" and d.flag(switch.WATCH_FLAG) == ""
+    _add(logs[0], VENDOR)
+    assert switch.off_watch(d, NOW + timedelta(days=1), logs) == ("", "") and d.flag(switch.WATCH_FLAG) == ""
     switch.turn("off")
-    assert switch.off_watch(d, NOW + timedelta(days=2), ()) == switch.OFF_CLEAN
-    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 5100
-    assert switch.off_watch(d, NOW + timedelta(days=3), ()) == switch.OFF_CLEAN
+    assert switch.off_watch(d, NOW + timedelta(days=2), logs)[0] == switch.SAID_STARTED
+    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 64525
+    assert switch.off_watch(d, NOW + timedelta(days=3), logs)[0] == switch.SAID_VERIFIED
+
+
+def test_building_the_report_moves_nothing_until_it_is_sent(watch):
+    """The report is built by a read (``off_check``); its caller stores the state after sending. A report built twice,
+    or built and never sent, must read the same and leave the watch where it was."""
+    d, logs = watch
+    first = switch.off_check(d, NOW, logs)
+    assert first[0] == switch.SAID_STARTED and d.flag(switch.WATCH_FLAG) is None
+    assert switch.off_check(d, NOW, logs) == first                      # built again: the same words, the same state
+    d.set_flag(switch.WATCH_FLAG, first[2])                              # the job, after the report was sent
+    _add(logs[0], VENDOR)
+    one = switch.off_check(d, NOW + timedelta(days=1), logs)
+    assert one[0] == switch.SAID_DETECTED and switch.off_check(d, NOW + timedelta(days=1), logs) == one
+    assert json.loads(d.flag(switch.WATCH_FLAG))["seen"] == 0            # not stored: nothing was sent

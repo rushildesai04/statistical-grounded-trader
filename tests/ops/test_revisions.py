@@ -181,6 +181,10 @@ def test_the_nightly_report_carries_the_block_and_hands_back_the_mark(db):
     head = bold("revised at the settle")
     assert head in text and "GLXG short: live estimate +4.7% → settled -21.2%." in text
     assert text.index(bold("TODAY")) < text.index(head) < text.index(bold("RECORD"))
+    from sgt.ai import switch as ai_switch
+
+    # 2026-12-15: the analysis-off watch hands its state back the same way (stored by the job once the report is sent)
+    assert marks.pop(ai_switch.WATCH_FLAG, None) is not None and db.flag(ai_switch.WATCH_FLAG) is None
     assert marks == {rv.WATERMARK: "2026-11-25T01:40:01.567579+00:00"}
     assert db.flag(f"{rv.WATERMARK}:2026-11-24") is None             # building is a read: only the job writes the mark
     assert "GLXG +4.7% → -21.2%" in summary.build(db, DAY)

@@ -600,6 +600,10 @@ def cmd_digest(db: OpsStore) -> int:
     # 2026-11-24: only after the report went out. A report that failed to send stores nothing, so the next one still
     # lists every late settle; a second run of tonight's report shows the same block and moves the mark forward only.
     revisions.mark(db, now.date(), marks.get(revisions.WATERMARK))
+    from sgt.ai import switch as ai_switch                  # 2026-12-15: the analysis-off watch moves once the report is sent
+
+    if ai_switch.WATCH_FLAG in marks:
+        db.set_flag(ai_switch.WATCH_FLAG, marks[ai_switch.WATCH_FLAG])
     if seen is not None:                            # likewise: which "needs you" lines the owner has now been sent
         day_brief.store_seen(db, seen)
     try:                                            # likewise: what is carried is what this report has said
