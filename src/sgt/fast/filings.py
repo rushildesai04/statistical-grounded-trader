@@ -122,6 +122,7 @@ def recent(sub: dict, at: datetime) -> list[dict]:
     Public information (sec.gov: "may be copied or further distributed")."""
     rec = ((sub.get("filings") or {}).get("recent") or {}) if isinstance(sub, dict) else {}
     forms, acc, nums = rec.get("form") or [], rec.get("acceptanceDateTime") or [], rec.get("accessionNumber") or []
+    nums = nums if isinstance(nums, list) else []
     rows = []
     for i, (f, a) in enumerate(zip(forms, acc)):
         t = _accepted(a)
@@ -152,7 +153,10 @@ def lookup(symbol: str, at: datetime, since_8k: datetime | None = None, client: 
         if sub is None:
             return None
         out = flags(sub, at, since_8k)
-        out["recent"] = recent(sub, at)          # beside the flags; no caller reads it to decide
+        try:                                     # beside the flags; no caller reads it to decide, and a record that
+            out["recent"] = recent(sub, at)      # cannot be built never changes what the lookup returns
+        except Exception:  # noqa: BLE001 - logged; the flags above are the answer
+            log.exception("edgar recent filings for %s not listed", symbol)
         log.info("edgar %s ok in %.1fs", symbol, time.monotonic() - t0)
         return out
     finally:

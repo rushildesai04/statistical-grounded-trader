@@ -62,6 +62,7 @@ def columns(ctx: dict) -> dict:
 
 
 CTX_META_RULE = "ctx-meta-v1 2026-12-15"
+META_MAX = 12_000                       # characters of ctx_meta; beyond it the item lists are dropped whole
 
 
 class _Timed:
@@ -91,7 +92,14 @@ def meta(asked: datetime, res: dict, took: dict, asked_of: list[str]) -> str | N
             if k == "filings" and isinstance(v, dict) and isinstance(v.get("recent"), list):
                 one["filings"] = v["recent"][:20]
             src[k] = one
-        return json.dumps({"rule": CTX_META_RULE, "asked_at": iso(asked), "budget_s": BUDGET, "sources": src})[:20_000]
+        out = {"rule": CTX_META_RULE, "asked_at": iso(asked), "budget_s": BUDGET, "sources": src}
+        text = json.dumps(out)
+        if len(text) > META_MAX:                      # too long: the item lists go, whole, and the record says so
+            for one in src.values():
+                one.pop("news", None)
+                one.pop("filings", None)
+            text = json.dumps({**out, "truncated": True})
+        return text
     except Exception:  # noqa: BLE001 - a record: failing to build it must never stop or change the stamp
         log.exception("ctx meta not built")
         return None
@@ -131,9 +139,10 @@ def stamp(db: OpsStore, lookups: dict[str, Lookup], gather: Gather, now: datetim
             missing = [k for k in SOURCES if k not in got]
             note = "read: " + ", ".join(got) + ("; no answer: " + ", ".join(missing) if missing else "")
             sets = ", ".join([f"{k}=COALESCE({k}, ?)" for k in cols] + ["ctx_at=?", "ctx_note=?", "ctx_meta=?"])
+            record = meta(asked, res, took, list(jobs))                      # built before the write lock is taken
             with db.tx() as c:                                               # never overwrite another path's stamp
                 n = c.execute(f"UPDATE fade_trades SET {sets} WHERE id=? AND ctx_at IS NULL",  # noqa: S608 - fixed names
-                              (*cols.values(), iso(now), note, meta(asked, res, took, list(jobs)), r["id"])).rowcount
+                              (*cols.values(), iso(now), note, record, r["id"])).rowcount
             done += n
         except Exception:  # noqa: BLE001 - a read for the record: one alert failing never stops the pass; logged
             log.exception("alert context for %s failed", r["id"])

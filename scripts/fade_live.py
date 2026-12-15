@@ -468,7 +468,8 @@ def news_meta(items: list, at: datetime) -> dict:
     served."""
     rows = [a for a in items if isinstance(a, dict)]
     return {"window_end": at.isoformat(), "items_served": len(rows), "items": [
-        {"id": a.get("id") if isinstance(a.get("id"), (int, str)) else None,
+        {"id": (a["id"] if isinstance(a.get("id"), int) and not isinstance(a.get("id"), bool) else
+                str(a["id"])[:40] if isinstance(a.get("id"), str) else None),
          "created_at": str(a.get("created_at"))[:40] if a.get("created_at") else None,
          "updated_at": str(a.get("updated_at"))[:40] if a.get("updated_at") else None,
          "symbols": len(a.get("symbols") or []) if isinstance(a.get("symbols"), list) else None,

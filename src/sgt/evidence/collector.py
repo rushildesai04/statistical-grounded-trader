@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 RULE = "evidence-collector-v1 2026-12-15"
 ROOT, DB = Path("reports/evidence"), Path("reports/ops/ops.db")
 OFF_NAME, CURSOR_NAME, STATUS_NAME = "OFF", "cursor.json", "status.json"
+COLUMNS_EVERY = 60                              # polls between two reads of which columns the row has
+CUT_SHORT = "cut short: the collector restarted before the watch ended"
 POLL_S, WATCH_S, STATUS_EVERY_S = 1.0, 660.0, 30.0
 MAX_ACTIVE, MAX_NEW_PER_POLL, MAX_CATCH_UP = 64, 50, 200
 DAY_BYTES, TOTAL_BYTES, MAX_VALUE = 20_000_000, 500_000_000, 1_500
@@ -48,6 +50,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "beta": ("beta",),
     "quote": ("entry_wait", "est_print_at", "est_entry", "est_entry_at", "entry_feed", "entry_look", "entry_evidence"),
 }
+# a row in one of these states has an OUTCOME: its status and reason now say how the trade ended (a stop, the timer).
+# The watch ends at the first look that finds one, and nothing of that look is written.
+OUTCOME_STATES = ("est_closed", "settled", "void")
 HASHED = ("news_head", "ctx_head")              # vendor text: length and digest only
 PARSED = ("feed", "entry_feed", "entry_look", "ctx_meta")     # JSON the listener wrote: kept as objects
 SYSTEM_AT = {"context": "ctx_at", "borrow": "ib_read_at", "quote": "est_entry_at"}
@@ -98,20 +103,36 @@ class Collector:
     def __init__(self, root: Path = ROOT, db_path: Path = DB, clock=utcnow) -> None:
         self.root, self.db_path, self.clock = Path(root), Path(db_path), clock
         self.root.mkdir(parents=True, exist_ok=True)
-        self._db: sqlite3.Connection | None = None
-        self._cols: tuple[str, ...] = ()
+        self._cols: tuple[str, ...] | None = None
         self.missing_cols: list[str] = []
-        self.active: dict[str, dict] = {}           # event id -> {"fade_id", "until", "seen": {col: value}, "sources", ...}
+        self.active: dict[str, dict] = {}           # event id -> its watch
         self.cursor: int | None = self._read_cursor()
         self.was_off = False
         self.started_at = clock()
         self.polls = self.poll_errors = self.dropped = 0
         self.poll_ms: list[float] = []
-        self.stopped_writing: str | None = None
+        self.stopped_writing: tuple[str, str] | None = None      # ("day" | "total", words)
         self._status_at = 0.0
         self._last_error = ""
         self.day, self.today = "", {}
+        self.total_bytes = sum(p.stat().st_size for p in self.root.glob("obs.*.jsonl"))
+        # what the last two days' files already hold: an alert is written once, and a watch that a restart cut short
+        # is closed as cut short (2026-12-15 review: it used to look like a full watch that saw nothing)
+        self.known: set[str] = set()
+        cut: dict[str, None] = {}
+        for day in ((self.started_at - timedelta(days=1)).strftime("%Y-%m-%d"), self.started_at.strftime("%Y-%m-%d")):
+            for x in lines(self.root, day):
+                if x.get("kind") == "event":
+                    self.known.add(x["event"])
+                    if x.get("watch") in (WATCHED, LATE):
+                        cut[x["event"]] = None
+                elif x.get("kind") == "close":
+                    cut.pop(x.get("event"), None)
         self._roll(self.started_at)
+        for ev in cut:
+            self._write(self.started_at, {"kind": "close", "event": ev, "why": CUT_SHORT})
+        if self.cursor is not None:
+            self._write(self.started_at, {"kind": "note", "note": "the collector started", "watches_cut_short": len(cut)})
 
     # ---- files ----
     def _file(self, day: str) -> Path:
@@ -124,6 +145,8 @@ class Collector:
         self.day = day
         self.today = {"alerts": 0, "watched": 0, "not_collected": 0, "at_capacity": 0, "no_row": 0, "observations": 0,
                       "lines": 0, "bytes": 0}
+        if self.stopped_writing and self.stopped_writing[0] == "day":
+            self.stopped_writing = None              # the day's bound was the old day's
         p = self._file(day)
         if p.exists():                               # a restart inside the day: the counts are what the file holds
             with open(p, "rb") as f:
@@ -136,9 +159,12 @@ class Collector:
                         continue
 
     def _count(self, line: dict) -> None:
-        if line.get("kind") == "obs":
+        kind = line.get("kind")
+        if kind == "obs":
             self.today["observations"] += 1
-        elif line.get("kind") == "event":
+        elif kind == "gap":
+            self.today["not_collected"] += int(line.get("alerts") or 0)
+        elif kind == "event":
             self.today["alerts"] += 1
             w = line.get("watch")
             key = ("watched" if w in (WATCHED, LATE) else "not_collected" if w == MISSED else "at_capacity" if w == FULL
@@ -150,9 +176,9 @@ class Collector:
         self._roll(now)
         raw = (json.dumps({"v": RULE, "at": _iso(now), **line}, sort_keys=True, default=str) + "\n").encode()
         if self.stopped_writing is None and self.today["bytes"] + len(raw) > DAY_BYTES:
-            self.stopped_writing = f"the day's file reached {DAY_BYTES:,} bytes"
-        if self.stopped_writing is None and sum(p.stat().st_size for p in self.root.glob("obs.*.jsonl")) + len(raw) > TOTAL_BYTES:
-            self.stopped_writing = f"the record reached {TOTAL_BYTES:,} bytes in all"
+            self.stopped_writing = ("day", f"the day's file reached {DAY_BYTES:,} bytes")
+        if self.stopped_writing is None and self.total_bytes + len(raw) > TOTAL_BYTES:
+            self.stopped_writing = ("total", f"the record reached {TOTAL_BYTES:,} bytes in all")
         if self.stopped_writing is not None:
             self.dropped += 1
             return False
@@ -160,6 +186,7 @@ class Collector:
             f.write(raw)
         self.today["lines"] += 1
         self.today["bytes"] += len(raw)
+        self.total_bytes += len(raw)
         self._count(line)
         return True
 
@@ -175,25 +202,23 @@ class Collector:
         tmp.write_text(json.dumps(obj, sort_keys=True, default=str))
         tmp.replace(self.root / name)
 
+    def _move(self, rowid: int, now: datetime) -> None:
+        self.cursor = int(rowid)
+        self._save(CURSOR_NAME, {"rowid": self.cursor, "at": _iso(now)})
+
     # ---- the database, read-only ----
-    def _conn(self) -> sqlite3.Connection:
-        if self._db is None:
-            c = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=1.0, isolation_level=None)
-            c.row_factory = sqlite3.Row
+    def _open(self) -> sqlite3.Connection:
+        """A read-only connection for ONE poll, closed at its end. Not kept open: the listener's own connections then
+        open and close exactly as they did before this process existed (which connection is the last to close decides
+        when SQLite folds its write-ahead log back, and that timing is the listener's to keep)."""
+        c = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=1.0, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        if self._cols is None or self.polls % COLUMNS_EVERY == 0:
             have = {r[1] for r in c.execute("PRAGMA table_info(fade_trades)")}
             want = [col for cols in GROUPS.values() for col in cols]
             self._cols = tuple(col for col in want if col in have)
             self.missing_cols = [col for col in want if col not in have]
-            self._db = c
-        return self._db
-
-    def _drop_conn(self) -> None:
-        if self._db is not None:
-            try:
-                self._db.close()
-            except sqlite3.Error:
-                pass
-        self._db = None
+        return c
 
     # ---- one poll ----
     def off(self) -> bool:
@@ -203,48 +228,50 @@ class Collector:
         now = self.clock()
         t0 = time.monotonic()
         self.polls += 1
+        c = None
         try:
             if self.off():
                 if not self.was_off:
                     self.was_off = True
                     self._status_at = 0.0            # a switch is said in the status at once
                     for ev in list(self.active):
-                        self._close(now, ev, "the collector was switched off")
+                        self._close(now, ev, "the collector was switched off", actual=True)
                     self._write(now, {"kind": "note", "note": "switched off: nothing is read until the OFF file is removed"})
-                    self._drop_conn()
             else:
+                c = self._open()
                 if self.was_off:                     # what arrived while off is never collected: the record resumes here
                     self.was_off = False
                     self._status_at = 0.0
-                    c = self._conn()
                     top = int(c.execute("SELECT COALESCE(MAX(rowid), 0) FROM alert_events").fetchone()[0])
                     if self.cursor is not None and top > self.cursor:
                         n = c.execute("SELECT COUNT(*) FROM alert_events WHERE rowid>?", (self.cursor,)).fetchone()[0]
                         self._write(now, {"kind": "gap", "from_rowid": self.cursor + 1, "to_rowid": top, "alerts": int(n),
                                           "reason": MISSED})
-                        self.today["not_collected"] += int(n)
-                        self.cursor = top
-                        self._save(CURSOR_NAME, {"rowid": self.cursor, "at": _iso(now)})
+                        self._move(top, now)
                     self._write(now, {"kind": "note", "note": "switched on again"})
-                self._new_alerts(now)
-                self._look(now)
+                self._new_alerts(c, now)
+                self._look(c, now)
         except sqlite3.Error as exc:
             self.poll_errors += 1
             self._last_error = type(exc).__name__
-            self._drop_conn()
+            if self.poll_errors in (1, 10, 100) or self.poll_errors % 1000 == 0:
+                log.warning("ops database not read (%s so far): %s", self.poll_errors, type(exc).__name__)
         finally:
+            if c is not None:
+                try:
+                    c.close()
+                except sqlite3.Error:
+                    pass
             self.poll_ms.append((time.monotonic() - t0) * 1000.0)
             if len(self.poll_ms) > 600:
                 del self.poll_ms[:300]
             if time.monotonic() - self._status_at >= STATUS_EVERY_S:
                 self.write_status(now)
 
-    def _new_alerts(self, now: datetime) -> None:
-        c = self._conn()
+    def _new_alerts(self, c: sqlite3.Connection, now: datetime) -> None:
         if self.cursor is None:                      # the first start ever: the record begins here, nothing before it
             top = c.execute("SELECT COALESCE(MAX(rowid), 0) FROM alert_events").fetchone()[0]
-            self.cursor = int(top)
-            self._save(CURSOR_NAME, {"rowid": self.cursor, "at": _iso(now)})
+            self._move(int(top), now)
             self._write(now, {"kind": "note", "note": "the record starts here: alerts handled before this moment are not in it",
                               "after_rowid": self.cursor})
             return
@@ -261,16 +288,14 @@ class Collector:
                 n = c.execute("SELECT COUNT(*) FROM alert_events WHERE rowid>? AND rowid<=?", (self.cursor, upto)).fetchone()[0]
                 self._write(now, {"kind": "gap", "from_rowid": self.cursor + 1, "to_rowid": upto, "alerts": int(n),
                                   "reason": MISSED})
-                self.today["not_collected"] += int(n)
-                self.cursor = upto
-                self._save(CURSOR_NAME, {"rowid": self.cursor, "at": _iso(now)})
+                self._move(upto, now)
             rows = c.execute(_EVENTS, (self.cursor, MAX_NEW_PER_POLL)).fetchall()
         for r in rows:
             ev, received = event_id(r), _when(r["received_at"])
             posted = _when(r["posted_at"])
             age = (now - received).total_seconds() if received else None
-            if ev in self.active:
-                watch = None                         # the same alert again (a rebuilt table): nothing new to say
+            if ev in self.known:
+                watch = None                         # already written (a stop between a line and its cursor): once only
             elif r["fade_id"] is None:
                 watch = NO_ROW
             elif age is None or age > WATCH_S:
@@ -280,6 +305,7 @@ class Collector:
             else:
                 watch = LATE if age > 3 * POLL_S + 2.0 else WATCHED
             if watch is not None:
+                self.known.add(ev)
                 self._write(now, {
                     "kind": "event", "event": ev, "symbol": r["symbol"], "alert_type": r["alert_type"],
                     "posted_at": r["posted_at"], "received_at": r["received_at"], "via": r["via"],
@@ -289,19 +315,24 @@ class Collector:
                     "seen_after_receipt_s": round(age, 2) if age is not None else None, "watch": watch})
                 if watch in (WATCHED, LATE):
                     self.active[ev] = {"row": int(r["fade_id"]), "received": received, "seen": {}, "sources": set(),
-                                       "first": True, "until": received + timedelta(seconds=WATCH_S)}
-            self.cursor = int(r["rid"])
-        self._save(CURSOR_NAME, {"rowid": self.cursor, "at": _iso(now)})
+                                       "first": True, "frozen": False, "until": received + timedelta(seconds=WATCH_S)}
+            self._move(r["rid"], now)
 
-    def _look(self, now: datetime) -> None:
+    def _look(self, c: sqlite3.Connection, now: datetime) -> None:
         if not self.active:
             return
-        ids = sorted({a["row"] for a in self.active.values()})
-        marks = ",".join("?" * len(ids))
-        rows = {r["id"]: r for r in self._conn().execute(
-            f"SELECT id, {', '.join(self._cols)} FROM fade_trades WHERE id IN ({marks})", ids)}   # noqa: S608 - fixed names
+        ids = sorted({a["row"] for a in self.active.values() if not a["frozen"]})
+        rows = {}
+        if ids:
+            marks = ",".join("?" * len(ids))
+            rows = {r["id"]: r for r in c.execute(
+                f"SELECT id, {', '.join(self._cols)} FROM fade_trades WHERE id IN ({marks})", ids)}   # noqa: S608 - fixed names
         for ev, a in list(self.active.items()):
-            r = rows.get(a["row"])
+            r = None if a["frozen"] else rows.get(a["row"])
+            if r is not None and r["status"] in OUTCOME_STATES:
+                # the row now says how the trade ended. Nothing of it is written and the row is not read again; the
+                # watch still closes at its ordinary end, so neither a line nor its time says that, or when, it closed
+                a["frozen"], r = True, None
             if r is not None:
                 for source, cols in GROUPS.items():
                     cur = {col: r[col] for col in cols if col in self._cols and r[col] is not None}
@@ -320,11 +351,11 @@ class Collector:
             if now >= a["until"]:
                 self._close(now, ev, "the watch window ended")
 
-    def _close(self, now: datetime, ev: str, why: str) -> None:
+    def _close(self, now: datetime, ev: str, why: str, actual: bool = False) -> None:
         a = self.active.pop(ev)
         self._write(now, {"kind": "close", "event": ev, "why": why, "sources_seen": sorted(a["sources"]),
                           "never_seen": sorted(set(GROUPS) - a["sources"]),
-                          "watched_s": round((now - a["received"]).total_seconds(), 1)})
+                          "watched_s": round((now - a["received"]).total_seconds(), 1) if actual else WATCH_S})
 
     # ---- what it is doing ----
     def status(self, now: datetime | None = None) -> dict:
@@ -335,7 +366,8 @@ class Collector:
                 "updated_at": _iso(now), "cursor": self.cursor, "day": self.day, "today": dict(self.today),
                 "active": len(self.active), "polls": self.polls, "poll_errors": self.poll_errors,
                 "last_error": self._last_error or None, "lines_not_written": self.dropped,
-                "stopped_writing": self.stopped_writing, "columns_not_in_the_database": self.missing_cols,
+                "stopped_writing": self.stopped_writing[1] if self.stopped_writing else None,
+                "columns_not_in_the_database": self.missing_cols, "record_bytes": self.total_bytes,
                 "poll_ms": {"median": round(ms[len(ms) // 2], 2), "max": round(ms[-1], 2)} if ms else None,
                 "cpu_s": round(time.process_time(), 2), "max_rss_kb_or_bytes": ru.ru_maxrss,
                 "vendor_requests": 0, "limits": {"active": MAX_ACTIVE, "day_bytes": DAY_BYTES, "total_bytes": TOTAL_BYTES,
@@ -422,32 +454,41 @@ def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) ->
         watch[x.get("watch")] = watch.get(x.get("watch"), 0) + 1
     seen = sorted(float(x["seen_after_receipt_s"]) for x in events.values() if x.get("seen_after_receipt_s") is not None
                   and x.get("watch") == WATCHED)
-    return {"alerts": len(events), "watched": len(watched), "by_watch": watch, "by_intake": reasons, "sources": by,
+    cut = {x.get("event") for x in record if x.get("kind") == "close" and x.get("why") == CUT_SHORT}
+    return {"alerts": len(events), "watched": len(watched), "watches_cut_short": len(cut & set(watched)),
+            "by_watch": watch, "by_intake": reasons, "sources": by,
             "gaps": [x for x in record if x.get("kind") == "gap"],
             "alert_seen_after_receipt_s": {"median": seen[len(seen) // 2], "max": seen[-1]} if seen else None}
 
 
-def report_line(root: Path = ROOT, now: datetime | None = None) -> list[str]:
-    """One line for the nightly report, from the collector's own status file. Nothing when the record does not exist
-    here (a laptop, the tests)."""
+def report_line(root: Path = ROOT, now: datetime | None = None, hours: float = 24.0) -> list[str]:
+    """One line for the nightly report: the record's last ``hours`` counted from the files themselves (so a restart
+    or a new UTC day loses nothing), and from the collector's status whether it is running. Nothing when the record
+    does not exist here (a laptop, the tests)."""
     root, now = Path(root), now or utcnow()
     if not root.is_dir():
         return []
     try:
         s = json.loads((root / STATUS_NAME).read_text())
-        t, updated = s["today"], _when(s["updated_at"])
+        updated = _when(s["updated_at"])
     except (OSError, ValueError, KeyError, TypeError):
         return ["⚠️ evidence record: no readable status (the collector has not run, or its status file is damaged)"]
-    age = (now - updated).total_seconds() if updated else None
-    if s.get("state") == "off":
-        return ["evidence record: OFF (file reports/evidence/OFF); alerts during this time are not collected"]
-    if age is None or age > 300:
-        return [f"⚠️ evidence record: the collector has not reported since {str(s.get('updated_at'))[:19]} UTC; alerts "
-                "since then are not collected"]
-    bad = ([f"{t['not_collected']} not collected"] if t.get("not_collected") else []) + \
-          ([f"{t['at_capacity']} not watched (at capacity)"] if t.get("at_capacity") else []) + \
+    since, rec = now - timedelta(hours=hours), []
+    for day in sorted({since.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d")}):
+        rec += [x for x in lines(root, day) if (_when(x.get("at")) or since) >= since]
+    ev = [x for x in rec if x.get("kind") == "event"]
+    missed = sum(x.get("watch") == MISSED for x in ev) + sum(int(x.get("alerts") or 0) for x in rec if x.get("kind") == "gap")
+    cut = sum(1 for x in rec if x.get("kind") == "close" and x.get("why") == CUT_SHORT)
+    counts = (f"last {hours:.0f} h: {len(ev)} alerts, {sum(x.get('watch') in (WATCHED, LATE) for x in ev)} watched, "
+              f"{sum(x.get('kind') == 'obs' for x in rec)} observations")
+    bad = ([f"{missed} not collected"] if missed else []) + ([f"{cut} watches cut short by a restart"] if cut else []) + \
+          ([f"{sum(x.get('watch') == FULL for x in ev)} not watched (at capacity)"] if any(x.get("watch") == FULL for x in ev) else []) + \
           ([f"writing stopped: {s['stopped_writing']}"] if s.get("stopped_writing") else []) + \
           ([f"{s['poll_errors']} failed reads since its start"] if s.get("poll_errors") else [])
-    return [("⚠️ " if bad else "") + f"evidence record (record only; no model, no vendor request), UTC day {s.get('day')}: "
-            f"{t['alerts']} alerts, {t['watched']} watched, {t['observations']} observations"
+    age = (now - updated).total_seconds() if updated else None
+    if s.get("state") == "off":
+        bad.insert(0, "OFF now (file reports/evidence/OFF): alerts are not collected")
+    elif age is None or age > 300:
+        bad.insert(0, f"the collector has not reported since {str(s.get('updated_at'))[:19]} UTC: alerts since then are not collected")
+    return [("⚠️ " if bad else "") + "evidence record (record only; no model, no vendor request), " + counts
             + ("; " + "; ".join(bad) if bad else "")]

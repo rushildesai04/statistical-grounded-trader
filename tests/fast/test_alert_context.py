@@ -299,3 +299,40 @@ def test_the_news_meta_holds_times_and_a_digest_and_the_filings_keep_their_accep
     assert rec[0]["accepted"] == "2026-11-09T14:59:00+00:00" and filings.recent({}, ALERT_AT) == []
     late = {"filings": {"recent": {"form": ["8-K"], "acceptanceDateTime": ["2026-11-09T15:30:00.000Z"]}}}
     assert filings.recent(late, ALERT_AT) == []           # accepted AFTER the alert: not part of what was knowable then
+
+
+def test_a_record_too_long_for_the_column_drops_its_lists_whole_and_stays_valid(db, monkeypatch):
+    import json
+
+    rid = put(db, "LONG")
+    monkeypatch.setattr(ac, "META_MAX", 300)
+    big = {**NEWS, "meta": {"items": [{"id": i, "created_at": "2026-11-09T14:40:00Z"} for i in range(20)]}}
+    assert ac.stamp(db, looks(news=lambda s, at: big), gather, now=T10 + timedelta(seconds=20)) == 1
+    m = json.loads(row(db, rid)["ctx_meta"])              # still JSON; the lists are gone and it says so
+    assert m["truncated"] is True and "news" not in m["sources"]["news"] and m["sources"]["news"]["answered"] is True
+
+
+def test_a_news_or_filing_record_that_cannot_be_built_never_changes_what_the_reader_returns(monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import fade_live as fl
+    from sgt.fast import filings
+
+    class Wire:
+        def get(self, path, params=None):
+            class R:
+                status_code = 200
+
+                def json(self):
+                    return {"news": [{"created_at": "2026-11-09T14:40:00Z", "symbols": ["ABC"],
+                                      "headline": "ABC prices $5M registered direct offering"}]}
+            return R()
+    real = fl.news_meta
+    monkeypatch.setattr(fl, "news_meta", lambda *a: (_ for _ in ()).throw(RuntimeError("no")))
+    out = fl.live_news(Wire(), "ABC", ALERT_AT)           # the gate's answer is the same with and without the record
+    monkeypatch.setattr(fl, "news_meta", real)
+    assert out["news_own"] is True and "meta" not in out
+    sub = {"filings": {"recent": {"form": ["424B5"], "acceptanceDateTime": ["2026-11-09T13:05:11.000Z"],
+                                  "accessionNumber": {"not": "a list"}}}}
+    assert filings.recent(sub, ALERT_AT) == [{"form": "424B5", "accepted": "2026-11-09T13:05:11+00:00", "accession": None}]
+    assert fl.news_meta([{"id": "x" * 500}, {"id": True}], ALERT_AT)["items"][0]["id"] == "x" * 40
+    assert fl.news_meta([{"id": True}], ALERT_AT)["items"][0]["id"] is None

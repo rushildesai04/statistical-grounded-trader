@@ -153,8 +153,19 @@ def test_no_outcome_is_ever_recorded(world):
             net=-0.26, gross=-0.25, stop_look="{}")
     step(c, clock, 301)
     text = (root / "obs.2026-12-16.jsonl").read_text()
-    for word in ("est_exit", "est_last", '"net"', "gross", "stop_look", "12.5", "-0.26"):
-        assert word not in text
+    for word in ("est_exit", "est_last", '"net"', "gross", "stop_look", "12.5", "-0.26", "est_closed", '"stop"'):
+        assert word not in text                           # a short stopped inside the watch: how it ended is not written
+    assert kinds(root, "close") == [] and len(c.active) == 1          # no line, and no early close, marks the stop
+    assert [x["values"]["status"] for x in kinds(root, "obs", source="book_decision")] == ["pending", "open"]
+    setcols(db, "ABC", beta=9.9)                          # the row is not read again once it holds an outcome
+    step(c, clock, 400)
+    assert kinds(root, "obs", source="beta") == []
+    step(c, clock, ec.WATCH_S + 1)
+    close, = kinds(root, "close")                         # the ordinary close, at the ordinary time
+    assert (close["why"], close["watched_s"]) == ("the watch window ended", ec.WATCH_S)
+    stopped = json.dumps(close, sort_keys=True)
+    # the same alert on a second book that never stopped out closes with the very same line
+    assert "closed" not in stopped and "stop" not in stopped
     banned = ("exit", "net", "gross", "settle", "est_last", "stop_look", "weight", "pnl", "official")
     assert not [col for cols in ec.GROUPS.values() for col in cols if any(b in col for b in banned)]
     quote, = kinds(root, "obs", source="quote")           # the print the entry used, its time and the decision's
@@ -200,7 +211,13 @@ def test_a_restart_never_collects_what_it_missed_and_says_so(world, tmp_path):
     beta, = kinds(root, "obs", event="3:JUST:volume_spike", source="beta")
     assert beta["baseline"] is True and beta["after_receipt_s"] == 10.0   # stamped when WE saw it, never earlier
     assert len(kinds(root, "event")) == 3 and again.today["not_collected"] == 1
-    assert "1:ONE:volume_spike" not in again.active                         # its watch was lost with the process
+    assert "1:ONE:volume_spike" not in again.active                         # its watch was lost with the process...
+    cut, = kinds(root, "close", event="1:ONE:volume_spike")                 # ...and the record says so
+    assert cut["why"] == ec.CUT_SHORT and kinds(root, "note")[-1]["watches_cut_short"] == 1
+    assert ec.report(record(root))["watches_cut_short"] == 1
+    third = ec.Collector(root, db.path, clock)                              # a second restart closes JUST, not ONE again
+    assert len(kinds(root, "close", event="1:ONE:volume_spike")) == 1 and third.today["not_collected"] == 1
+    assert len(kinds(root, "close", event="3:JUST:volume_spike")) == 1
 
 
 def test_a_long_absence_is_one_gap_line_not_a_replay(world, monkeypatch):
@@ -213,6 +230,12 @@ def test_a_long_absence_is_one_gap_line_not_a_replay(world, monkeypatch):
     gap, = kinds(root, "gap")
     assert (gap["alerts"], gap["reason"]) == (6, ec.MISSED) and c.today["not_collected"] == 6
     assert [x["event"] for x in kinds(root, "event")] == ["99:NOW:volume_spike"]
+    c.write_status()
+    again = ec.Collector(root, db.path, clock)            # a restart keeps the count: it is rebuilt from the file
+    assert again.today["not_collected"] == 6
+    again.write_status()
+    line, = ec.report_line(root, clock.now)
+    assert line.startswith("⚠️") and "6 not collected" in line and "1 watches cut short by a restart" in line
 
 
 def test_at_capacity_an_alert_is_recorded_as_not_watched_and_the_watched_ones_are_untouched(world, monkeypatch):
@@ -235,9 +258,7 @@ def test_off_reads_nothing_and_what_arrived_meanwhile_is_never_collected(world):
     step(c, clock, 1)
     (root / ec.OFF_NAME).write_text("")
     polls = c.polls
-    c._conn().close()                                     # prove nothing is read while off: a closed handle would raise
-    c._db = None
-    c.db_path = root / "nowhere.db"
+    c.db_path = root / "nowhere.db"                       # prove nothing is read while off: this path would fail
     alert(db, "TWO", 2, received=5)
     for s in (2, 3, 4, 6):
         step(c, clock, s)
@@ -261,7 +282,7 @@ def test_a_storage_bound_stops_the_writing_and_is_said(world, monkeypatch):
         alert(db, f"S{i}", 10 + i)
     step(c, clock, 1)
     size = (root / "obs.2026-12-16.jsonl").stat().st_size
-    assert size <= 1200 and c.dropped > 0 and "reached 1,200 bytes" in c.stopped_writing
+    assert size <= 1200 and c.dropped > 0 and "reached 1,200 bytes" in c.stopped_writing[1]
     step(c, clock, 2)
     assert (root / "obs.2026-12-16.jsonl").stat().st_size == size
     c.write_status()
@@ -270,13 +291,15 @@ def test_a_storage_bound_stops_the_writing_and_is_said(world, monkeypatch):
     monkeypatch.setattr(ec, "DAY_BYTES", 10**9)
     monkeypatch.setattr(ec, "TOTAL_BYTES", 10)
     c.stopped_writing = None
-    assert c._write(clock.now, {"kind": "note", "note": "x"}) is False and "in all" in c.stopped_writing
+    assert c._write(clock.now, {"kind": "note", "note": "x"}) is False and "in all" in c.stopped_writing[1]
+    monkeypatch.setattr(ec, "TOTAL_BYTES", 10**9)         # the day's bound ends with the day; the total's does not
+    c.stopped_writing = ("day", "the day's file reached its bound")
+    assert c._write(clock.now + timedelta(days=1), {"kind": "note", "note": "a new day"}) is True and c.stopped_writing is None
 
 
 def test_a_database_that_cannot_be_read_is_counted_and_the_next_poll_goes_on(world, tmp_path):
     db, c, clock, root = world
     good, c.db_path = c.db_path, tmp_path / "missing.db"
-    c._drop_conn()
     for s in (1, 2):
         step(c, clock, s)
     assert c.poll_errors == 2 and c.status()["last_error"] == "OperationalError"
@@ -288,10 +311,19 @@ def test_a_database_that_cannot_be_read_is_counted_and_the_next_poll_goes_on(wor
 
 def test_the_collector_cannot_write_to_the_trading_database(world):
     db, c, clock, root = world
+    k = c._open()
     with pytest.raises(sqlite3.OperationalError):
-        c._conn().execute("UPDATE fade_trades SET status='x'")
+        k.execute("UPDATE fade_trades SET status='x'")
     with pytest.raises(sqlite3.OperationalError):
-        c._conn().execute("INSERT INTO flags(key, value, updated_at) VALUES ('a','b','c')")
+        k.execute("INSERT INTO flags(key, value, updated_at) VALUES ('a','b','c')")
+    k.close()
+    opened = []
+    real = c._open
+    c._open = lambda: opened.append(real()) or opened[-1]
+    alert(db, "ABC", 7)
+    step(c, clock, 1)
+    with pytest.raises(sqlite3.ProgrammingError):         # the poll's connection is closed at its end: none is kept open
+        opened[0].execute("SELECT 1")
 
 
 def test_the_loop_survives_a_poll_that_raises_and_leaves_a_status(world, monkeypatch):
@@ -334,12 +366,58 @@ def test_the_nightly_line_says_on_stale_off_or_absent(world, tmp_path):
     step(c, clock, 1)
     c.write_status()
     line, = ec.report_line(root, clock.now)
-    assert line == ("evidence record (record only; no model, no vendor request), UTC day 2026-12-16: 1 alerts, 1 watched, "
+    assert line == ("evidence record (record only; no model, no vendor request), last 24 h: 1 alerts, 1 watched, "
                     "2 observations")
     stale, = ec.report_line(root, clock.now + timedelta(minutes=6))
     assert stale.startswith("⚠️") and "has not reported since" in stale
     (root / ec.OFF_NAME).write_text("")
     c.write_status()
-    assert ec.report_line(root, clock.now)[0].startswith("evidence record: OFF")
+    assert "OFF now" in ec.report_line(root, clock.now)[0] and ec.report_line(root, clock.now)[0].startswith("⚠️")
     (root / ec.STATUS_NAME).write_text("{not json")
     assert "no readable status" in ec.report_line(root, clock.now)[0]
+
+
+def test_an_alert_is_written_once_even_when_the_process_died_before_its_place_was_saved(world):
+    db, c, clock, root = world
+    alert(db, "ABC", 7)
+    step(c, clock, 1)
+    (root / ec.CURSOR_NAME).write_text(json.dumps({"rowid": c.cursor - 1}))      # as if it died just before the save
+    clock.now = at(3)
+    again = ec.Collector(root, db.path, clock)
+    again.poll()
+    assert len(kinds(root, "event")) == 1 and again.cursor == c.cursor and again.today["alerts"] == 1
+
+
+def test_a_watch_that_runs_past_midnight_utc_goes_on_in_the_next_days_file_and_the_report_counts_both(world):
+    db, c, clock, root = world
+    late = datetime(2026, 12, 16, 23, 59, 50, tzinfo=timezone.utc)
+    fade.on_alert(db, fade.LiveAlert("ABC", "volume_spike", late - timedelta(seconds=5), "-100123", 7, None, via="push"), now=late)
+    clock.now = late + timedelta(seconds=1)
+    c.poll()
+    setcols(db, "ABC", beta=1.4)
+    clock.now = late + timedelta(seconds=30)              # 00:00:20 of the next UTC day
+    c.poll()
+    assert sorted(p.name for p in root.glob("obs.*.jsonl")) == ["obs.2026-12-16.jsonl", "obs.2026-12-17.jsonl"]
+    beta, = kinds(root, "obs", source="beta")
+    assert beta["after_receipt_s"] == 30.0 and c.day == "2026-12-17" and c.today["observations"] == 1
+    c.write_status()
+    line, = ec.report_line(root, clock.now)               # the evening's alert is still on that night's line
+    assert "1 alerts, 1 watched" in line and not line.startswith("⚠️")
+    assert ec.pack(record(root), "7:ABC:volume_spike", late + timedelta(seconds=60))["available"]["beta"]["values"]["beta"] == 1.4
+
+
+def test_columns_the_database_does_not_have_yet_are_named_and_picked_up_when_they_appear(tmp_path):
+    raw = sqlite3.connect(tmp_path / "old.db")
+    raw.executescript("CREATE TABLE alert_events(channel TEXT, message_id INTEGER, symbol TEXT, alert_type TEXT, posted_at "
+                      "TEXT, received_at TEXT, via TEXT, recovered_at TEXT, status TEXT, reason TEXT, fade_id INTEGER);"
+                      "CREATE TABLE fade_trades(id INTEGER PRIMARY KEY, status TEXT, reason TEXT, beta REAL);")
+    raw.commit()
+    clock = Clock()
+    c = ec.Collector(tmp_path / "evidence", tmp_path / "old.db", clock)
+    c.poll()
+    assert "ctx_meta" in c.missing_cols and c._cols == ("status", "reason", "beta") and c.poll_errors == 0
+    raw.execute("ALTER TABLE fade_trades ADD COLUMN ctx_meta TEXT")
+    raw.commit()
+    for _ in range(ec.COLUMNS_EVERY):
+        c.poll()
+    assert "ctx_meta" in c._cols and "ctx_meta" not in c.missing_cols

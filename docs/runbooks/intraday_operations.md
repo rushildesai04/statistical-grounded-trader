@@ -484,7 +484,7 @@ is step 1 of `docs/findings/proposal_agent_council_2026-12-15.md` and feeds noth
 study reads it.
 
 **What it reads and writes.** The ops database, opened read-only, one poll a second: `alert_events` and an allowlist
-of `fade_trades` columns (no exit, result or outcome column). It makes no request to any vendor and writes only
+of `fade_trades` columns (no exit, result or outcome column). It opens a connection for each poll and closes it (none is kept open, so the listener's own connections open and close as before); it starts with a clean environment (no trading secret); it makes no request to any vendor and writes only
 `reports/evidence/`: `obs.<UTC day>.jsonl` (append-only lines), `cursor.json`, `status.json`, `switch.log`,
 `collector.log` (starts and failures).
 

@@ -240,11 +240,12 @@ if [ -n "${SGT_SECRET_TG_FADE_SESSION:-}" ]; then
     done ) &
 fi
 # Evidence collector (2026-12-15, evidence-collector-v1): a process of its own, lowest priority, restarted on exit.
-# It reads the ops database read-only, makes no request and writes only reports/evidence; its log holds starts and
-# failures only (its counts are in reports/evidence/status.json and on the nightly report).
+# It reads the ops database read-only, makes no request and writes only reports/evidence. It starts with a clean
+# environment: none of the trading secrets (it needs none). Its log holds starts and failures only (its counts are in reports/evidence/status.json and on the nightly report).
 mkdir -p reports/evidence
 ( while true; do
-    nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log 2>&1 || true
+    env -i PATH="$PATH" PYTHONPATH="${PYTHONPATH:-}" HOME="${HOME:-/tmp}" LANG=C.UTF-8 TZ="${TZ:-America/New_York}" \
+      nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log 2>&1 || true
     echo "=== $(date '+%F %T %Z') evidence collector exited; restart in 30s" >> reports/evidence/collector.log
     sleep 30
   done ) &
