@@ -43,6 +43,7 @@ def test_the_runner_starts_it_as_its_own_lowest_priority_process_with_a_hand_swi
     assert "nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log" in sh
     start = sh[sh.index("# Evidence collector (2026-12-15, evidence-collector-v1)"):sh.index("# Fade Tape server")]
     assert "env -i PATH=" in start and "SGT_SECRET" not in start and "APCA" not in start      # no trading secret reaches it
+    assert "PYTHONUNBUFFERED=1 nice -n 19" in start       # its start and failure lines are written at once
     assert 'if [ "${1:-}" = "evidence" ]; then' in sh and "on|off|state|status" in sh
     sys.path.insert(0, str(ROOT / "scripts"))
     import evidence_collector as cli

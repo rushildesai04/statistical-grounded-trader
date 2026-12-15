@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 RULE = "evidence-collector-v1 2026-12-15"
 ROOT, DB = Path("reports/evidence"), Path("reports/ops/ops.db")
 OFF_NAME, CURSOR_NAME, STATUS_NAME = "OFF", "cursor.json", "status.json"
+LOOK_GAP_S = 5.0                                # a longer stretch without a look is written on every watch it crossed
 COLUMNS_EVERY = 60                              # polls between two reads of which columns the row has
 CUT_SHORT = "cut short: the collector restarted before the watch ended"
 POLL_S, WATCH_S, STATUS_EVERY_S = 1.0, 660.0, 30.0
@@ -51,7 +52,15 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "quote": ("entry_wait", "est_print_at", "est_entry", "est_entry_at", "entry_feed", "entry_look", "entry_evidence"),
 }
 # a row in one of these states has an OUTCOME: its status and reason now say how the trade ended (a stop, the timer).
-# The watch ends at the first look that finds one, and nothing of that look is written.
+# From the first look that finds one, the book's status and reason are never read again; every other source goes on
+# being read to the watch's ordinary end, so a source that lands late is recorded for a closed trade as for an open one.
+# What this does NOT hide (review 2026-12-15, round 2): a trade's end can still be INFERRED from what is missing in
+# two cases. (a) The first look at a row comes after its end: no book_decision line exists at all. (b) Entry and end
+# both fall between two looks: the last status on record is "pending" beside an entry print. Both need a stretch
+# without looks, and every such stretch is on the record by a rule that does not depend on any outcome: a watch seen
+# late is marked LATE at its start, and a gap over LOOK_GAP_S writes a ``look_gap`` line on every watch it crossed.
+# ``pack`` marks those watches "not usable"; an evaluation that drops them drops them for the collector's uptime,
+# not for how a trade went. Left open: an entry and an end inside one gap of under LOOK_GAP_S.
 OUTCOME_STATES = ("est_closed", "settled", "void")
 HASHED = ("news_head", "ctx_head")              # vendor text: length and digest only
 PARSED = ("feed", "entry_feed", "entry_look", "ctx_meta")     # JSON the listener wrote: kept as objects
@@ -114,6 +123,7 @@ class Collector:
         self.stopped_writing: tuple[str, str] | None = None      # ("day" | "total", words)
         self._status_at = 0.0
         self._last_error = ""
+        self._last_look: datetime | None = None     # the clock at the last poll that read the database
         self.day, self.today = "", {}
         self.total_bytes = sum(p.stat().st_size for p in self.root.glob("obs.*.jsonl"))
         # what the last two days' files already hold: an alert is written once, and a watch that a restart cut short
@@ -213,11 +223,15 @@ class Collector:
         when SQLite folds its write-ahead log back, and that timing is the listener's to keep)."""
         c = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=1.0, isolation_level=None)
         c.row_factory = sqlite3.Row
-        if self._cols is None or self.polls % COLUMNS_EVERY == 0:
-            have = {r[1] for r in c.execute("PRAGMA table_info(fade_trades)")}
-            want = [col for cols in GROUPS.values() for col in cols]
-            self._cols = tuple(col for col in want if col in have)
-            self.missing_cols = [col for col in want if col not in have]
+        try:
+            if self._cols is None or self.polls % COLUMNS_EVERY == 0:
+                have = {r[1] for r in c.execute("PRAGMA table_info(fade_trades)")}
+                want = [col for cols in GROUPS.values() for col in cols]
+                self._cols = tuple(col for col in want if col in have)
+                self.missing_cols = [col for col in want if col not in have]
+        except sqlite3.Error:
+            c.close()
+            raise
         return c
 
     # ---- one poll ----
@@ -236,6 +250,7 @@ class Collector:
                     self._status_at = 0.0            # a switch is said in the status at once
                     for ev in list(self.active):
                         self._close(now, ev, "the collector was switched off", actual=True)
+                    self._last_look = None
                     self._write(now, {"kind": "note", "note": "switched off: nothing is read until the OFF file is removed"})
             else:
                 c = self._open()
@@ -251,6 +266,7 @@ class Collector:
                     self._write(now, {"kind": "note", "note": "switched on again"})
                 self._new_alerts(c, now)
                 self._look(c, now)
+                self._last_look = now
         except sqlite3.Error as exc:
             self.poll_errors += 1
             self._last_error = type(exc).__name__
@@ -315,26 +331,31 @@ class Collector:
                     "seen_after_receipt_s": round(age, 2) if age is not None else None, "watch": watch})
                 if watch in (WATCHED, LATE):
                     self.active[ev] = {"row": int(r["fade_id"]), "received": received, "seen": {}, "sources": set(),
-                                       "first": True, "frozen": False, "until": received + timedelta(seconds=WATCH_S)}
+                                       "first": True, "frozen": False, "added": now,
+                                       "until": received + timedelta(seconds=WATCH_S)}
             self._move(r["rid"], now)
 
     def _look(self, c: sqlite3.Connection, now: datetime) -> None:
         if not self.active:
             return
-        ids = sorted({a["row"] for a in self.active.values() if not a["frozen"]})
-        rows = {}
-        if ids:
-            marks = ",".join("?" * len(ids))
-            rows = {r["id"]: r for r in c.execute(
-                f"SELECT id, {', '.join(self._cols)} FROM fade_trades WHERE id IN ({marks})", ids)}   # noqa: S608 - fixed names
+        gap = (now - self._last_look).total_seconds() if self._last_look is not None else None
+        if gap is not None and gap > LOOK_GAP_S:         # every watch the gap crossed, whatever became of its trade
+            for ev, a in self.active.items():
+                if a["added"] < now:
+                    self._write(now, {"kind": "look_gap", "event": ev, "seconds": round(gap, 1),
+                                      "after_receipt_s": round((now - a["received"]).total_seconds(), 2)})
+        ids = sorted({a["row"] for a in self.active.values()})
+        marks = ",".join("?" * len(ids))
+        rows = {r["id"]: r for r in c.execute(
+            f"SELECT id, {', '.join(self._cols)} FROM fade_trades WHERE id IN ({marks})", ids)}   # noqa: S608 - fixed names
         for ev, a in list(self.active.items()):
-            r = None if a["frozen"] else rows.get(a["row"])
+            r = rows.get(a["row"])
             if r is not None and r["status"] in OUTCOME_STATES:
-                # the row now says how the trade ended. Nothing of it is written and the row is not read again; the
-                # watch still closes at its ordinary end, so neither a line nor its time says that, or when, it closed
-                a["frozen"], r = True, None
+                a["frozen"] = True                   # from here on the book's status and reason are never read again
             if r is not None:
                 for source, cols in GROUPS.items():
+                    if a["frozen"] and source == "book_decision":
+                        continue
                     cur = {col: r[col] for col in cols if col in self._cols and r[col] is not None}
                     changed = sorted(col for col, v in cur.items() if a["seen"].get(col) != v)
                     if not changed:
@@ -416,19 +437,27 @@ def lines(root: Path = ROOT, day: str | None = None) -> list[dict]:
 
 def pack(record: list[dict], event: str, deadline: datetime) -> dict:
     """What the record shows was available for ``event`` at ``deadline``: per source, the newest observation first
-    seen at or before it. A source first seen later is listed apart and its values are NOT in the pack."""
+    seen at or before it. Everything else is one list, "not available at the deadline": whether a source turned up
+    later is itself information from after the deadline and is not given. ``usable``: False when the watch started
+    late or a gap in looking fell at or before the deadline (the record may be missing what a look would have seen);
+    both depend on the collector's uptime and never on what became of a trade."""
     head = next((x for x in record if x.get("kind") == "event" and x.get("event") == event), None)
-    obs = [x for x in record if x.get("kind") == "obs" and x.get("event") == event]
-    have, late = {}, set()
-    for x in obs:
+    have: dict[str, dict] = {}
+    gaps = []
+    for x in record:
+        if x.get("event") != event or x.get("kind") not in ("obs", "look_gap"):
+            continue
         t = _when(x["at"])
-        if t is not None and t <= deadline:
+        if t is None or t > deadline:
+            continue
+        if x["kind"] == "obs":
             have[x["source"]] = x
         else:
-            late.add(x["source"])
+            gaps.append(x["seconds"])
+    why = ([f"the watch is '{(head or {}).get('watch')}'"] if (head or {}).get("watch") != WATCHED else []) + \
+          ([f"{len(gaps)} gap(s) in looking before the deadline (longest {max(gaps)} s)"] if gaps else [])
     return {"event": head, "deadline": _iso(deadline), "available": have,
-            "first_seen_after_the_deadline": sorted(late - set(have)),
-            "missing": sorted(set(GROUPS) - set(have) - late)}
+            "not_available_at_the_deadline": sorted(set(GROUPS) - set(have)), "usable": not why, "not_usable_because": why}
 
 
 def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) -> dict:
@@ -455,7 +484,9 @@ def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) ->
     seen = sorted(float(x["seen_after_receipt_s"]) for x in events.values() if x.get("seen_after_receipt_s") is not None
                   and x.get("watch") == WATCHED)
     cut = {x.get("event") for x in record if x.get("kind") == "close" and x.get("why") == CUT_SHORT}
+    gapped = {x.get("event") for x in record if x.get("kind") == "look_gap"}
     return {"alerts": len(events), "watched": len(watched), "watches_cut_short": len(cut & set(watched)),
+            "watches_with_a_gap_in_looking": len(gapped & set(watched)),
             "by_watch": watch, "by_intake": reasons, "sources": by,
             "gaps": [x for x in record if x.get("kind") == "gap"],
             "alert_seen_after_receipt_s": {"median": seen[len(seen) // 2], "max": seen[-1]} if seen else None}
@@ -481,7 +512,9 @@ def report_line(root: Path = ROOT, now: datetime | None = None, hours: float = 2
     cut = sum(1 for x in rec if x.get("kind") == "close" and x.get("why") == CUT_SHORT)
     counts = (f"last {hours:.0f} h: {len(ev)} alerts, {sum(x.get('watch') in (WATCHED, LATE) for x in ev)} watched, "
               f"{sum(x.get('kind') == 'obs' for x in rec)} observations")
+    gapped = len({x.get("event") for x in rec if x.get("kind") == "look_gap"})
     bad = ([f"{missed} not collected"] if missed else []) + ([f"{cut} watches cut short by a restart"] if cut else []) + \
+          ([f"{gapped} watches with a gap in looking over {LOOK_GAP_S:.0f} s"] if gapped else []) + \
           ([f"{sum(x.get('watch') == FULL for x in ev)} not watched (at capacity)"] if any(x.get("watch") == FULL for x in ev) else []) + \
           ([f"writing stopped: {s['stopped_writing']}"] if s.get("stopped_writing") else []) + \
           ([f"{s['poll_errors']} failed reads since its start"] if s.get("poll_errors") else [])

@@ -34,7 +34,8 @@ class Clock:
 
 
 @pytest.fixture()
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    monkeypatch.setattr(ec, "LOOK_GAP_S", 10.0**9)        # these tests step the clock in jumps; the gap rule has its own
     db = OpsStore(tmp_path / "reports" / "ops" / "ops.db")
     ap.arm(db, T0)
     clock = Clock()
@@ -121,8 +122,8 @@ def test_a_pack_holds_only_what_had_been_seen_by_its_deadline_and_is_never_store
     step(c, clock, 45)
     early = ec.pack(record(root), "7:ABC:volume_spike", at(20))
     assert set(early["available"]) == {"book_decision", "feed", "beta"}
-    assert early["first_seen_after_the_deadline"] == ["news_gate"] and "news_gate" not in early["available"]
-    assert set(early["missing"]) == {"borrow", "context", "quote"}
+    assert early["not_available_at_the_deadline"] == ["borrow", "context", "news_gate", "quote"]   # one list: whether
+    assert "first_seen_after_the_deadline" not in early and early["usable"] is True      # one turned up later is not said
     late = ec.pack(record(root), "7:ABC:volume_spike", at(60))
     assert "news_gate" in late["available"] and late["available"]["news_gate"]["after_receipt_s"] == 45.0
     assert sorted(p.name for p in root.iterdir()) == ["cursor.json", "obs.2026-12-16.jsonl", "status.json"]   # no pack file
@@ -157,9 +158,10 @@ def test_no_outcome_is_ever_recorded(world):
         assert word not in text                           # a short stopped inside the watch: how it ended is not written
     assert kinds(root, "close") == [] and len(c.active) == 1          # no line, and no early close, marks the stop
     assert [x["values"]["status"] for x in kinds(root, "obs", source="book_decision")] == ["pending", "open"]
-    setcols(db, "ABC", beta=9.9)                          # the row is not read again once it holds an outcome
-    step(c, clock, 400)
-    assert kinds(root, "obs", source="beta") == []
+    setcols(db, "ABC", beta=9.9, status="settled", reason="settled by the replay")
+    step(c, clock, 400)                                   # a source that lands late is still recorded, as for an open trade
+    assert [x["values"]["beta"] for x in kinds(root, "obs", source="beta")] == [9.9]
+    assert len(kinds(root, "obs", source="book_decision")) == 2 and "settled" not in (root / "obs.2026-12-16.jsonl").read_text()
     step(c, clock, ec.WATCH_S + 1)
     close, = kinds(root, "close")                         # the ordinary close, at the ordinary time
     assert (close["why"], close["watched_s"]) == ("the watch window ended", ec.WATCH_S)
@@ -421,3 +423,70 @@ def test_columns_the_database_does_not_have_yet_are_named_and_picked_up_when_the
     for _ in range(ec.COLUMNS_EVERY):
         c.poll()
     assert "ctx_meta" in c._cols and "ctx_meta" not in c.missing_cols
+
+
+def test_a_source_that_lands_after_a_trade_closed_is_recorded_exactly_as_for_an_open_trade(world):
+    """Review round 2 (C): a frozen row used to drop the late context read, so a pack told a stopped trade from an open
+    one by what was missing."""
+    db, c, clock, root = world
+    alert(db, "STOP", 1)
+    alert(db, "OPEN", 2)
+    step(c, clock, 1)
+    for sym in ("STOP", "OPEN"):
+        setcols(db, sym, status="open", est_entry=10.0, est_entry_at=at(64).isoformat(), est_print_at=at(61).isoformat())
+    step(c, clock, 65)
+    setcols(db, "STOP", status="est_closed", reason="stop")
+    step(c, clock, 90)
+    for sym in ("STOP", "OPEN"):
+        setcols(db, sym, ctx_at=at(100).isoformat(), ctx_note="read: news", ctx_news_own=0)
+    step(c, clock, 101)
+    step(c, clock, ec.WATCH_S + 5)
+
+    def shape(ev):
+        return [(x["kind"], x.get("source"), x.get("after_receipt_s"), x.get("why"), x.get("watched_s"),
+                 tuple(x.get("sources_seen") or ())) for x in record(root) if x.get("event") == ev]
+    assert shape("1:STOP:volume_spike") == shape("2:OPEN:volume_spike")
+    a, b = (ec.pack(record(root), e, at(200)) for e in ("1:STOP:volume_spike", "2:OPEN:volume_spike"))
+    assert sorted(a["available"]) == sorted(b["available"]) and a["not_available_at_the_deadline"] == b["not_available_at_the_deadline"]
+
+
+def test_a_gap_in_looking_is_written_on_every_watch_it_crossed_whatever_became_of_the_trade(world, monkeypatch, tmp_path):
+    """Review round 2 (A, B): what a stretch without looks can hide is bounded by saying where the stretches were."""
+    db, c, clock, root = world
+    monkeypatch.setattr(ec, "LOOK_GAP_S", 5.0)
+    alert(db, "STOP", 1)
+    alert(db, "OPEN", 2)
+    step(c, clock, 1)
+    good, c.db_path = c.db_path, tmp_path / "missing.db"  # the database cannot be read for a minute and a half
+    for s in (2, 3, 60, 90):
+        step(c, clock, s)
+    setcols(db, "STOP", status="est_closed", reason="stop", est_entry=10.0)       # entered and stopped inside the gap
+    setcols(db, "OPEN", status="open", est_entry=10.0)
+    c.db_path = good
+    alert(db, "NEW", 3, received=94)
+    step(c, clock, 95)
+    gaps = kinds(root, "look_gap")
+    assert sorted(x["event"] for x in gaps) == ["1:STOP:volume_spike", "2:OPEN:volume_spike"]      # both, and not NEW
+    assert {x["seconds"] for x in gaps} == {94.0} and {x["after_receipt_s"] for x in gaps} == {95.0}
+    for ev in ("1:STOP:volume_spike", "2:OPEN:volume_spike"):
+        p = ec.pack(record(root), ev, at(120))
+        assert p["usable"] is False and "gap(s) in looking" in p["not_usable_because"][0]
+        assert ec.pack(record(root), ev, at(50))["usable"] is True                 # before the gap the record is whole
+    assert ec.pack(record(root), "3:NEW:volume_spike", at(120))["usable"] is True
+    assert ec.report(record(root))["watches_with_a_gap_in_looking"] == 2
+    step(c, clock, 96)                                    # looking again: no further gap line
+    assert len(kinds(root, "look_gap")) == 2
+    c.write_status()
+    assert "2 watches with a gap in looking over 5 s" in ec.report_line(root, clock.now)[0]
+
+
+def test_a_watch_that_started_late_is_marked_at_its_start_and_is_not_usable_for_an_evaluation(world):
+    db, c, clock, root = world
+    alert(db, "ABC", 7)
+    setcols(db, "ABC", status="est_closed", reason="stop", est_entry=10.0)        # over before the collector's first look
+    step(c, clock, 300)
+    ev, = kinds(root, "event")
+    assert ev["watch"] == ec.LATE and kinds(root, "obs", source="book_decision") == []
+    p = ec.pack(record(root), "7:ABC:volume_spike", at(400))
+    assert p["usable"] is False and "watched from a late start" in p["not_usable_because"][0]
+    assert "est_closed" not in (root / "obs.2026-12-16.jsonl").read_text()

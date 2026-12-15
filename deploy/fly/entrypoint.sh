@@ -245,7 +245,7 @@ fi
 mkdir -p reports/evidence
 ( while true; do
     env -i PATH="$PATH" PYTHONPATH="${PYTHONPATH:-}" HOME="${HOME:-/tmp}" LANG=C.UTF-8 TZ="${TZ:-America/New_York}" \
-      nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log 2>&1 || true
+      PYTHONUNBUFFERED=1 nice -n 19 python /app/scripts/evidence_collector.py run >> reports/evidence/collector.log 2>&1 || true
     echo "=== $(date '+%F %T %Z') evidence collector exited; restart in 30s" >> reports/evidence/collector.log
     sleep 30
   done ) &

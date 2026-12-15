@@ -497,10 +497,20 @@ own reason; an alert the book gave no row has an `event` line only. Headline tex
 digest are. Whether the news vendor's terms allow the text to be kept apart or sent on is unresolved (its agreement
 was not readable on 2026-12-15); filings are public (sec.gov: "may be copied or further distributed").
 
+**No outcome, and what that does not cover.** No exit or result column is read. Once a row says how a trade ended, the
+book's status and reason are never read again; every other source goes on being read to the watch's ordinary end,
+and the watch closes with its ordinary line at its ordinary time. A trade's end can still be INFERRED from what is
+missing in two cases, both needing a stretch without looks: the first look at a row came after its end (no status
+line exists at all), or entry and end both fell between two looks. Every such stretch is on the record by a rule
+that does not depend on an outcome: a watch seen late is marked so at its start, and a gap over 5 seconds writes a
+`look_gap` line on every watch it crossed. `pack` marks those watches not usable. Left open: an entry and an end
+inside one gap of under 5 seconds.
+
 **Never backfilled.** A value is stamped when the collector saw it, never earlier. An alert whose window passed
 while the collector was down, or that arrived while it was off, is recorded as not collected (or counted in a `gap`
 line) and nothing about it is gathered afterwards. "What was available by a deadline" is derived on request
-(`evidence_collector.py pack EVENT SECONDS`) and never stored.
+(`evidence_collector.py pack EVENT SECONDS`) and never stored. A pack lists what was available and, in ONE list,
+what was not: whether a source turned up later is information from after the deadline and is not given.
 
 **The context read's own record (`ctx-meta-v1`).** The listener's every-alert read now also stores `ctx_meta` on the
 alert's row: when it asked, which sources answered and in how many seconds, the news items' publication and update
