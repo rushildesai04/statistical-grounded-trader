@@ -454,8 +454,20 @@ only. It describes the book's cadence on the one-exchange feed, not the full tap
 ## Optional model analysis while off: what the nightly report watches (2026-12-15)
 
 Owner: "Report any unexpected request or counter increase through normal monitoring; no further dedicated audit is
-needed." While the switch is off the nightly line reads "analysis off (no requests)" only after a check
-(`sgt.ai.switch.off_watch`): the sum of the token counters against its value when the watch began, and request
-lines naming the model vendor's host in the listener's and the nightly job's logs since then. Either one is said in
-full every night until the switch is turned on (which ends the watch; turning it off again starts a new one). It
-cannot see the vendor's billing or a process that neither counts nor logs.
+needed." and "distinguish: verified zero requests within a stated observation window; a detected request or token
+increase; missing or incomplete monitoring evidence. Missing logs must not produce 'no requests'."
+
+While the switch is off the nightly line comes from `sgt.ai.switch.off_watch`, which gives one of four answers:
+
+| Answer | Words on the line | When |
+|---|---|---|
+| verified | "analysis off; no request and no counter change, <start> to <now> UTC (2 logs read in full, token counters; billing not visible)" | every log was there and was read from where the last check stopped; no line names the vendor's host; the counters' sum did not rise |
+| detected | "⚠️ analysis is OFF, yet <window>: N request lines to the model vendor in the logs and/or the token counter rose by N (unexpected)" | said every night, never re-based, until the switch is turned on |
+| incomplete | "⚠️ analysis off; request check incomplete for <window>: <which log, and why>. Not a confirmation of no requests ...; the watch starts again now" | a log is missing, unreadable, or shorter than at the last check |
+| started | "analysis off; request watch started <time> UTC, first window in the next report" | the first report after the analysis went off |
+
+The logs are the listener's (`reports/fast/listener.log`) and the nightly job's (`reports/insights/run.log`): the
+two processes that can ask. The watch keeps the byte offset it has read to in each, so a night reads only what was
+written since and a window has no gap however long it runs. Lines are counted, never kept or printed. It cannot
+see the vendor's billing or a process that neither counts tokens nor writes one of these logs. A report that cannot
+run the check at all says "request check could not be made (not a confirmation of no requests)".

@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -72,13 +71,14 @@ if __name__ == "__main__":
 
 
 # ---- while OFF: a watch the nightly report reads (owner 2026-12-15: "Report any unexpected request or counter
-# increase through normal monitoring; no further dedicated audit is needed.") ----
-WATCH_FLAG = "ai_off_watch"                     # JSON: the token counters' sum and the time the watch began
+# increase through normal monitoring"; "distinguish: verified zero requests within a stated observation window; a
+# detected request or token increase; missing or incomplete monitoring evidence. Missing logs must not produce 'no
+# requests'.") ----
+WATCH_FLAG = "ai_off_watch"                     # JSON: where the watch stands (see off_watch)
 WATCH_LOGS = (Path("reports/fast/listener.log"), Path("reports/insights/run.log"))   # every process that could ask
 VENDOR_HOST = b"api.openai.com"
-TAIL_BYTES = 4_000_000                          # of each log: a night's lines many times over
-_STAMP = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
-OFF_CLEAN = "analysis off (no requests)"
+CHUNK = 1 << 20
+SAID_VERIFIED, SAID_DETECTED, SAID_INCOMPLETE, SAID_STARTED = "verified", "detected", "incomplete", "started"
 
 
 def _tokens(db) -> int:
@@ -86,44 +86,95 @@ def _tokens(db) -> int:
         return sum(int(r[0] or 0) for r in c.execute("SELECT value FROM flags WHERE key LIKE 'ai_tokens:%'"))
 
 
-def _vendor_lines(logs, since: datetime) -> int:
-    """Request lines naming the model vendor's host, stamped after ``since``, in the tail of each log. The logs stamp
-    their lines in the process's local time, so ``since`` is compared in that time."""
-    mark, n = since.astimezone().strftime("%Y-%m-%d %H:%M:%S").encode(), 0
-    for p in logs:
-        try:
-            with open(p, "rb") as f:
-                f.seek(max(0, os.path.getsize(p) - TAIL_BYTES))
-                data = f.read()
-        except OSError:
-            continue                            # a log that is not there holds no request line
-        for raw in data.split(b"\n"):
-            m = _STAMP.match(raw)
-            if m and m.group(1) > mark and VENDOR_HOST in raw:
-                n += 1
-    return n
+def _size(p) -> int | None:
+    """The log's size, or None when it is not a readable file (missing evidence, never an empty log)."""
+    try:
+        return os.path.getsize(p) if os.path.isfile(p) else None
+    except OSError:
+        return None
 
 
-def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | None = None) -> str:
-    """The nightly report's words about the analysis while it is OFF. The first call after it went off notes the
-    token counters' sum and the time. Every later call compares: a higher sum, or a request line naming the vendor in
-    the listener's or the nightly job's log since then, is said in full, every night, until the switch is turned on
-    (which ends the watch). What it cannot see: the vendor's billing, and a process that neither counts nor logs."""
+def _vendor_lines(p, start: int, end: int) -> int:
+    """Lines naming the model vendor's host between two byte offsets of a log (read in chunks: bounded memory). Only
+    counted: no line is kept, returned or logged."""
+    n, tail = 0, b""
+    with open(p, "rb") as f:
+        f.seek(start)
+        left = end - start
+        while left > 0:
+            buf = f.read(min(CHUNK, left))
+            if not buf:
+                break
+            left -= len(buf)
+            lines = (tail + buf).split(b"\n")
+            tail = lines.pop()
+            n += sum(1 for line in lines if VENDOR_HOST in line)
+    return n + (1 if VENDOR_HOST in tail else 0)
+
+
+def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | None = None) -> tuple[str, str]:
+    """The nightly report's words about the analysis while it is OFF, as ``(kind, words)``. Three answers that are
+    never mixed, and a fourth for the night the watch begins:
+
+    - ``verified``: between the watch's start and now, every log was there and was read from where the last check
+      stopped, no line in them names the model vendor, and the token counters' sum did not rise. The window is said.
+    - ``detected``: a request line to the vendor, or a higher counter sum. Said in full every night, with the counts,
+      until the switch is turned on. Never re-based.
+    - ``incomplete``: a log is missing or unreadable, or is shorter than where the last check stopped (replaced or
+      cut). Nothing is concluded for that window: the words are never "no requests". The watch then starts again
+      from this moment, so the next night's window is stated from here.
+    - ``started``: the first check after the analysis went off; there is no window yet.
+
+    The watch keeps, per log, the byte offset it has read to, so each night reads only what was written since and the
+    window has no gap however long it runs. What it cannot see: the vendor's billing, and a process that neither
+    counts tokens nor writes one of these logs. Turning the analysis on ends the watch (``("", "")``)."""
     now = now or datetime.now(timezone.utc)
     if on(path):
         if db.flag(WATCH_FLAG):
             db.set_flag(WATCH_FLAG, "")
-        return ""
-    total = _tokens(db)
+        return "", ""
+    total, names = _tokens(db), [str(p) for p in logs]
+    sizes = {n: _size(n) for n in names}
+
+    def begin() -> None:
+        db.set_flag(WATCH_FLAG, json.dumps({"at": now.isoformat(), "sum": total, "seen": 0,
+                                            "logs": {n: z for n, z in sizes.items() if z is not None}}))
     try:
         was = json.loads(db.flag(WATCH_FLAG) or "")
-        since, base = datetime.fromisoformat(was["at"]), int(was["sum"])
+        since, base, seen, at = datetime.fromisoformat(was["at"]), int(was["sum"]), int(was["seen"]), dict(was["logs"])
     except (ValueError, KeyError, TypeError):
-        db.set_flag(WATCH_FLAG, json.dumps({"sum": total, "at": now.isoformat()}))
-        return OFF_CLEAN
-    seen = _vendor_lines(logs, since)
-    if total <= base and not seen:
-        return OFF_CLEAN
-    what = ([f"the token counter rose by {total - base:,}"] if total > base else []) + \
-           ([f"{seen} request line{'s' if seen != 1 else ''} to the model vendor in the logs"] if seen else [])
-    return f"⚠️ analysis is OFF, yet since {since:%Y-%m-%d %H:%M} UTC " + " and ".join(what) + ": unexpected, not explained"
+        missing = [Path(n).name for n, z in sizes.items() if z is None]
+        begin()
+        return (SAID_STARTED, f"analysis off; request watch started {now:%m-%d %H:%M} UTC, first window in the next report"
+                + (f" (not readable now: {', '.join(missing)})" if missing else ""))
+    window = f"{since:%m-%d %H:%M} to {now:%m-%d %H:%M} UTC"
+    gaps = []
+    for n in names:
+        z, name = sizes[n], Path(n).name
+        if z is None:
+            gaps.append(f"{name} missing or unreadable")
+        elif n not in at:
+            gaps.append(f"{name} was not readable when the watch began")
+        elif z < int(at[n]):
+            gaps.append(f"{name} is shorter than at the last check (replaced or cut)")
+        else:
+            try:
+                seen += _vendor_lines(n, int(at[n]), z)
+                at[n] = z
+            except OSError:
+                gaps.append(f"{name} could not be read")
+    rose = total - base
+    if seen or rose > 0:                        # a detection outranks a gap and is kept: said until the switch is turned on
+        db.set_flag(WATCH_FLAG, json.dumps({"at": since.isoformat(), "sum": base, "seen": seen,
+                                            "logs": {**at, **{n: z for n, z in sizes.items() if z is not None and n not in at}}}))
+        what = ([f"{seen} request line{'s' if seen != 1 else ''} to the model vendor in the logs"] if seen else []) + \
+               ([f"the token counter rose by {rose:,}"] if rose > 0 else [])
+        return (SAID_DETECTED, f"⚠️ analysis is OFF, yet {window}: " + " and ".join(what) + " (unexpected)"
+                + (f"; also not checked: {'; '.join(gaps)}" if gaps else ""))
+    if gaps:
+        begin()                                 # nothing is concluded for this window; the next one starts here
+        return (SAID_INCOMPLETE, f"⚠️ analysis off; request check incomplete for {window}: {'; '.join(gaps)}. Not a "
+                "confirmation of no requests (token counter unchanged); the watch starts again now")
+    db.set_flag(WATCH_FLAG, json.dumps({"at": since.isoformat(), "sum": base, "seen": 0, "logs": at}))
+    return (SAID_VERIFIED, f"analysis off; no request and no counter change, {window} ({len(names)} logs read in full, "
+            "token counters; billing not visible)")
