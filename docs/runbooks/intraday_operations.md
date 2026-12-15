@@ -471,3 +471,5 @@ two processes that can ask. The watch keeps the byte offset it has read to in ea
 written since and a window has no gap however long it runs. Lines are counted, never kept or printed. It cannot
 see the vendor's billing or a process that neither counts tokens nor writes one of these logs. A report that cannot
 run the check at all says "request check could not be made (not a confirmation of no requests)".
+Building the report only reads the watch; the nightly job stores its state once the report has been sent, so a
+report that is built twice, or not sent, moves nothing.
