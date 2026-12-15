@@ -189,7 +189,9 @@ def test_the_hand_command_keeps_the_start_and_anything_odd_at_the_path_is_off(db
 
 def test_the_nightly_line_and_the_page_say_off_in_one_fixed_phrase():
     digest = (ROOT / "src/sgt/ops/digest.py").read_text()
-    assert "ai = [ai_switch.off_watch(db)[1]]" in digest and "if ai_switch.on():" in digest
+    assert "_, said, state = ai_switch.off_check(db)" in digest and "if ai_switch.on():" in digest
+    assert "marks[ai_switch.WATCH_FLAG] = state" in digest
+    assert "db.set_flag(ai_switch.WATCH_FLAG, marks[ai_switch.WATCH_FLAG])" in (ROOT / "scripts/sms_control.py").read_text()
     assert "not a confirmation of no requests" in digest                 # a check that cannot be made is never "no requests"
     server = (ROOT / "src/sgt/ops/chartserver.py").read_text()
     assert '"ai": {"on": ai_switch.on()}' in server
@@ -336,3 +338,17 @@ def test_turning_the_analysis_on_ends_the_watch_and_off_again_starts_a_new_one(w
     assert switch.off_watch(d, NOW + timedelta(days=2), logs)[0] == switch.SAID_STARTED
     assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 64525
     assert switch.off_watch(d, NOW + timedelta(days=3), logs)[0] == switch.SAID_VERIFIED
+
+
+def test_building_the_report_moves_nothing_until_it_is_sent(watch):
+    """The report is built by a read (``off_check``); its caller stores the state after sending. A report built twice,
+    or built and never sent, must read the same and leave the watch where it was."""
+    d, logs = watch
+    first = switch.off_check(d, NOW, logs)
+    assert first[0] == switch.SAID_STARTED and d.flag(switch.WATCH_FLAG) is None
+    assert switch.off_check(d, NOW, logs) == first                      # built again: the same words, the same state
+    d.set_flag(switch.WATCH_FLAG, first[2])                              # the job, after the report was sent
+    _add(logs[0], VENDOR)
+    one = switch.off_check(d, NOW + timedelta(days=1), logs)
+    assert one[0] == switch.SAID_DETECTED and switch.off_check(d, NOW + timedelta(days=1), logs) == one
+    assert json.loads(d.flag(switch.WATCH_FLAG))["seen"] == 0            # not stored: nothing was sent

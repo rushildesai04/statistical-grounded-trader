@@ -972,7 +972,10 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     else:                                    # owner 2026-12-14: off by default; one fixed phrase, never a stale "ok"
         # owner 2026-12-15: an unexpected request or counter increase while off is said here (``switch.off_watch``)
         try:
-            ai = [ai_switch.off_watch(db)[1]]
+            _, said, state = ai_switch.off_check(db)      # a read: the watch moves when the report has been sent (marks)
+            if marks is not None and state is not None:
+                marks[ai_switch.WATCH_FLAG] = state
+            ai = [said]
         except Exception:  # noqa: BLE001 - said, never dropped: a watch that cannot be read is not "no requests"
             ai = ["⚠️ analysis off; request check could not be made (not a confirmation of no requests)"]
     try:

@@ -112,9 +112,11 @@ def _vendor_lines(p, start: int, end: int) -> int:
     return n + (1 if VENDOR_HOST in tail else 0)
 
 
-def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | None = None) -> tuple[str, str]:
-    """The nightly report's words about the analysis while it is OFF, as ``(kind, words)``. Three answers that are
-    never mixed, and a fourth for the night the watch begins:
+def off_check(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | None = None) -> tuple[str, str, str | None]:
+    """The nightly report's words about the analysis while it is OFF, as ``(kind, words, state)``. It READS only:
+    ``state`` is what the caller stores under WATCH_FLAG once the report has been sent (None: nothing to store), so a
+    report that is built and not sent, or built twice, moves nothing (``off_watch`` checks and stores in one step).
+    Three answers that are never mixed, and a fourth for the night the watch begins:
 
     - ``verified``: between the watch's start and now, every log was there and was read from where the last check
       stopped, no line in them names the model vendor, and the token counters' sum did not rise. The window is said.
@@ -130,23 +132,19 @@ def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | Non
     counts tokens nor writes one of these logs. Turning the analysis on ends the watch (``("", "")``)."""
     now = now or datetime.now(timezone.utc)
     if on(path):
-        if db.flag(WATCH_FLAG):
-            db.set_flag(WATCH_FLAG, "")
-        return "", ""
+        return "", "", ("" if db.flag(WATCH_FLAG) else None)
     total, names = _tokens(db), [str(p) for p in logs]
     sizes = {n: _size(n) for n in names}
 
-    def begin() -> None:
-        db.set_flag(WATCH_FLAG, json.dumps({"at": now.isoformat(), "sum": total, "seen": 0,
-                                            "logs": {n: z for n, z in sizes.items() if z is not None}}))
+    fresh = json.dumps({"at": now.isoformat(), "sum": total, "seen": 0,
+                        "logs": {n: z for n, z in sizes.items() if z is not None}})
     try:
         was = json.loads(db.flag(WATCH_FLAG) or "")
         since, base, seen, at = datetime.fromisoformat(was["at"]), int(was["sum"]), int(was["seen"]), dict(was["logs"])
     except (ValueError, KeyError, TypeError):
         missing = [Path(n).name for n, z in sizes.items() if z is None]
-        begin()
         return (SAID_STARTED, f"analysis off; request watch started {now:%m-%d %H:%M} UTC, first window in the next report"
-                + (f" (not readable now: {', '.join(missing)})" if missing else ""))
+                + (f" (not readable now: {', '.join(missing)})" if missing else ""), fresh)
     window = f"{since:%m-%d %H:%M} to {now:%m-%d %H:%M} UTC"
     gaps = []
     for n in names:
@@ -165,16 +163,22 @@ def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | Non
                 gaps.append(f"{name} could not be read")
     rose = total - base
     if seen or rose > 0:                        # a detection outranks a gap and is kept: said until the switch is turned on
-        db.set_flag(WATCH_FLAG, json.dumps({"at": since.isoformat(), "sum": base, "seen": seen,
-                                            "logs": {**at, **{n: z for n, z in sizes.items() if z is not None and n not in at}}}))
+        kept = json.dumps({"at": since.isoformat(), "sum": base, "seen": seen,
+                           "logs": {**at, **{n: z for n, z in sizes.items() if z is not None and n not in at}}})
         what = ([f"{seen} request line{'s' if seen != 1 else ''} to the model vendor in the logs"] if seen else []) + \
                ([f"the token counter rose by {rose:,}"] if rose > 0 else [])
         return (SAID_DETECTED, f"⚠️ analysis is OFF, yet {window}: " + " and ".join(what) + " (unexpected)"
-                + (f"; also not checked: {'; '.join(gaps)}" if gaps else ""))
-    if gaps:
-        begin()                                 # nothing is concluded for this window; the next one starts here
+                + (f"; also not checked: {'; '.join(gaps)}" if gaps else ""), kept)
+    if gaps:                                    # nothing is concluded for this window; the next one starts here
         return (SAID_INCOMPLETE, f"⚠️ analysis off; request check incomplete for {window}: {'; '.join(gaps)}. Not a "
-                "confirmation of no requests (token counter unchanged); the watch starts again now")
-    db.set_flag(WATCH_FLAG, json.dumps({"at": since.isoformat(), "sum": base, "seen": 0, "logs": at}))
+                "confirmation of no requests (token counter unchanged); the watch starts again now", fresh)
     return (SAID_VERIFIED, f"analysis off; no request and no counter change, {window} ({len(names)} logs read in full, "
-            "token counters; billing not visible)")
+            "token counters; billing not visible)", json.dumps({"at": since.isoformat(), "sum": base, "seen": 0, "logs": at}))
+
+
+def off_watch(db, now: datetime | None = None, logs=WATCH_LOGS, path: Path | None = None) -> tuple[str, str]:
+    """``off_check`` and the store of its state in one step, for a caller that has nothing to send first."""
+    kind, words, state = off_check(db, now, logs, path)
+    if state is not None:
+        db.set_flag(WATCH_FLAG, state)
+    return kind, words
