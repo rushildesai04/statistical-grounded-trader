@@ -189,7 +189,8 @@ def test_the_hand_command_keeps_the_start_and_anything_odd_at_the_path_is_off(db
 
 def test_the_nightly_line_and_the_page_say_off_in_one_fixed_phrase():
     digest = (ROOT / "src/sgt/ops/digest.py").read_text()
-    assert 'ai = ["analysis off (no requests)"]' in digest and "if ai_switch.on():" in digest
+    assert "ai = [ai_switch.off_watch(db)]" in digest and "if ai_switch.on():" in digest
+    assert switch.OFF_CLEAN == "analysis off (no requests)"
     server = (ROOT / "src/sgt/ops/chartserver.py").read_text()
     assert '"ai": {"on": ai_switch.on()}' in server
     page = (ROOT / "src/sgt/ops/templates/trade_charts.html").read_text()
@@ -217,3 +218,69 @@ def test_the_runner_has_one_hand_command_for_the_switch_and_it_runs_as_the_job_u
     assert at > drop and 'python -m sgt.ai.switch "${2:-state}"' in entry and "reports/ai/switch.log" in entry
     assert "analyst) run reports/insights/run.log python /app/scripts/trade_analyst.py ;;" in entry
     assert "PYTHONPATH=/app/src:/app/scripts" in (ROOT / "deploy/fly/Dockerfile").read_text()
+
+
+# ---- while OFF: the nightly report's watch (owner 2026-12-15: "Report any unexpected request or counter increase
+# through normal monitoring; no further dedicated audit is needed.") ----
+def _log(path: Path, *lines: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _stamp(t: datetime) -> str:
+    return t.astimezone().strftime("%Y-%m-%d %H:%M:%S") + ",000"      # as the listener's logger writes it: local time
+
+
+def test_while_off_the_nightly_line_stays_one_fixed_phrase_until_something_unexpected_is_seen(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
+    d = OpsStore(tmp_path / "ops.db")
+    d.set_flag("ai_tokens:2026-12-14", "59525")
+    logs = (_log(tmp_path / "listener.log", f"{_stamp(NOW - timedelta(hours=3))} INFO httpx HTTP Request: GET "
+                 'https://api.openai.com/v1/models "HTTP/1.1 200 OK"'), tmp_path / "missing.log")
+    assert switch.off_watch(d, NOW, logs) == switch.OFF_CLEAN            # the watch begins: the earlier line is before it
+    assert json.loads(d.flag(switch.WATCH_FLAG)) == {"sum": 59525, "at": NOW.isoformat()}
+    assert switch.off_watch(d, NOW + timedelta(days=1), logs) == switch.OFF_CLEAN
+    assert switch.off_watch(d, NOW + timedelta(days=9), logs) == switch.OFF_CLEAN      # quiet for as long as nothing moves
+
+
+def test_a_counter_that_rises_while_off_is_said_every_night_in_full(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
+    d = OpsStore(tmp_path / "ops.db")
+    d.set_flag("ai_tokens:2026-12-14", "59525")
+    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
+    d.set_flag("ai_tokens:2026-12-16", "1200")                           # a new day's counter appears while off
+    for night in (2, 3):
+        line = switch.off_watch(d, NOW + timedelta(days=night), ())
+        assert line.startswith("⚠️ analysis is OFF, yet since 2026-12-14 18:00 UTC the token counter rose by 1,200")
+        assert "unexpected" in line and "request line" not in line
+    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 59525         # never quietly re-based
+
+
+def test_a_request_line_to_the_vendor_while_off_is_said_even_when_no_counter_moved(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
+    d = OpsStore(tmp_path / "ops.db")
+    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
+    other = f"{_stamp(NOW + timedelta(hours=1))} INFO httpx HTTP Request: GET https://data.alpaca.markets/v2/x \"HTTP/1.1 200 OK\""
+    vendor = f"{_stamp(NOW + timedelta(hours=2))} INFO httpx HTTP Request: POST https://api.openai.com/v1/chat/completions \"HTTP/1.1 200 OK\""
+    logs = (_log(tmp_path / "fast" / "listener.log", other), _log(tmp_path / "insights" / "run.log", "=== job", "trade analyst: off"))
+    assert switch.off_watch(d, NOW + timedelta(days=1), logs) == switch.OFF_CLEAN     # other hosts are not the vendor
+    _log(logs[1], "=== job", vendor)
+    line = switch.off_watch(d, NOW + timedelta(days=1), logs)
+    assert "1 request line to the model vendor in the logs" in line and "token counter" not in line
+    _log(logs[0], other, vendor)
+    assert "2 request lines to the model vendor" in switch.off_watch(d, NOW + timedelta(days=1), logs)
+
+
+def test_turning_the_analysis_on_ends_the_watch_and_off_again_starts_a_new_one(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                       # the switch file is looked for under the working directory
+    d = OpsStore(tmp_path / "ops.db")
+    d.set_flag("ai_tokens:2026-12-14", "100")
+    assert switch.off_watch(d, NOW, ()) == switch.OFF_CLEAN
+    turn_on(NOW + timedelta(hours=1))
+    d.set_flag("ai_tokens:2026-12-15", "5000")                           # spent while ON: expected, never a warning
+    assert switch.off_watch(d, NOW + timedelta(days=1), ()) == "" and d.flag(switch.WATCH_FLAG) == ""
+    switch.turn("off")
+    assert switch.off_watch(d, NOW + timedelta(days=2), ()) == switch.OFF_CLEAN
+    assert json.loads(d.flag(switch.WATCH_FLAG))["sum"] == 5100
+    assert switch.off_watch(d, NOW + timedelta(days=3), ()) == switch.OFF_CLEAN

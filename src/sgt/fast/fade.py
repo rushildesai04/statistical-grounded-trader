@@ -502,11 +502,17 @@ def stop_look_every(open_shorts: int) -> float:
 # What did not change: which alerts are eligible, the registered minute, the price band, the borrow rule, the size.
 # Bounds: at most ENTRY_LOOKS_A_MINUTE last-print requests a minute for the entry looks of all waiting shorts together
 # (2 waiting: every 4 s), beside and never instead of the stop looks, which keep their own pace and run first.
-# An entry look makes the quote request only: a row whose borrow facts, news flags or beta are not on record yet is
-# left to the pass (those reads can wait on the network and must not stand in front of a stop look).
+# entry-look-v1 (2026-12-14) made the quote request only and left a row whose news flags or beta were not on record
+# to the pass. In production that made the FIRST check of every minute wait for the next pass: the pass reads news and
+# beta only once the minute has begun, so on the first five real rows (2026-12-15) the first check came 0.7 to 8.4 s
+# into the minute, not within 2 s. entry-look-v2 (2026-12-15): a look reads the two gates itself, through the pass's
+# own ``_enter``, ONCE per row (``_GATE_READS``); a gate that stays unknown after that one read is the pass's to read
+# again, exactly as before, so the looks add no repeated gate request. The reads are the ones the pass would have made
+# a few seconds later, after the stop looks of the same round: a stop look waits behind them no longer than it waited
+# behind the pass. A row whose borrow facts are not on record is still left to the pass (the look cannot stamp them).
 # What this does NOT give: a print the one-exchange feed does not have, the minute's official open, or anything about
 # whether a fade is a good trade. It shortens the wait between a print the feed has and the book's decision.
-ENTRY_LOOK_RULE = "entry-look-v1 2026-12-14"
+ENTRY_LOOK_RULE = "entry-look-v2 2026-12-15"
 ENTRY_LOOKS_A_MINUTE = 30
 ENTRY_LOOK_AHEAD = timedelta(seconds=SWEEP_EVERY)     # a minute that starts within one pass keeps the looks going
 LOOK_SLACK_S = 0.25                                   # a look this much early still counts as due (timer jitter)
@@ -514,6 +520,7 @@ WAITED_FOR_PRINT = "for a qualifying print: an earlier look of this minute found
 PRINT_WAS_THERE = "no: a qualifying print was on the feed at the first look of this minute"
 # pending short -> its entry looks so far in THIS process (a record, never a rule); bounded like _LOOKS
 _ENTRY_LOOKS: dict[int, dict] = {}
+_GATE_READS: dict[int, bool] = {}                     # pending short -> a look has made its one news / beta read
 _ROWS_TAKEN = 0                                       # alert rows written by this process (see rows_taken)
 
 
@@ -568,6 +575,7 @@ def _entry_look_cols(rid: int, seen: dict | None, start: datetime, now: datetime
     print was already there at its first look. Never in the way of a decision: a record that cannot be built is
     logged and left empty."""
     _ENTRY_LOOKS.pop(rid, None)
+    _GATE_READS.pop(rid, None)
     try:
         at = datetime.fromisoformat(print_at) if isinstance(print_at, str) and print_at else None
         at = at if at is not None and at.tzinfo is not None else None
@@ -592,7 +600,8 @@ def look_entries(db: OpsStore, send, quote: Quote, now: datetime | None = None, 
                  beta: BetaCheck | None = None, up_since: datetime | None = None,
                  pace: EntryPace | None = None) -> int:
     """Between two passes: the entry check of every short waiting inside its registered minute, and nothing else (no
-    approval request, no qualification of a NEWS alert, no borrow, news or beta read, no exit check). The same
+    approval request, no qualification of a NEWS alert, no borrow read, no exit check; the news and beta gates are
+    read by a look once per row, see ``_GATE_READS``). The same
     ``_enter`` the pass runs. Returns how many shorts are inside their registered minute or within ENTRY_LOOK_AHEAD
     of it (0: nothing to look at before the next pass). ``pace``: no request is made while the last entry look is
     younger than ``entry_look_every`` of that count."""
@@ -615,10 +624,12 @@ def look_entries(db: OpsStore, send, quote: Quote, now: datetime | None = None, 
             continue                                      # its minute has not begun: nothing to read yet
         if borrow is not None and r["ib_snap"] is None and r["alp_etb"] is None:
             continue                                      # borrow facts not on record yet: the pass stamps them
-        if NO_NEWS and news is not None and r["news_own"] is None:
-            continue                                      # news flags not on record yet: the pass reads them
-        if beta is not None and r["beta"] is None:
-            continue                                      # beta not on record yet: the pass reads it
+        if (NO_NEWS and news is not None and r["news_own"] is None) or (beta is not None and r["beta"] is None):
+            if r["id"] in _GATE_READS:
+                continue                                  # still unknown after a look's one read: the pass reads again
+            if len(_GATE_READS) >= _LOOKS_MAX:
+                _GATE_READS.pop(next(iter(_GATE_READS)))
+            _GATE_READS[r["id"]] = True                   # entry-look-v2: this look makes the read, through _enter
         looked = True
         try:
             _enter(db, send, quote, r, when, context, news, beta, need_borrow=borrow is not None, up_since=up_since,
