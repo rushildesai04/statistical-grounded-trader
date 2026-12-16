@@ -256,3 +256,46 @@ bars ending 16 minutes before the request, and official bars ending 5 minutes be
 with the result. If the first is refused, Part C is moot and is reported as such.
 
 Run once: `python scripts/fade_vol_delayed_agreement.py` (it refuses a second run while its output exists).
+
+## Part C result (run once, 2026-12-16 16:30 ET; `reports/fade_vol_exec/forward/delayed_agreement.json`): NOT A STAND-IN
+
+Registration commit `4338dad`, script `fa4c081`. Features only: the same 228 forward alerts (32 sessions), the 228
+official bar sets Part B saved (none missing), no vendor request, no result read.
+
+The 15-minute term, checked once on the runner at 16:30:21 ET with its own keys (two requests, diagnostic budget
+class): official bars asked through 16 minutes before the request were served (the last bar was the one that began
+16 minutes 21 seconds earlier); official bars asked through 5 minutes before it were refused ("subscription does not
+permit querying recent SIP data"). One observation after the close, not a measured delivery bound.
+
+| Registered sigma group (228 alerts) | alerts | delayed: same group | delayed: another group | delayed: unknown |
+|---|---|---|---|---|
+| under CALM | 36 | 33 | 3 (middle) | 0 |
+| CALM to under M | 66 | 30 | 35 (32 under CALM, 3 at or above M) | 1 |
+| M and above | 123 | 70 | 40 (29 middle, 11 under CALM) | 13 |
+| unknown | 3 | 3 | 0 | 0 |
+
+| Of the 225 alerts whose registered sigma is known | count | rule |
+|---|---|---|
+| delayed sigma known | 211 (93.8%) | at least 90%: met |
+| delayed sigma unknown | 14 | |
+| known on both and on the registered side of M | 168 of 211 (79.6%) | at least 90%: not met |
+| known on both, wrong side: registered M and above, delayed below M | 40 of 211 | |
+| known on both, wrong side: registered below M, delayed at or above M | 3 of 211 | |
+| known on both and in the same group | 133 of 211 | |
+
+Reading, by the rule fixed before the run: **not a stand-in**. The result is not near the threshold (79.6% against
+90%). Official bars 16 minutes old are there for most alerts, but they place the alert on the registered side of M
+in four cases of five, and the misses are almost all one way: of the 123 alerts the registered sigma puts at M and
+above, the delayed sigma finds 70, puts 40 below M and cannot read 13. The movement that makes an alert jumpy is
+often inside the last 16 minutes, which the delayed bars do not hold.
+
+What follows. The no-cost route is closed. Neither input the runner can have at the decision today gives the
+registered group: the free one-exchange feed is silent or wrong for about half the alerts (Part B) and errs upward;
+the delayed official bars miss 53 of the 123 jumpy alerts (Part C) and err downward. Applying the registered vol-up
+weight at the decision needs the official tape in real time, an entitlement that is the owner's spending decision.
+Nothing changes in the shadow or in the forward decision at 300 alerts: it keeps scoring the registered weight on
+official bars.
+
+What it does not show: any result by group (none was read); whether a weight built on the delayed sigma would carry
+any effect (a different rule; not tested, and not proposed); anything about borrow. The direction of the misses is
+a description of this sample, not a reason to build a rule on it.
