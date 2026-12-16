@@ -203,6 +203,11 @@ if [ "${1:-}" = "job" ]; then
                run reports/lock10_shadow/run.log python /app/scripts/lock10_shadow.py record ;;
     analyst) run reports/insights/run.log python /app/scripts/trade_analyst.py ;;
     fadevol) run reports/fade_calmskip/run.log python /app/scripts/fade_volsize_study.py shadow ;;
+    # 2026-12-16 (owner: clarification_forward_borrow_split_2026-11-25 accepted with extension E1): the forward record
+    # by exclusion flag, read ONCE at amendment F1's decision point. One line in its log every night until then; no
+    # label, count or average is computed before the read is due. Read-only on the ops database; writes its own folder.
+    forwardsplit) mkdir -p reports/forward_split
+               run reports/forward_split/run.log python /app/scripts/forward_split.py ;;
     megacapoverlay) run reports/megacap_overlay/run.log python /app/scripts/megacap_overlay.py shadow ;;
     learning)  run reports/learning/run.log python /app/scripts/learning_report.py ;;
     # Live pilot (2026-11-05): real 60/40 + turn-of-month at Schwab; a no-op unless SGT_PILOT_SCHWAB=1.

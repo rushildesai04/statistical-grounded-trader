@@ -2590,3 +2590,22 @@ close on 12-03 as on every session that week.
   kind of pass was already the slowest without the recorder (0.3 to 0.4 s on 11-24 and 11-25). Not established: why
   the 2026-11-30 passes were 0.1 to 0.3 s longer (the recorder's writer thread, or ordinary variation in exit
   handling); three exits on each side at 0.1 s resolution cannot tell. No threshold was changed.
+
+- **Forward record by exclusion flag: defined, accepted, built; read ONCE at the 300 decision (2026-12-16).** The
+  owner accepted `docs/findings/clarification_forward_borrow_split_2026-11-25.md` with the volatility-group column
+  ("Yes, accept option A."). At amendment F1's decision point (the first finished month with 300 forward trades) the
+  runner job `forwardsplit` reports the record by stock-loan label from the stored IBKR lists (shares listed, zero
+  listed, not on the list, unknown: four rows, never merged) and by the price test at the record's own entry time,
+  with the registered volatility group beside each row. Until then it computes nothing: no label, no count, no
+  average. It has no verdict; it says one thing about F1 (does a KEEP sit in alerts with shares listed) and one about
+  the volatility challengers (does a lead sit in alerts a real account could have sold). The acceptance approves no
+  sizing change. What the build had to fix beyond the accepted text is in that document's section 3c (N1 to N6).
+- **Sizing by pre-alert volatility, on shorts a real account could sell: the question the 300 read now answers.**
+  A registered training-only diagnostic (`docs/findings/prereg_fade_vol_executable_2026-12-16.md`, run once,
+  adopts nothing) found the registered `vol up` advantage on both sides of the price test: not under it +1.16 points
+  per dollar on 864 alerts (95% interval +0.58 to +1.75), under it +1.44 on 467 (+0.72 to +2.15). Against it: the
+  two calmer groups lost in training on the unflagged side (-0.71% on 203 and -0.56% on 281 alerts) and the
+  advantage is carried by the most volatile group (+4.85% on 363), which is also where stops are most frequent
+  (28%). Stock-loan availability could not be tested on training data. The recommendation on record
+  (`docs/findings/day_audit_2026-12-15.md` section 6) is the registered weight scaled so no position exceeds
+  today's size, decided at the 300 forward read on the criteria written there, never before.

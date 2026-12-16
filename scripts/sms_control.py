@@ -621,6 +621,10 @@ def cmd_digest(db: OpsStore) -> int:
                                   digest.challenger_research(Path("reports/fade_tod")),
                                   digest.challenger_research(Path("reports/learning")),
                                   digest.challenger_research(Path("reports/lock10_shadow")),
+                                  # 2026-12-16: the forward record by exclusion flag. No file, so no line, until
+                                  # its one read at amendment F1's decision point (scripts/forward_split.py); then
+                                  # shown for a few days and no more (the line never changes).
+                                  digest.one_read_research(Path("reports/forward_split"), now.date()),
                                   options_line(now.date()), coverage_line(db, now.date()),
                                   trial_line(now.date())])
     # 2026-12-08 (owner: "the current texts are overwhelming"): the full report above goes to the site's report page,
