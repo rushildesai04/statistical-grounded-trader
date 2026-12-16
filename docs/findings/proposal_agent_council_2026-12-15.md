@@ -278,6 +278,83 @@ replay of the training period through such a model is free of this leak, though 
 rebuilt point in time, and the result is still a development result on a small old model). It is offered as an
 optional, free, functional step, not as evidence for the decision.
 
+### 6.6 Incomplete evidence: the rule, fixed before any data, the same for every arm
+
+Owner, 2026-12-15: "define the rule prospectively and apply it consistently across all comparison arms. Preserve
+every affected event and its reason. Do not assume an exclusion is unbiased merely because it is called 'uptime':
+check whether recording gaps depend on trade activity or closure."
+
+**No event is excluded from the primary comparison.** Every event of the population is in the denominator of every
+arm. The decision is made from the payload the study runner assembled and sent at decision time (section 6.7),
+whatever it held; an arm that cannot decide inside its deadline scores zero on that event. The existing rule's arm
+never depended on the evidence record at all. So a gap in recording can lower an agent arm's information, which is
+part of what is being measured, and cannot remove an event.
+
+**"Evidence-incomplete" is a label, not an exclusion.** An event carries it, with its reason kept, when any of these
+is true at the decision deadline: the collector's watch of it is not `watched` (late start, not collected, at
+capacity, cut short by a restart); a `look_gap` line falls at or before the deadline; or the payload builder could
+not read a source it asked for. The label is computed from the record and the payload log alone, never from a
+price or a result, and is the same for every arm because it belongs to the event.
+
+**Whether the label depends on trade activity is a question to measure, not to assume.** There is a plain mechanism
+by which it could: the collector runs at the lowest priority on a shared, throttled CPU, and the listener is busiest
+exactly when a short is entered or closed (writes, texts, look rounds). So a gap may be more likely around trades,
+and dropping gapped events could drop traded ones. The check, reported with the result and before it is read: the
+share of events labelled incomplete among (a) events the book entered against events it refused, (b) events whose
+short closed inside the 11-minute watch against the rest (counted from the trading database by a separate read;
+the record itself never holds it), (c) minutes with one, two and three or more alerts being watched. If the label
+is associated with any of them (a difference of 10 points or more, or an interval excluding zero), the sensitivity
+analysis below is reported as biased in that direction and is not used to support any claim.
+
+**One sensitivity analysis, secondary.** The primary comparison repeated on events without the label. It can only
+weaken a conclusion: a pass on the primary that fails here is reported as "depends on incomplete-evidence events".
+
+**As of 2026-12-15 no genuine alert has been captured**, so nothing above has been measured. The first
+regular-hours read is after the open on 2026-12-16.
+
+### 6.7 What the model actually receives at decision time
+
+Owner, 2026-12-15: "timestamps, identifiers, and digests support provenance, but cannot replace headline content
+for a news-reading agent. Specify what permitted content the model will actually receive at decision time. Later
+retrieval must not be represented as an original snapshot."
+
+**The evidence record is provenance, not content.** The collector keeps when each observation first appeared, with
+ids and digests. It is not what an agent reads. The study runner builds its own payload per event at decision time
+and stores, append-only, the exact bytes it sent, their hash, the time of each fetch and the time of sending. That
+stored payload is the only "snapshot". Anything fetched afterwards (to inspect a case, to rebuild a pack) is
+labelled "retrieved later at <time>" and is never scored, never mixed into a snapshot and never shown as one.
+
+**What may be sent, by source** (the vendor agreement was read on 2026-12-15: "Alpaca Master Market Data Services
+User Agreement", last updated 2026-10-19, pages 1 to 9; quotations in `.claude/work/real/vendor_terms_2026-12-15.md`
+are reproduced here):
+
+| Content | Sent to the model | Basis |
+|---|---|---|
+| SEC filings: form type, acceptance time, accession number, and the filing's own text fetched from EDGAR at decision time | yes | sec.gov: "Information presented on sec.gov is considered public information and may be copied or further distributed" |
+| The alert as we observed it: stock, kind, the time it was posted and the time we received it | yes | our own observation of a message; no vendor data |
+| Our own tested statistics for the alert's kind and time of day; the book's rule outcome so far (eligible, refused and why) | yes | "Customer Output ... that do not contain Market Data and cannot be used to identify, recalculate, reverse engineer or substitute for Market Data" may be used "for any lawful purpose" (6(c)) |
+| The vendor's news headlines and article text | **no, not without the vendor's express written permission** | the agreement defines news content as third-party data inside "Market Data"; 9(i) forbids making Market Data available "to any AI Tool that may retain, train on or use Market Data for its own purposes" and using it "to train, fine-tune, evaluate or distill any AI Tool, unless the applicable Product T&Cs or Order Form expressly permit it"; 9(a) forbids redistribution to any third party |
+| The vendor's quotes, prints, sizes, candles, or figures that restate them (a price, a spread, a percent move) | **no, same condition** | same sections; "Redistribute" covers data "in any derived, delayed or reformatted form" |
+| The borrow list's share counts and fees; crowd-mention counts | not until each source's terms are read | not read |
+
+Three consequences, stated plainly:
+
+1. **As permitted today, the agent is a filings-and-context reader, not a news reader.** Its text is the filing
+   behind the alert (an offering, a shelf, an 8-K) when one exists. In the development period of the registered
+   filings test (2025-01 to 2026-06, `prereg_fade_filings_2026-11-05`; both of its gates failed) an offering-type
+   filing in the 30 days before the alert was on record for 511 fades against 1,481 without one, and an 8-K or 6-K
+   since the previous close for 401 (`fade_texts.FILING_HIST`). So on most events the permitted text is empty and
+   the agent can only say so. That is a smaller, cheaper and weaker test than the one section 1.6 argued for, and section 1.6's
+   evidence (headline classification) does not transfer to it.
+2. **The news-reading test needs one of two things first**: the vendor's written permission for this use, or a news
+   source whose terms allow it. Which agreement governs the account's data (this one, or the brokerage agreements
+   named in its section 2(b)) is the owner's account fact and is not asserted here.
+3. **A model on our own machine does not remove the question**: 9(i) names "evaluate ... any AI Tool" without
+   regard to where the tool runs. It does remove the redistribution part.
+
+Not read: the agreement after page 9, any product terms for the news feed, the brokerage agreements, the news
+provider's own agreement. This is a reading of quoted clauses, not legal advice; the vendor's written answer settles it.
+
 ## 7. What exists now, and the smallest sequence toward a decision
 
 Built and merged with this note, isolated: `src/sgt/council/` (schema, evidence, provider, budget, council,
