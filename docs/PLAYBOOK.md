@@ -1622,6 +1622,44 @@ Loss review of the whole day, winners and refused alerts included; full record
 - **Counts.** Registered short review 23 of 50 (YAAS and EPSM counted; ESYN and CNEY carry the price-test flag and
   are not); early look at 25 not due; no average read.
 
+### 2026-12-15 (Tue): two shorts audited (EJH gain under the price test, KYNB loss); the winner was again a short a real account could not have sold as booked
+
+Loss review of the whole day, the winner and the refused alerts included; full record
+`docs/findings/day_audit_2026-12-15.md`. Paper, 1.25% each. Running: v166 = `48e8a82`.
+
+- **Facts.** 82 channel alerts: 22 not a tested kind, 18 outside the hours, 20 duplicates, 22 in-hours rows on 12
+  stocks (2 shorted, 9 news, 4 repeats, 3 price, 1 no shares listed, 3 no print within 5 minutes). Settled replay
+  by the tested rule, net: EJH +44.0%, KYNB -21.75%. Execution model at real quotes: EJH +44.6% (UNRESOLVED: under
+  the price test, so not sellable at the bid the records use), KYNB -20.6% (MODELED; the 24th member of the
+  registered short review). No failed text and no failed job on record.
+- **EJH.** A `resumed` alert, no news, price about $1.60, 65,000 shares listed at a 75.8% annual fee. The stock
+  halved inside the hour through two halts. The rule was followed and the direction was right on every record. The
+  economic merit for a real account is not established: the price test applied (the stock had traded more than 10%
+  under its prior close the day before), and what such a short earns at the only price it may be sold at is the
+  sealed limit-order study's question. The live exit estimate used a print 12.7 minutes old and overstated the
+  result by about 2.5 points; the settled record corrects that every night.
+- **KYNB.** A `volume_increasing` alert at 10:06, no news, price about $2.30, 200,000 shares listed at 0.68%: a short
+  a real account could have sold. The fade developed for one minute (+5.6%), drifted back to the entry, and was
+  stopped by a two-minute spike on the day's heaviest volume (10:16 candle high 2.760 against a settled level of
+  2.7598). Fifteen minutes later the stock was 7% above the entry: not a stop at the top of a move that then
+  collapsed. A stop is a trigger, not a limit; live, settled and modeled levels differed (2.676, 2.7598, 2.628)
+  because their entry references differed.
+- **Classification.** KYNB: a stop during a squeeze inside the tested population, the rule followed at every step.
+  The class is known (section 3, items 4 and 8) and every exit that reacts to it has been tested and rejected
+  (re-short after the stop: `prereg_post_stop_reentry_2026-12-07`; cover on the re-alert: section 3, item 5). No
+  rule is drawn from this loss. Uncertain, and left so: whether a wider stop or the modeled lower entry would have
+  changed it; one trade cannot say.
+- **Refused and missed.** The would-have results of the refused in-hours alerts ran from -22.1% to +17.7% with no
+  side favoured; PPCB (no shares listed) would have been stopped at -21.2%. Three alerts had no trade print within
+  5 minutes on the one-exchange feed (CGTL, SVRE, NWGL); NWGL's would-have was +0.2%.
+- **The recurring observation.** On each day audited this way (11-16, 11-23, 12-14, 12-15) the shorts with no
+  exclusion flag lost and the day's winner, where there was one, carried a flag. These are observations from
+  different populations and are not added together; a flagged short can lose as badly (ESYN, 12-14). The backtest
+  does not show the same thing (`prereg_fade_price_test_2026-11-21`: flagged +1.37%, unflagged +1.76% on 1,331
+  training fades). Whether the forward record's result sits in shorts a real account could sell is now answered
+  once, at the 300 decision (section 7: the accepted forward split).
+- **Counts.** Registered short review 24 of 25 for the early look, 24 of 50 for the review; no average read.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
