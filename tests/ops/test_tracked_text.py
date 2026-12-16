@@ -193,6 +193,19 @@ def test_an_unreadable_carrier_list_is_never_read_as_delivered_and_never_trigger
     assert tt.step(db, c, at(110)) == [] and phase(db) == "sent"     # malformed rows and the owner's own texts are not ours
 
 
+def test_two_open_texts_that_begin_alike_are_each_judged_by_their_own_row(db):
+    c = Carrier()
+    a = "SGT short review, corrected (an earlier trade was priced later): the first 25 averaged -1.4%. Details: {report}"
+    b = "SGT short review, corrected (an earlier trade was priced later): the first 25 averaged -6.0%. Details: {report}"
+    tt.queue(db, "a", a, T0)
+    tt.queue(db, "b", b, T0)
+    assert tt.step(db, c, at(1)) == [("a", "sent"), ("b", "sent")]
+    c.listed(1, "undelivered", body=tt.fill(b), code=30007)          # only the second one failed
+    assert tt.step(db, c, at(3.1)) == [("b", "retry")] and tt.load(db, "a")["phase"] == "sent"
+    c.rows.insert(0, {**c.rows[0], "status": "delivered", "body": "Sent from a trial account - " + tt.fill(a)})
+    assert tt.step(db, c, at(5.2)) == [("a", "delivered")]           # a prefix the gateway adds does not hide it
+
+
 def test_only_one_message_and_a_bounded_number_of_open_texts(db, monkeypatch):
     with pytest.raises(ValueError):
         tt.queue(db, "long", "x" * 1600, T0)

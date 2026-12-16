@@ -310,3 +310,33 @@ def test_the_every_minute_job_sends_a_queued_text_once_and_the_ledger_job_is_cha
     body = src.split("def cmd_digest")[1].split("\ndef ")[0]
     assert body.index("cmd_followups(db)") < body.index("digest.build(") < body.index("sms.send(part)") < \
         body.index("followups.commit(")                              # caught up before the report; stored after the send
+
+
+def test_a_review_text_the_carrier_did_not_deliver_is_a_warning_in_the_nightly_text_never_done(tmp_path, monkeypatch):
+    from sgt.ops import early_review as er
+    from sgt.ops import report_page
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report_page, "PAGE", tmp_path / "reports/charts/report.html")
+    monkeypatch.setattr(report_page, "STATE", tmp_path / "reports/charts/report.json")
+    db, led = OpsStore(tmp_path / "ops.db"), tmp_path / "ledger.jsonl"
+    led.write_text("".join(json.dumps({"book": "short", "id": 900 + i, "session": "2026-12-01", "label": "MODELED",
+                                       "model": {"status": "ok", "net": -0.063}}) + "\n" for i in range(25)))
+    er.run(db, NIGHT, led, tmp_path / "out.json")
+    st = tt.load(db, er.KEY)
+    for phase, word in ((tt.FAILED, "NOT delivered"), (tt.NO_RECEIPT, "no delivery receipt")):
+        tt._save(db, {**st, "attempts": 3, "note": "carrier verdict undelivered (error 30007)"}, phase=phase)
+        marks: dict = {}
+        out = fu.lines(db, NIGHT + timedelta(days=1), marks, (None, ""))
+        assert word in out[-1] and marks[fu.MARK][fu.REVIEW]["state"] == fu.FAULT
+        assert fu.brief({fu.REVIEW: marks[fu.MARK][fu.REVIEW]}) == \
+            "⚠️ automatic check fault: first-25 short review (its text or its check) (report page)."
+        fu.commit(db, marks[fu.MARK], NIGHT + timedelta(days=1))
+        assert fu.lines(db, NIGHT + timedelta(days=2), {}, (None, ""))[-1] == out[-1]      # it stays in the report
+    assert not any(k.startswith("followup_fault") for k in tt.open_keys(db))               # no text about a lost text
+    tt._save(db, {**st, "attempts": 1}, phase=tt.DELIVERED)
+    marks = {}
+    assert "text delivered (carrier receipt; 1 attempt)" in fu.lines(db, NIGHT + timedelta(days=3), marks, (None, ""))[-1]
+    assert fu.brief({fu.REVIEW: marks[fu.MARK][fu.REVIEW]}) == "✅ automatic check done: first-25 short review (report page)."
+    fu.commit(db, marks[fu.MARK], NIGHT + timedelta(days=3))
+    assert not any("first-25" in ln for ln in fu.lines(db, NIGHT + timedelta(days=4), {}, (None, "")))

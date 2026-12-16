@@ -18,7 +18,8 @@ queued here has its state in the ``flags`` table, one key per text, so that
 
 What is kept: the text with the site's link as a mark (``LINK_MARK``; the secret link is put in at the send and is
 never stored), the attempts, the times, the carrier's last status word and error number. No phone number and no
-message id is read or kept: a text is found in the list by its first words and the time of its attempt.
+message id is read or kept: a text is found in the list by its own words (all of them up to the link) and the time
+of its attempt.
 The carrier's list is external data: only whole, well-typed rows are used (``delivery._outbound``).
 """
 from __future__ import annotations
@@ -46,7 +47,6 @@ SLOW_RECHECK = timedelta(minutes=30)     # ... once the text is delivery.SETTLE 
 LOST_AFTER = timedelta(minutes=10)       # an attempt the carrier's list does not hold this long after it began: not sent
 GIVE_UP = timedelta(hours=24)            # no verdict for this long: closed as "no receipt", never sent again
 SLACK = timedelta(seconds=5)             # the list's times are whole seconds
-MATCH = 60                               # first characters of the text that find it in the carrier's list
 TEXT_MAX = 1500
 KEYS_MAX = 50                            # open keys at most (bounded work in the every-minute job)
 QUEUED, SENDING, SENT, RETRY = "queued", "sending", "sent", "retry"
@@ -162,10 +162,11 @@ def _again(db: OpsStore, st: dict, now: datetime, why: str) -> str:
 
 
 def _found(rows: object, text: str, since: datetime) -> dict | None:
-    """The newest outbound row since ``since`` whose body starts like ``text`` (the row of this attempt)."""
+    """The newest outbound row since ``since`` whose body holds ``text``'s words up to the link mark (the row of
+    this attempt). Review 2026-12-15: the first 60 characters used to decide, which two correction texts share."""
     if not isinstance(rows, list):
         return None
-    head = text[:MATCH]
+    head = text.split(LINK_MARK)[0].strip()
     hits = [(at, m) for at, m in delivery.outbound(rows, since) if head in str(m.get("body") or "")]
     return max(hits, key=lambda h: h[0])[1] if hits else None
 
@@ -197,7 +198,7 @@ def _advance(db: OpsStore, sms, key: str, now: datetime, fill: Callable[[str], s
         return _save(db, st, phase=SENT, sent_at=iso(now), next_at=iso(now + RECHECK))
     began = _t(st.get("sending_at")) or now
     rows = sms.statuses(began - SLACK)
-    m = _found(rows, fill(st["text"]), began - SLACK)
+    m = _found(rows, st["text"], began - SLACK)
     moved = False
     if st["phase"] == SENDING:                       # a send whose outcome was never recorded
         if m is None:

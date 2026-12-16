@@ -253,7 +253,8 @@ def _run(db: OpsStore, st: dict, now: datetime, path: Path, out: Path) -> str:
 
 
 def line(db: OpsStore) -> tuple[str, bool]:
-    """(one line for the nightly report, whether this item is finished: read and its text closed)."""
+    """(one line for the nightly report, whether this item is finished: read and its text DELIVERED). A text closed
+    without a receipt, or not delivered, never finishes it: the line stays in the report with what the carrier said."""
     st = _load(db)
     read, fault = st.get("read"), st.get("failure")
     en, under = exec_book.EARLY[BOOK]
@@ -279,4 +280,4 @@ def line(db: OpsStore) -> tuple[str, bool]:
                    + tracked_text.said(tracked_text.load(db, f"{CHANGE_KEY}_{int(st.get('corrections') or 1)}"))
                    if ch.get("flipped") else
                    " (same conclusion, no second text)"))
-    return out, bool(sent and sent.get("phase") in tracked_text.CLOSED)
+    return out, bool(sent and sent.get("phase") == tracked_text.DELIVERED)

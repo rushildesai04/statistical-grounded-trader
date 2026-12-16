@@ -178,7 +178,9 @@ def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None,
         log.exception("early review line could not be read")
         said, done = "⚠️ first-25 short review: its state could not be read tonight (fault logged)", False
     if not was.get("reported"):
-        new[REVIEW] = {"state": COMPLETE if done else WAITING, "said": said[:SAID_MAX], "at": iso(now)}
+        # a result whose text the carrier did not deliver (or never confirmed) is a warning, not a completion
+        lost = not done and any(w in said for w in ("NOT delivered", "no delivery receipt", "could not be completed"))
+        new[REVIEW] = {"state": COMPLETE if done else FAULT if lost else WAITING, "said": said[:SAID_MAX], "at": iso(now)}
         out.append(f"• {said}")
     elif was.get("said") != said[:SAID_MAX]:             # reported as done, and its words changed since (a correction)
         new[REVIEW] = {"state": UPDATE, "said": said[:SAID_MAX], "at": iso(now)}
@@ -192,7 +194,7 @@ def brief(new: dict | None) -> str | None:
     """One sentence for the short nightly text: what completed or faulted tonight. None when nothing did."""
     new = new or {}
     done = [NAMES.get(k, "first-25 short review") for k, v in new.items() if v.get("state") == COMPLETE]
-    bad = [NAMES[k] for k, v in new.items() if v.get("state") == FAULT and k in NAMES]
+    bad = [NAMES.get(k, "first-25 short review (its text or its check)") for k, v in new.items() if v.get("state") == FAULT]
     said = ([f"⚠️ automatic check fault: {'; '.join(bad)}"] if bad else []) + \
            ([f"✅ automatic check{'s' if len(done) > 1 else ''} done: {'; '.join(done)}"] if done else [])
     return ". ".join(said) + " (report page)." if said else None

@@ -185,6 +185,11 @@ def test_the_nightly_report_carries_the_block_and_hands_back_the_mark(db):
 
     # 2026-12-15: the analysis-off watch hands its state back the same way (stored by the job once the report is sent)
     assert marks.pop(ai_switch.WATCH_FLAG, None) is not None and db.flag(ai_switch.WATCH_FLAG) is None
+    from sgt.ops import followups
+
+    # 2026-12-15: so do the automatic checks (what tonight's report said of each; stored once it is sent)
+    assert set(marks.pop(followups.MARK)) == {"evidence", "entry_look", "ai_window", followups.REVIEW}
+    assert db.flag(followups.FLAG) is None
     assert marks == {rv.WATERMARK: "2026-11-25T01:40:01.567579+00:00"}
     assert db.flag(f"{rv.WATERMARK}:2026-11-24") is None             # building is a read: only the job writes the mark
     assert "GLXG +4.7% → -21.2%" in summary.build(db, DAY)
