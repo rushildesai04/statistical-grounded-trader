@@ -76,3 +76,34 @@ Fewer than 30 trades in the bucket g >= 5: its row is reported as counts only (a
 No held-out or forward outcome. No cut by alert type, price, time of day or volatility. No other exit rule, stop or
 hold length. No quotes (there is no quote archive for the training period): the alternative mark is a print, like the
 registered one, and neither is an executable price. Depth and borrow are not in this data.
+
+## Result (run once, 2026-12-16 15:25 ET; `reports/fade_exit_mark/result.json`): DOES NOT REST ON MARKS WITHOUT A TRADE
+
+Baseline: the registered net was recomputed from the bars for all 2,345 training events and equals the stored one for
+every event.
+
+| Training fades | all | stopped | into the close | timed | timed, bar in the exit minute | gap 1 to 4 min | gap 5 min or more |
+|---|---|---|---|---|---|---|---|
+| no-news (primary) | 1,335 | 302 | 43 | 990 | 936 | 46 | 8 |
+| all (secondary) | 2,345 | 580 | 67 | 1,698 | 1,618 | 68 | 12 |
+
+| Gap 1 to 4 min | n | return at the registered mark | at the next open | difference d (95% interval) | d < 0 | worst d |
+|---|---|---|---|---|---|---|
+| no-news | 46 | +13.35% | +13.56% | +0.22 points (-0.51 to +1.29) | 52% of 46 | -7.2 points |
+| all | 68 | +13.47% | +13.46% | -0.01 points (-0.65 to +0.80) | 51% of 68 | -7.6 points |
+
+Gap 5 minutes or more: 8 no-news trades (12 of all), median wait to the next bar 4 minutes. An insufficient sample:
+counts only, not a result for or against these exits.
+
+Population effect E (every timed exit with no bar in its minute marked at the next open instead): no-news +0.009
+points per trade (95% interval -0.028 to +0.050); all +0.005 points (-0.020 to +0.031). Both intervals lie inside
+-0.10 to +0.10 points.
+
+Reading, by the table fixed above: the tested average does not rest on exit marks without a trade. 94.5% of the timed
+no-news exits (936 of 990) have a bar in the exit minute; an exit across a halt-length gap is 8 of 1,335 fades (0.6%).
+A halted or silent exit such as NWGL's is a per-trade labelling matter: it says nothing about the population, and the
+population says nothing about that trade's own exit, which has to be read from the official trades and quotes of its
+day. No next step follows from this diagnostic.
+
+What this does not show: that a bar in the exit minute means the offer was there for the size (bars, not quotes);
+anything about the held-out or forward period; anything about stops.
