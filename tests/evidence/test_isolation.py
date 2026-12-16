@@ -31,7 +31,8 @@ def test_the_collector_imports_the_standard_library_and_nothing_of_the_trading_c
 def test_only_the_nightly_report_reads_it_and_no_sealed_or_trading_path_is_named():
     users = sorted(str(p.relative_to(ROOT)) for folder in ("src", "scripts") for p in (ROOT / folder).rglob("*.py")
                    if PKG not in p.parents and any(m.startswith("sgt.evidence") for m in imports(p)))
-    assert users == ["scripts/evidence_collector.py", "src/sgt/ops/digest.py"]
+    # 2026-12-15: the nightly report's automatic check of the record (sgt.ops.followups -> sgt.evidence.verify)
+    assert users == ["scripts/evidence_collector.py", "src/sgt/ops/digest.py", "src/sgt/ops/followups.py"]
     text = (PKG / "collector.py").read_text()
     for word in ("ssr_limit", "sealed", "lock10", "feed_shadow", "feed_trial", "exec_model", "long_trades", "decisions "):
         assert word not in text

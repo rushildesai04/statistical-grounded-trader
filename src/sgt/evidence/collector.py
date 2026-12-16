@@ -460,6 +460,12 @@ def pack(record: list[dict], event: str, deadline: datetime) -> dict:
             "not_available_at_the_deadline": sorted(set(GROUPS) - set(have)), "usable": not why, "not_usable_because": why}
 
 
+def _median(v: list[float]) -> float | None:
+    """The median of a SORTED list (2026-12-15: ``report`` gave the upper of the two middle values of an even count)."""
+    n = len(v)
+    return None if not n else v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
 def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) -> dict:
     """Coverage and timing of a stretch of the record: per source, how many watched alerts had it within N seconds of
     receipt (a value already on the row at the first look counts from that look), and the median seconds to it."""
@@ -472,7 +478,7 @@ def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) ->
     by = {}
     for s, got in first.items():
         v = sorted(got[e] for e in watched if e in got)
-        by[s] = {"alerts_with_it": len(v), "median_s": v[len(v) // 2] if v else None, "max_s": v[-1] if v else None,
+        by[s] = {"alerts_with_it": len(v), "median_s": _median(v), "max_s": v[-1] if v else None,
                  **{f"within_{int(n)}s": sum(x <= n for x in v) for n in at_s}}
     reasons: dict[str, int] = {}
     for x in events.values():
@@ -489,7 +495,7 @@ def report(record: list[dict], at_s: tuple[float, ...] = (20.0, 60.0, 120.0)) ->
             "watches_with_a_gap_in_looking": len(gapped & set(watched)),
             "by_watch": watch, "by_intake": reasons, "sources": by,
             "gaps": [x for x in record if x.get("kind") == "gap"],
-            "alert_seen_after_receipt_s": {"median": seen[len(seen) // 2], "max": seen[-1]} if seen else None}
+            "alert_seen_after_receipt_s": {"median": _median(seen), "max": seen[-1]} if seen else None}
 
 
 def report_line(root: Path = ROOT, now: datetime | None = None, hours: float = 24.0) -> list[str]:

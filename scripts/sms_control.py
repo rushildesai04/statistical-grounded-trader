@@ -434,6 +434,12 @@ def cmd_poll(db: OpsStore) -> int:
         from sgt.ops import watchdog
 
         watchdog.check(db, sms.send, now)           # 2026-11-23: a silent listener in alert hours is texted (never raises)
+        from sgt.ops import tracked_text
+
+        # 2026-12-15: texts queued to be sent once (the first-25 review result): send what is due, follow receipts.
+        # One flag read when nothing is open; never raises.
+        for key, phase in tracked_text.step(db, sms, now):
+            log.info("tracked text %s: %s", key, phase)
         try:
             for m in sms.inbound(max(since, now - LOOKBACK)):
                 with db.tx() as c:
@@ -544,11 +550,27 @@ def _fell_back(db: OpsStore, what: str, exc: BaseException) -> None:
         log.exception("the fault in the %s could not be recorded", what)
 
 
+def cmd_followups(db: OpsStore) -> int:
+    """After the nightly ledger run (21:25 ET job), and again before the nightly report: the registered first-25
+    short review (``sgt.ops.early_review``; owner 2026-12-15). Idempotent; its text is sent by the every-minute job.
+    Always 0: a check that cannot be completed is recorded and texted once by ``early_review`` itself, and a fault
+    even in that is logged here, so this step never fails the job it is chained to."""
+    from sgt.ops import early_review
+
+    try:
+        print(f"followups {datetime.now(ET):%F %H:%M} ET: first-25 short review: {early_review.run(db)}")
+    except Exception:  # noqa: BLE001 - logged; the next run (nightly report, next ledger run) tries again
+        log.exception("first-25 short review could not be run or recorded")
+        print("followups: first-25 short review could not be run or recorded (fault logged; runs again tomorrow)")
+    return 0
+
+
 def cmd_digest(db: OpsStore) -> int:
     now = datetime.now(ET)
     fills, problems = book.settle(db, daily_closes, last_final_session(now), opens=official_opens(db))
     marks: dict = {}
     facts: dict = {}
+    cmd_followups(db)       # 2026-12-15: a ledger run whose chained step never ran is caught up before the report
     # 2026-12-08: what the carrier did with the texts of the last 24 hours (last night's report and midnight summary,
     # today's trade texts). An undelivered one is a "needs you" line; so is a status list that could not be read.
     # 2026-12-09: a failure not yet seen resolved is carried to the next night and said as an earlier one.
@@ -574,8 +596,12 @@ def cmd_digest(db: OpsStore) -> int:
     # 2026-12-08 (owner: "the current texts are overwhelming"): the full report above goes to the site's report page,
     # word for word; what is texted is the short form built from the same figures (sgt.ops.day_brief). If the short
     # form cannot be built the full report is texted as before: a night without a report is never the outcome.
-    from sgt.ops import chartserver, day_brief, report_page
+    from sgt.ops import chartserver, day_brief, followups, report_page
 
+    try:                                            # 2026-12-15: a check that completed or faulted tonight, in a sentence
+        facts["checks"] = followups.brief(marks.get(followups.MARK))
+    except Exception:  # noqa: BLE001 - the full report carries the block
+        log.exception("automatic checks sentence not built")
     page_ok = report_page.update(db, "night", text, now)
     seen = None
     try:
@@ -604,6 +630,10 @@ def cmd_digest(db: OpsStore) -> int:
 
     if ai_switch.WATCH_FLAG in marks:
         db.set_flag(ai_switch.WATCH_FLAG, marks[ai_switch.WATCH_FLAG])
+    try:                                            # likewise: an automatic check is reported once, by a report that went out
+        followups.commit(db, marks.get(followups.MARK), now)
+    except Exception:  # noqa: BLE001 - the report went out; the checks are read again tomorrow
+        log.exception("automatic checks not stored")
     if seen is not None:                            # likewise: which "needs you" lines the owner has now been sent
         day_brief.store_seen(db, seen)
     try:                                            # likewise: what is carried is what this report has said
@@ -1303,7 +1333,7 @@ COMMANDS = {"poll": cmd_poll, "digest": cmd_digest, "megacap": cmd_megacap, "meg
             "megacaplong": cmd_megacap_long, "tom": cmd_tom, "etf": cmd_etf, "pilot": cmd_pilot, "summary": cmd_summary,
             "weekly": cmd_weekly, "booklegs": cmd_book_legs, "modelbooks": cmd_model_books,
             "modelbooksfirst": lambda d: cmd_model_books(d, only=("megacap",), final=False),
-            "lifecycle": cmd_lifecycle, "modelrecover": cmd_model_recover}
+            "lifecycle": cmd_lifecycle, "modelrecover": cmd_model_recover, "followups": cmd_followups}
 
 
 def main(argv: list[str] | None = None) -> int:

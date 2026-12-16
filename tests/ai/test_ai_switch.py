@@ -189,7 +189,8 @@ def test_the_hand_command_keeps_the_start_and_anything_odd_at_the_path_is_off(db
 
 def test_the_nightly_line_and_the_page_say_off_in_one_fixed_phrase():
     digest = (ROOT / "src/sgt/ops/digest.py").read_text()
-    assert "_, said, state = ai_switch.off_check(db)" in digest and "if ai_switch.on():" in digest
+    # 2026-12-15: the watch's answer ("verified" ...) is now handed to the automatic checks, no longer dropped
+    assert "kind, said, state = ai_switch.off_check(db)" in digest and "if ai_switch.on():" in digest
     assert "marks[ai_switch.WATCH_FLAG] = state" in digest
     assert "db.set_flag(ai_switch.WATCH_FLAG, marks[ai_switch.WATCH_FLAG])" in (ROOT / "scripts/sms_control.py").read_text()
     assert "not a confirmation of no requests" in digest                 # a check that cannot be made is never "no requests"
