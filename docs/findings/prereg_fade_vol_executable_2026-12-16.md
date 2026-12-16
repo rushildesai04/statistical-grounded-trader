@@ -1,0 +1,111 @@
+# Pre-registration: does the fade's volatility effect exist outside stocks under the short-sale price test? (2026-12-16)
+
+Status: FROZEN before any outcome is computed for this split, on any data. Identifier `fade-vol-exec-v1 2026-12-16`.
+Script `scripts/fade_vol_exec_study.py`, run ONCE (it refuses to run again once its result exists).
+
+Owner, 2026-12-16: "Review existing research before proposing changes. Determine which findings apply to today's
+population and which leave a specific unanswered question." "For strategy changes, complete the specification and
+evaluation preparation, then run already-authorized evaluations."
+
+**This is a diagnosis. It can adopt nothing: no rule, gate, size or registered criterion changes whatever it shows.**
+The volatility challengers stay decided by their own registration (`prereg_fade_calmskip_2026-11-08`: once, at 300
+forward alerts, the owner's word and an amendment before any live change).
+
+## Why
+
+Two findings exist side by side and have never been put together.
+
+1. Pre-alert volatility is the one selection measure that points the same way in every sample read so far. Training
+   (2,345 fades): by fifth of sigma, calmest to jumpiest, -1.32%, -0.63%, +1.17%, +2.03%, +3.64% a trade; held-out
+   (764): -1.08%, -0.10%, +2.63%, -0.51%, +4.99% (`reports/fade_volsize/dev.json`, 2026-11-08). Forward shadow, as
+   published on the nightly scoreboard of 2026-12-15 (228 alerts, not decided): equal size +0.27% a trade, vol-up
+   sizing +1.54%; the 36 calm alerts averaged -0.9%, the rest +0.49%. It was found after looking, so only the forward
+   record can decide it.
+2. Every one of those figures is a candle replay of every alert, with no borrow check and no short-sale price test.
+   On the live record the trades a real account could not have sold as booked have carried the winners (2026-11-16:
+   the 9 of 22 paper shorts that fail the borrow rule made +$2,046 while the other 13 lost $5,031; 2026-11-23: 15
+   pre-cohort shorts with no
+   exclusion flag lost 8.9% a trade while 14 flagged ones won 64% of the time; 2026-12-14 and 12-15: the day's winner,
+   CNEY and EJH, carried the price-test flag and is left out of the registered review). The registered short review
+   counts only shorts with no exclusion flag.
+
+A jumpy small cap is also the kind of stock that fell 10% the day before or earlier the same day. If the volatility
+effect lives in stocks under the price test, a "pass" at 300 alerts would again be the average of an order a real
+account cannot send the way the replay assumes, and adopting it would repeat the borrow mistake of November. If it
+exists outside them, the lead is worth carrying to its decision point with an executable-subset reading prepared.
+
+Borrow cannot be tested in history (no stock-loan list is stored before 2026-11-04). The price test can: its flag was
+computed for every training no-news fade on 2026-11-21 and stored.
+
+## What was looked at before this plan (disclosed)
+
+- The volatility figures and the price-test result quoted in this file, each already published.
+- `prereg_fade_price_test_2026-11-21` (run once): flagged 467 events +1.37%, unflagged 864 events +1.76%, difference
+  not shown. That is the split of the AVERAGE by the flag. The split of the VOLATILITY EFFECT by the flag has never
+  been computed; sigma and the flag have never been in one table.
+- The live record's individual trades as texted (EJH 2026-12-15, CNEY 2026-12-14 and earlier days).
+- Not read for this plan: any forward outcome by flag or by sigma beyond the published scoreboard lines; the held-out
+  file; the sealed price-test limit study; the LOCK-10 shadow.
+
+## Population and data (no new choices)
+
+`reports/fade_price_test/events.csv`: the 1,335 no-news training fades (sessions before 2026-07-01) with `net` as
+stored (the champion fade: 20% stop, 60 minutes, its costs) and the price-test flag computed on 2026-11-21 with only
+what was known at the tested entry. The 4 events without a flag are left out and counted. Nothing is re-priced.
+
+sigma, exactly as registered on 2026-11-08 (`fade_volsize_study.sigma`): the standard deviation of 1-minute log
+close-to-close returns over the last 30 bars that ended at or before the entry, at least 10 bars, else unknown. The
+entry time is the one the 2026-11-08 study used (`reports/telegram/trades_pooled_first.csv`, joined on symbol and
+session). Constants as registered, not re-estimated: CALM = 0.015072, M = 0.025540.
+
+## The one comparison (two-sided, 95%)
+
+On the UNFLAGGED events (not under the price test at the entry):
+
+D_U = (sum of w x net) / (sum of w) - mean(net), with w = clip(sigma / M, 0.5, 2.0) and w = 1 when sigma is unknown.
+
+That is the registered vol-up challenger's return per dollar minus the equal-size return on the same events.
+Sessions resampled jointly, 10,000 resamples, seed 20261216; the interval is the 2.5th to 97.5th percentile of D_U.
+
+| Outcome | Condition |
+|---|---|
+| TOO FEW | fewer than 300 unflagged events with a known sigma |
+| HOLDS OUTSIDE THE PRICE TEST | the interval of D_U is above 0 |
+| NOT SHOWN | the interval of D_U includes 0 |
+| REVERSED | the interval of D_U is below 0 |
+
+Reported beside it, deciding nothing: the same statistic on the flagged events (D_F) and the interval of D_U - D_F;
+the calm-skip statistic on the unflagged events (mean of the events with sigma at or above CALM, or unknown, minus
+the mean of all); and one table of three sigma groups (under CALM; CALM to under M; M and above; unknown apart) by
+flag: events, average net, share won, share at -20% or worse.
+
+## What each outcome means
+
+- HOLDS OUTSIDE: in the backtest the volatility effect does not depend on stocks under the price test. It stays a
+  backtest statement about candle fills with no borrow check; the forward record at 300 still decides, and the
+  executable-subset reading prepared for that decision is then worth the owner's approval.
+- NOT SHOWN: the effect is not established for the stocks a short can be sold in at the bid. The forward lead is then
+  carried to its decision point with that caution written beside it; no threshold is searched to rescue it.
+- REVERSED: sizing up the jumpy names would have cost money outside the price test; the same caution, stronger.
+- TOO FEW: reported, nothing concluded.
+
+In every case: no rule changes, nothing is switched, the alert books stay paper-only, and the registered short review
+and the 300-alert forward decision keep their rules.
+
+## Part B, the forward alerts: composition only, no outcome
+
+For the forward alerts the volatility shadow already holds (`reports/fade_volup/shadow.csv` on the runner), counts of
+alerts by sigma group and by what a real account could have done at the alert: under the price test at the entry
+(same flag, official bars), and the stock-loan list stamped on the alert (enough shares, none or too few, no stamp).
+The result column of that file is never loaded by the script. Counts only: they say how much of the jumpy group a
+real account could have reached, not what it earned. They are read after the close of a session, outside alert
+hours, with the vendor requests of the diagnostic class.
+
+## Not done
+
+No other threshold, lookback, or grouping of sigma. No split by alert type, price, time of day or year. No held-out
+run. No forward outcome by flag. No re-run. No borrow proxy for the training years (none exists).
+
+## Result
+
+(Filled in after the single run.)
