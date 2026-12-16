@@ -106,6 +106,55 @@ hours, with the vendor requests of the diagnostic class.
 No other threshold, lookback, or grouping of sigma. No split by alert type, price, time of day or year. No held-out
 run. No forward outcome by flag. No re-run. No borrow proxy for the training years (none exists).
 
-## Result
+## Result (run once, 2026-12-16 09:26 ET, registration commit `cffa91c`; `reports/fade_vol_exec/result.json`): HOLDS OUTSIDE THE PRICE TEST
 
-(Filled in after the single run.)
+1,331 no-news training fades on 334 sessions (4 without a flag left out); sigma known for 1,312.
+
+| | events | equal size, net a trade | vol-up sizing, net per dollar | difference D | 95% interval of D |
+|---|---|---|---|---|---|
+| not under the price test | 864 | +1.76% | +2.92% | +1.16 points | +0.58 to +1.75 |
+| under the price test | 467 | +1.37% | +2.81% | +1.44 points | +0.72 to +2.15 |
+| D unflagged minus D flagged | | | | -0.28 points | -1.23 to +0.67 |
+
+By sigma group (registered constants; "stopped" = a result at -20% or worse):
+
+| | sigma group | events | net a trade | won | stopped |
+|---|---|---|---|---|---|
+| not under the price test | under CALM | 203 | -0.71% | 52% | 6% |
+| | CALM to under M | 281 | -0.56% | 56% | 21% |
+| | M and above | 363 | +4.85% | 61% | 28% |
+| | unknown | 17 | +3.56% | 53% | 29% |
+| under the price test | under CALM | 74 | -2.46% | 43% | 12% |
+| | CALM to under M | 135 | -0.52% | 59% | 21% |
+| | M and above | 256 | +3.50% | 62% | 32% |
+| | unknown | 2 | -0.01% | 50% | 50% |
+
+Calm-skip statistic (kept minus all): +0.76 points unflagged, +0.72 points flagged.
+
+What it means, as registered: in the backtest the volatility effect does not depend on stocks under the price test.
+Outside them the fades with sigma under M (484 of 864, 56%) lost after costs and the fades at or above M carried the
+whole average. The two groups' effects are not told apart.
+
+What it does not show. (1) It is the same training period in which the effect was first seen, so it is not a second
+confirmation of the effect; it answers only where in that sample the effect sits. (2) Borrow is not in it: nothing
+here says the jumpy fades had shares to borrow. (3) Candle fills and modeled costs, as in every backtest figure of
+the fade. (4) Nothing is adopted; the forward record at 300 alerts decides the challengers.
+
+### Beside the result, not part of the registration (exploratory description of risk, same events, same weight)
+
+Computed after the run to describe what the registered weight does to losses; it validates nothing.
+
+| Unflagged events, same average dollars | equal size | vol-up sizing |
+|---|---|---|
+| net a trade | +1.76% | +2.92% |
+| worst session (sum of that day's trade returns) | -73.7% | -87.0% |
+| deepest drawdown (running sum of trade returns) | -195.6% | -275.0% |
+| sessions that lost | 44% | 43% |
+| dollars lost at the 180 stopped trades | 1.00 | 1.21 |
+| net a trade without each book's best 5% of trades | -0.16% | -0.30% |
+| first part of the period (2025-01 to 2025-09, 352 events) | +1.89% | +2.68% |
+| second part (2025-10 to 2026-06, 512 events) | +1.67% | +3.11% |
+
+Reading: the weight raises the average in both parts of the period and deepens the drawdown by about 40%; the jumpy
+group is stopped more often (28% against 6% for the calm group), and with or without the weight the average is
+carried by the best 5% of trades.
