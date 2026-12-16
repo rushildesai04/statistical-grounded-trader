@@ -44,3 +44,11 @@ skipped for news, beta or F8, and operational skips (paused, late, not approved)
 checked live, so the live set can be slightly larger than the tested one (review 2026-11-12 F1: 4 of 100 live
 decisions differ, all OMH, a true multi-day runner); alerts shown not to be events (price/window filters, no entry
 print, session closed) never count. The long book still treats F8-skipped alerts as events.
+
+## Correction 2026-12-16 (repeat-v2; the frozen text above is unchanged)
+The live rule's "no entry print" was read from our one-exchange feed. Of 28 such skips scored to 2026-12-15 the official
+bars show a tested entry bar priced $1-50 for 10: events of this registration that the live query did not count. From the
+deploy of repeat-v2 such a prior alert counts once settlement has written its official entry bar ($1-50) on the row;
+with no official record it stays uncounted. Affected decisions since adoption, selected by definition: 3 of 342 (YSXT
+12-11 not entered; CNEY 12-14 and NWGL 12-16 entered). No past row or result is changed. Trace, population and the
+recorded opposite direction: `f8_prior_event_correction_2026-12-16.md`.

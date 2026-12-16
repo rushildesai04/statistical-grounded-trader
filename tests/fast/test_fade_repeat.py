@@ -80,3 +80,55 @@ def test_the_long_book_still_trades_an_alert_the_short_skipped_as_a_repeat(db):
         n = c.execute("SELECT COUNT(*) FROM fade_trades f WHERE " + long_shadow.QUALIFY, long_shadow.QUALIFY_ARGS
                       ).fetchone()[0]
     assert n == 1
+
+
+# --- repeat-v2 (2026-12-16): a prior alert our feed showed no print for, on the official record ----------------------
+# The research counts every alert with an official entry bar priced $1-50 (docs/findings/
+# f8_prior_event_correction_2026-12-16.md). Settlement writes that bar's open on the skipped row (``wh_entry``).
+def scored(db, sym, session, reason, wh_entry=None, wh_note=None, status="skipped"):
+    row(db, sym, session, status, reason)
+    with db.tx() as c:
+        c.execute("UPDATE fade_trades SET wh_entry=?, wh_net=?, wh_note=? WHERE symbol=? AND session=?",
+                  (wh_entry, None if wh_entry is None else -0.01, wh_note, sym, session))
+
+
+@pytest.mark.parametrize("reason", fade.NOT_EVENT_SKIPS)
+@pytest.mark.parametrize("wh_entry,wh_note,repeat", [
+    (1.44, None, True),                                   # the official bars show the tested entry bar, in the band
+    (1.0, None, True), (50.0, None, True),                # the band's ends are inside, as in the research
+    (0.99, None, False), (50.01, None, False),            # an official entry bar outside $1-50: not a tested event
+    (None, "no regular-hours trade within 5 minutes of the alert", False),   # the official record agrees with our feed
+    (None, "no official bars", False),                    # no official record: as before
+    (None, None, False),                                  # settlement has not scored it yet: as before
+])
+def test_a_no_print_skip_is_a_prior_event_once_the_official_bars_show_its_entry_bar(db, reason, wh_entry, wh_note, repeat):
+    scored(db, "RUNR", "2026-11-11", reason, wh_entry, wh_note)
+    assert (fade.prior_alert(db, "RUNR", date(2026, 11, 12)) == "2026-11-11") is repeat
+
+
+def test_the_next_day_short_is_refused_as_a_repeat_and_the_decision_names_the_rule(db):
+    scored(db, "NWGL", "2026-11-11", fade.NO_PRINT_REASON, wh_entry=3.50)
+    ap.arm(db, at("2026-11-12"))
+    assert fade.on_alert(db, alert("NWGL", "2026-11-12"), now=at("2026-11-12")) == "filtered: repeat"
+    assert tuple(status_of(db, "NWGL", "2026-11-12")) == ("filtered", fade.REPEAT_REASON)
+    with db.read() as c:
+        cfg = c.execute("SELECT config FROM decisions WHERE symbol='NWGL' ORDER BY id DESC").fetchone()[0]
+    assert "repeat-v2" in cfg and "repeat-v2" in fade.RULE_VERSION
+
+
+def test_the_official_record_changes_nothing_else(db):
+    # an official entry bar does not turn a price or window refusal into an event, and never reaches outside the window
+    scored(db, "PRC", "2026-11-11", "price 0.5000 outside $1-50", wh_entry=1.20, status="filtered")
+    scored(db, "WIN", "2026-11-11", "outside 09:30-15:44", wh_entry=2.00, status="filtered")
+    scored(db, "OLD", "2026-11-04", fade.NO_PRINT_REASON, wh_entry=2.00)            # 8 days back
+    scored(db, "DAY", "2026-11-12", fade.NO_PRINT_REASON, wh_entry=2.00)            # the same day is never a prior day
+    scored(db, "OTH", "2026-11-11", fade.NO_PRINT_REASON, wh_entry=2.00)
+    for sym in ("PRC", "WIN", "OLD", "DAY", "XYZ"):
+        assert fade.prior_alert(db, sym, date(2026, 11, 12)) is None, sym
+    assert fade.prior_alert(db, "OTH", date(2026, 11, 12)) == "2026-11-11"
+
+
+def test_a_no_print_skip_without_an_official_bar_still_lets_the_stock_trade(db):
+    scored(db, "HALT", "2026-11-11", fade.NO_PRINT_REASON, wh_note="no regular-hours trade within 5 minutes of the alert")
+    ap.arm(db, at("2026-11-12"))
+    assert fade.on_alert(db, alert("HALT", "2026-11-12"), now=at("2026-11-12")).startswith("pending")
