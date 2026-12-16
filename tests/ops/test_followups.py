@@ -384,6 +384,10 @@ def test_the_self_test_is_reported_through_the_nightly_block_done_only_on_the_ca
     assert fu.brief(marks[fu.MARK]) == "✅ automatic check done: send-path self-test (report page)."
     fu.commit(db, marks[fu.MARK], NIGHT)
     assert _selftest(fu.lines(db, NIGHT + timedelta(days=1), {}, (None, ""))) == []           # reported once
+    tt.queue(db, "selftest_2026-12-20", "SGT test, one time. Details: {report}", T0 + timedelta(days=4))
+    later = _selftest(fu.lines(db, NIGHT + timedelta(days=4), {}, (None, "")))                # a later test is a new item
+    assert later == ["• send-path self-test (one test text): waiting: test text 2026-12-20: queued: sent by the "
+                     "every-minute job"]
     with db.read() as k:
         assert k.execute("SELECT COUNT(*) FROM audit WHERE event='followup_complete'").fetchone()[0] == 1
 

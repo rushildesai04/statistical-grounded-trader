@@ -168,8 +168,9 @@ def ai_window(kind: str | None, said: str) -> tuple[str, str]:
                      else "analysis is ON or the watch could not be read: no off-window to verify")
 
 
-def selftest(db: OpsStore) -> tuple[str, str, bool] | None:
-    """(state, words, whether the text is closed) of the newest send-path test text; None when none was ever queued."""
+def selftest(db: OpsStore) -> tuple[str, str, bool, str] | None:
+    """(state, words, whether the text is closed, its key) of the newest send-path test text; None when none was
+    ever queued."""
     sts = tracked_text.states(db, SELFTEST_PREFIX)
     if not sts:
         return None
@@ -178,10 +179,10 @@ def selftest(db: OpsStore) -> tuple[str, str, bool] | None:
     if st["phase"] == tracked_text.DELIVERED:
         return COMPLETE, (said + f"; sent {_et(st.get('sent_at') or st.get('sending_at'))}, receipt read "
                           f"{_et(st.get('closed_at'))}. The real send and the carrier's receipt both worked on the "
-                          "path the first-25 result will use."), True
+                          "path the first-25 result will use."), True, st["key"]
     if st["phase"] in tracked_text.NOT_CONFIRMED:
-        return FAULT, said, st["phase"] in tracked_text.CLOSED
-    return WAITING, said, False
+        return FAULT, said, st["phase"] in tracked_text.CLOSED, st["key"]
+    return WAITING, said, False, st["key"]
 
 
 def texts(db: OpsStore, seen: dict) -> tuple[str, dict] | None:
@@ -217,15 +218,17 @@ def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None,
         new[name] = {"state": state, "said": said[:SAID_MAX], "at": at}
         out.append(f"• {title}: {MARKS[state]}: {said}")
     cur = st.get(SELFTEST) if isinstance(st.get(SELFTEST), dict) else {}
-    if not (cur.get("reported") and (cur.get("state") == COMPLETE or cur.get("final"))):
-        try:
-            got = selftest(db)
-        except Exception:  # noqa: BLE001 - as above
-            log.exception("self-test state could not be read")
-            got = (WAITING, "⚠️ its state could not be read tonight (fault logged)", False)
-        if got is not None:
-            new[SELFTEST] = {"state": got[0], "said": got[1][:SAID_MAX], "at": iso(now), "final": got[2]}
-            out.append(f"• {SELFTEST_TITLE}: {MARKS[got[0]]}: {got[1]}")
+    try:
+        got = selftest(db)
+    except Exception:  # noqa: BLE001 - as above
+        log.exception("self-test state could not be read")
+        got = (WAITING, "⚠️ its state could not be read tonight (fault logged)", False, "")
+    # said until its outcome was in a report that was sent; a LATER test text (another key) is a new item
+    told = cur.get("reported") and (cur.get("state") == COMPLETE or cur.get("final")) and \
+        (got is None or cur.get("key") == got[3])
+    if got is not None and not told:
+        new[SELFTEST] = {"state": got[0], "said": got[1][:SAID_MAX], "at": iso(now), "final": got[2], "key": got[3]}
+        out.append(f"• {SELFTEST_TITLE}: {MARKS[got[0]]}: {got[1]}")
     cur = st.get(TEXTS) if isinstance(st.get(TEXTS), dict) else {}
     try:
         got = texts(db, cur.get("seen") if isinstance(cur.get("seen"), dict) else {})

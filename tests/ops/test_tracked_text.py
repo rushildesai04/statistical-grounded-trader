@@ -357,10 +357,21 @@ def test_one_text_that_cannot_be_advanced_never_stops_the_others_and_a_damaged_s
     assert tt.said(None) == "not queued"
 
 
-def test_the_states_are_read_by_prefix_for_the_report(db):
+def test_the_states_are_read_by_prefix_for_the_report(db, monkeypatch):
     tt.queue(db, "selftest_2026-12-16", "a test", T0)
     tt.queue(db, "k", TEXT, T0)
     db.set_flag(tt.FLAG + "broken", "{not json")
     assert [s["key"] for s in tt.states(db, "selftest_")] == ["selftest_2026-12-16"]
-    assert sorted(s["key"] for s in tt.states(db)) == ["k", "selftest_2026-12-16"]
+    assert [s["key"] for s in tt.states(db)] == ["selftest_2026-12-16", "k"]         # the highest keys first
+    tt.queue(db, "selftest_2026-12-17", "a later test", T0)
+    monkeypatch.setattr(tt, "STATES_MAX", 1)
+    assert [s["key"] for s in tt.states(db, "selftest_")] == ["selftest_2026-12-17"]   # a dated key's newest is kept
     assert tt.states(db, "nothing") == []
+
+
+def test_a_text_with_no_words_before_its_link_is_never_matched_to_somebody_elses_row(db):
+    c = Carrier()
+    c.now = at(1)
+    c._make("any other text to the owner")
+    assert tt._found(c.listed(at(0))[0], "{report} only a link", at(0)) is None
+    assert tt._found(c.listed(at(0))[0], "any other text {report}", at(0)) is not None

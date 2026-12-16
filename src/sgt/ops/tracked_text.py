@@ -202,6 +202,8 @@ def _found(rows: object, text: str, since: datetime) -> dict | None:
     if not isinstance(rows, list):
         return None
     head = text.split(LINK_MARK)[0].strip()
+    if not head:                                     # review 2026-12-16: no words of its own = every row would match
+        return None
     hits = [(at, m) for at, m in delivery.outbound(rows, since) if head in str(m.get("body") or "")]
     return max(hits, key=lambda h: h[0])[1] if hits else None
 
@@ -361,8 +363,10 @@ def said(st: dict | None) -> str:
 
 
 def states(db: OpsStore, prefix: str = "") -> list[dict]:
-    """The readable states whose key starts with ``prefix`` (bounded; the nightly report)."""
+    """The readable states whose key starts with ``prefix`` (the nightly report): at most STATES_MAX, the highest
+    keys first, so a dated key's newest text is always among them (review 2026-12-16). A closed text's state is kept
+    (it is what makes a key unsendable a second time); nothing here deletes one."""
     with db.read() as c:
-        rows = c.execute("SELECT key FROM flags WHERE substr(key, 1, ?)=? ORDER BY key LIMIT ?",
+        rows = c.execute("SELECT key FROM flags WHERE substr(key, 1, ?)=? ORDER BY key DESC LIMIT ?",
                          (len(FLAG + prefix), FLAG + prefix, STATES_MAX)).fetchall()
         return [st for st in (_read(c, r["key"][len(FLAG):]) for r in rows) if st is not None]
