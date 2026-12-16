@@ -527,3 +527,40 @@ that the collector is off, has stopped reporting, was at capacity, or stopped wr
 read only; the news gate, the beta read and the quote are recorded by when their result appeared (and the quote by
 its print time and decision time), not by their request times.
 
+
+## Checks the runner completes by itself (2026-12-15, `early-review-v1`)
+
+Owner 2026-12-15: "Automate the remaining checks on the runner so they complete without an open chat or another
+monitor." Four items. Each reads records the books and the collector write anyway: none waits for, asks for or causes
+a trade. State is in the `flags` table of the operations database, so a restart loses nothing.
+
+| Item | Trigger (existing job) | Complete when | Where it is said |
+|---|---|---|---|
+| Registered first-25 short review | `job execledger` 21:25 ET, chained step `sms_control.py followups` (log `reports/followups/run.log`); caught up by the 20:50 report job | the ledger holds 25 qualifying trades: result saved to `reports/followups/first25_short.json` and the report page, one text queued | one text (below); a line in the nightly report until the text is closed |
+| Evidence capture in regular hours | nightly report 20:50 ET (`followups.evidence` -> `sgt.evidence.verify`) | one regular-hours alert and one TRADED alert watched to the ordinary end, every watched alert equal to the database's, no column outside the allowlist, no outcome state, collector running | nightly report, once, with the collector's reads, failures, CPU and memory since its last start |
+| First entry under the newest entry check | nightly report 20:50 ET (`followups.entry_look`) | the first entered short from session 2026-12-16 whose `entry_look` carries `fade.ENTRY_LOOK_RULE` | nightly report, once, with its timing |
+| First verified analysis-off window | nightly report 20:50 ET (the AI line's own answer) | `switch.off_check` answers "verified" ("started" and "incomplete" are not that) | nightly report, once |
+
+**The first-25 text.** `sgt.ops.early_review` reads `exec_book.early("short")`: the plain mean of the first 25 trades of
+the registered sample, never the all-trades mean that `exec_book.review` shows while it collects. The recommendation
+follows from that one number and the registered -5% line; no later trade and no other study is read. Under the line
+it asks the pause question; nothing is paused by the runner (no text command pauses this book alone: `PAUSE` stops
+every book). A check that cannot be completed (the review's state and the average disagree, a result that is not a
+plausible fraction, a ledger that lost its trades) gives no number: the fault is kept and one notice is texted,
+however many nights it fails. A trade priced later that changes the first 25 is read again; a text follows only if the
+conclusion changed (at most 3 corrections).
+
+**Sent once, receipt followed** (`sgt.ops.tracked_text`). The text is queued under a key that can be queued once,
+ever. The every-minute job (`sms_control.py poll`) writes "sending" before the request leaves, so two jobs cannot both
+send and a job killed mid-send does not send again: the next minute looks the text up in the carrier's own list (the
+receipt mechanism of `sgt.ops.delivery`). It is sent again only when the gateway refused it, when the carrier's list
+does not hold it 10 minutes after the attempt began, or on a final "undelivered" / "failed": 3 attempts at most,
+5 minutes apart. A text with no receipt is never sent again; after 24 hours it is closed as "no receipt" and the
+nightly report says so. The site's link is put in at the send and is not stored.
+
+**A fault** in one of the three nightly checks (the record differs from the database, an outcome in the record, the
+collector stopped, a real entry without the new record, a request seen while analysis is off) is in the nightly report
+every night it stands and is texted once per item. A check that has not happened yet is one "waiting" line.
+
+**Reading the state by hand** (read-only): flags `followups`, `early_review:short`, `tracked_text_open`,
+`tracked_text:<key>`; audit events `followup_complete`, `early_review_read`, `early_review_failed`, `tracked_text`.

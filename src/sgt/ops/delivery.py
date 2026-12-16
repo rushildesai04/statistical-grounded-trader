@@ -57,6 +57,9 @@ def _outbound(rows: list, since: datetime):
             yield at, m
 
 
+outbound = _outbound                 # 2026-12-15: ``sgt.ops.tracked_text`` finds one text's row among the same rows
+
+
 def _named(at: datetime, m: dict) -> dict:
     code = m.get("error_code")
     body = _LINK.sub("", plain(str(m.get("body") or ""))).replace("\n", " ").strip()

@@ -164,8 +164,15 @@ if [ "${1:-}" = "job" ]; then
     noiseforward) run reports/noise_area_forward/run.log python /app/scripts/noise_area_forward.py record ;;
     feedshadow) mkdir -p reports/feed_shadow
                 run reports/feed_shadow/run.log python /app/scripts/feed_shadow.py compare ;;
-    execledger) mkdir -p reports/exec_model
-               run reports/exec_model/run.log python /app/scripts/exec_ledger.py --append reports/exec_model/ledger.jsonl ;;
+    # 2026-12-15 (owner: "Text me the first-25 result automatically when ready"): after the append, in its own step and
+    # its own log, the registered first-25 short review is read when the ledger holds 25 qualifying trades
+    # (sgt.ops.early_review; once, its text sent by the every-minute job). It runs whatever the append returned (the
+    # ledger of earlier nights stands) and never changes the job's exit code.
+    execledger) mkdir -p reports/exec_model reports/followups
+               led=0     # not "rc": run() sets that name itself
+               run reports/exec_model/run.log python /app/scripts/exec_ledger.py --append reports/exec_model/ledger.jsonl || led=$?
+               run reports/followups/run.log python /app/scripts/sms_control.py followups || true
+               exit "$led" ;;
     # 2026-12-01 (print_eligibility_audit_2026-11-30, option A): the same model beside the ledger with the average-price
     # cleaning read per tape. Diagnostic only: it reads the ledger and the ops database read-only and writes its own file.
     execparallel) mkdir -p reports/exec_parallel

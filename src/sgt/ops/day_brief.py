@@ -221,6 +221,8 @@ def night(db: OpsStore, now_et: datetime, facts: dict, *, link: str = "", seen: 
         tail.append(f"🏦 {_cut(str(facts['broker']), 160)}")
     if facts.get("setup"):
         tail.append(f"🔧 {facts['setup']}")
+    if facts.get("checks"):                          # 2026-12-15: an automatic check completed or faulted tonight
+        tail.append(_cut(str(facts["checks"]), 220))
     tail.append(f"Full report: {link}report" if link and report_ok else
                 "Full report: the page was not rebuilt tonight (see the job log)." if link else
                 "Full report: site link not configured.")

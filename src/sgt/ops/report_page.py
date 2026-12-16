@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 PAGE = Path("reports/charts/report.html")
 STATE = Path("reports/charts/report.json")      # the last full texts, by kind (the two jobs run hours apart)
 KINDS = {"night": "Nightly report, in full", "midnight": "Midnight summary, in full"}
+# 2026-12-15 (sgt.ops.early_review): a section that exists only once its text does, shown above the nightly report
+EXTRA = {"review": "Registered early look of the alert short book"}
 CARD_EVENT = "entry_card"                        # audit.event of a kept entry card
 CARD_MAX = 3000                                  # characters of a kept card
 AUDIT_ROOM = 3800                                # OpsStore.audit cuts its JSON at 4,000: a card is shortened to fit whole
@@ -161,6 +163,11 @@ def _et(at: str) -> str:
 def render(state: dict, kept: list[dict]) -> str:
     """The page. Every text is escaped; nothing from a text becomes markup."""
     body: list[str] = []
+    for kind, title in EXTRA.items():
+        sec = state.get(kind) if isinstance(state.get(kind), dict) else None
+        if sec and isinstance(sec.get("text"), str):
+            body += [f"<h2>{html.escape(title)}</h2>", f'<p class="when">Built {html.escape(_et(str(sec.get("at"))))}</p>',
+                     f"<pre>{html.escape(sec['text'])}</pre>"]
     for kind, title in KINDS.items():
         sec = state.get(kind) if isinstance(state.get(kind), dict) else None
         body.append(f"<h2>{html.escape(title)}</h2>")
@@ -189,10 +196,10 @@ def update(db: OpsStore, kind: str | None, text: str | None, now: datetime, *, p
             now = now.replace(tzinfo=timezone.utc)
         st = _state(state)
         if kind is not None:
-            if kind not in KINDS:
+            if kind not in KINDS and kind not in EXTRA:
                 raise ValueError(f"unknown report kind {kind!r}")
             st[kind] = {"at": iso(now), "text": plain(str(text or ""))[:TEXT_MAX]}     # unstyled: searchable
-            _write(state, json.dumps({k: st[k] for k in KINDS if k in st}))
+            _write(state, json.dumps({k: st[k] for k in (*KINDS, *EXTRA) if k in st}))
         pagefile.publish(page, render(st, cards(db, now - timedelta(days=CARD_DAYS))), now)
         return True
     except Exception:  # noqa: BLE001 - said in the log; the texts go out without the page

@@ -356,7 +356,8 @@ def test_the_report_counts_every_alert_by_its_selection_reason_and_times_each_so
     r = ec.report(record(root))
     assert (r["alerts"], r["watched"]) == (3, 2) and r["by_watch"] == {ec.WATCHED: 2, ec.NO_ROW: 1}
     assert r["by_intake"] == {"pending": 1, "skipped: alert received late": 1, "none: not a cell": 1}
-    assert r["sources"]["beta"] == {"alerts_with_it": 2, "median_s": 30.0, "max_s": 30.0, "within_20s": 1,
+    # 2026-12-15: the median of two values (8 s and 30 s) is their middle, 19 s; it used to be given as the upper one
+    assert r["sources"]["beta"] == {"alerts_with_it": 2, "median_s": 19.0, "max_s": 30.0, "within_20s": 1,
                                     "within_60s": 2, "within_120s": 2}
     assert r["sources"]["context"]["alerts_with_it"] == 0 and r["alert_seen_after_receipt_s"] == {"median": 1.0, "max": 1.0}
 

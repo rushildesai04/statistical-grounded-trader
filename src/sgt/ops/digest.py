@@ -972,16 +972,17 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         lines.append("evidence record: unavailable")
     from sgt.ai import switch as ai_switch
 
+    ai_watch: tuple[str | None, str] = (None, "")       # the off-watch's answer tonight, for the automatic checks
     if ai_switch.on():
         ai = [x for x in (db.flag("analyst_status") and f"report {db.flag('analyst_status')}",
                           db.flag("ai_review_status") and f"reviews {db.flag('ai_review_status')}") if x]
     else:                                    # owner 2026-12-14: off by default; one fixed phrase, never a stale "ok"
         # owner 2026-12-15: an unexpected request or counter increase while off is said here (``switch.off_watch``)
         try:
-            _, said, state = ai_switch.off_check(db)      # a read: the watch moves when the report has been sent (marks)
+            kind, said, state = ai_switch.off_check(db)   # a read: the watch moves when the report has been sent (marks)
             if marks is not None and state is not None:
                 marks[ai_switch.WATCH_FLAG] = state
-            ai = [said]
+            ai, ai_watch = [said], (kind, said)
         except Exception:  # noqa: BLE001 - said, never dropped: a watch that cannot be read is not "no requests"
             ai = ["⚠️ analysis off; request check could not be made (not a confirmation of no requests)"]
     try:
@@ -994,6 +995,12 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
         pass
     if ai:
         lines.append(f"\U0001F916 {bold('AI')}: " + "; ".join(ai))
+    try:        # 2026-12-15 (sgt.ops.followups): the checks the runner completes by itself; a read, stored after the send
+        from sgt.ops import followups
+
+        lines += followups.lines(db, now_et, marks, ai_watch)
+    except Exception:  # noqa: BLE001 - one digest block must never block the digest
+        lines.append("automatic checks: unavailable")
     rs = [r for r in research if r]
     if rs:
         lines += ["", f"\U0001F52C {bold('RESEARCH')}"] + rs

@@ -239,6 +239,30 @@ def review(book: str, path: Path = LEDGER, today: str | None = None) -> dict:
             "mean": sum(x for _, x in sample) / n if n else None, "lower": None, "sessions": len({d for d, _ in sample})}
 
 
+def early(book: str, path: Path = LEDGER) -> dict:
+    """The one early look of ``book`` (section 6: "at a fixed count, reading one fixed number"): the plain mean of the
+    FIRST ``EARLY[book][0]`` trades of the registered sample, and nothing else.
+
+    2026-12-15 (owner: "Evaluate the first 25 using the registered definition", "Do not substitute the approximate
+    all-trades mean for that review"): ``review`` decides the same flag but returns the mean of EVERY counted trade
+    while it collects, which is a different number as soon as a 26th trade exists. This returns the registered one,
+    with the trades it was read from. ``due`` False until the sample holds the count: then no mean is given at all.
+    ``awaiting``: trades made before the last of those read that the ledger wrote without market data and will price
+    again; one of them priced later would enter the first trades and change the look."""
+    en, under = EARLY[book]
+    sample = _sample(book, path)
+    out = {"book": book, "due": len(sample) >= en, "n": len(sample), "need": en, "under": under, "of": REVIEW_N[book]}
+    if not out["due"]:
+        return out
+    first = sample[:en]
+    last = (first[-1][0], _made(first[-1][1]))
+    wait = sorted((r["id"] for r in rows(path) if r["book"] == book and str(r.get("session") or "") >= REVIEW_FROM
+                   and (r.get("model") or {}).get("status") in ("no_data", "error")
+                   and (str(r.get("session")), _made(r["id"])) < last), key=_made)
+    mean = sum(x for _, _, x in first) / en
+    return {**out, "mean": mean, "crossed": mean < under, "trades": [list(t) for t in first], "awaiting": wait}
+
+
 def mismatch(book: str, path: Path = LEDGER, outside=(), today: str | None = None) -> dict | None:
     """The trades the review reads that the tested population never held, and the same sample without them.
 
