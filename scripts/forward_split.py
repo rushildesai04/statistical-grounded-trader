@@ -8,7 +8,8 @@ extension E1). Logic: ``sgt.fast.forward_split``. Until the read is due NOTHING 
 average (point C4). When it is due the read has two stages, and the first knows no result:
   1. every alert's stock-loan label (the stored IBKR lists on this disk) and its price-test state at the forward
      record's own entry time (official bars, the ledger's own reader and rule). If more than a small share of those
-     requests failed, nothing is read that night and the next night tries again;
+     requests failed, nothing is read that night and the next night tries again (a postponed night is logged; a
+     read still not done on the third night is said to the owner, then weekly);
   2. the forward record's own net for each alert (its registered scorer, unchanged), the volatility shadow's stored
      sigma and weights, and the tables. If the shadow cannot be read or does not yet hold every scored alert, nothing
      is written that night either (decided on the alerts' keys, not on a result).
@@ -42,6 +43,7 @@ OUT = Path("reports/forward_split")
 SUMMARY = Path("reports/alert_fade/forward_summary.json")
 SHADOW_UP, SHADOW_CALM = Path("reports/fade_volup/shadow.csv"), Path("reports/fade_calmskip/shadow.csv")
 OPS_DB = "reports/ops/ops.db"
+QUIET_NIGHTS, REMIND_EVERY = 2, 7      # a postponed read: logged for two nights, said on the third, then weekly
 NO_SHADOW_LINE = "alerts with no line in the volatility shadow"
 NOT_DUE = "forward split: not due (read once, at the first finished month with 300 forward trades)"
 
@@ -125,11 +127,41 @@ def write(doc: dict, ev: pd.DataFrame, out: Path | None = None) -> None:
             "stamp", "taken", "size", "sigma", "w_up", "w_calm", "received_after_posting", "net"]
     ev[[c for c in keep if c in ev]].to_csv(out / "alerts.csv", index=False)
     (out / "shadow_summary.json").write_text(json.dumps(
-        {"asof": doc["through"], "read_on": datetime.now(ET).date().isoformat(), "n": doc["d"]["alerts"],
+        {"asof": doc["through"], "read_on": today().isoformat(), "n": doc["d"]["alerts"],
          "line": fs.summary_line(doc)}, indent=2))
     tmp = out / "result.json.tmp"
     tmp.write_text(json.dumps(doc, indent=2))
     os.replace(tmp, out / "result.json")
+
+
+def today() -> date:
+    return datetime.now(ET).date()
+
+
+def postponed(reason: str, out: Path | None = None) -> int:
+    """The read is due and could not be completed tonight; the next night tries again. One night's delay is not a
+    failure (a busy vendor, a shadow still being written), so it is logged and the job ends normally. A read still
+    not done on the third night is said to the owner once, then once a week while it lasts (review, 2026-12-16: an
+    exit code that texts every night would repeat an unchanged line). The count is kept beside the report; it holds
+    no result and no label."""
+    out = out or OUT
+    out.mkdir(parents=True, exist_ok=True)
+    f, day = out / "postponed.json", today().isoformat()
+    try:
+        was = json.loads(f.read_text())
+        nights, last = was["nights"], was["last"]
+        if isinstance(nights, bool) or not isinstance(nights, int) or nights < 0 or not isinstance(last, str):
+            raise ValueError("postponed.json")
+    except (OSError, ValueError, KeyError, TypeError):
+        nights, last = 0, None
+    if last != day:                                     # a second run on the same day is the same night
+        nights += 1
+    tmp = out / "postponed.json.tmp"
+    tmp.write_text(json.dumps({"nights": nights, "last": day, "reason": reason}, indent=2))
+    os.replace(tmp, f)
+    print(f"forward split: not read tonight ({reason}); tried again tomorrow (night {nights} without the read)")
+    said = nights > QUIET_NIGHTS and (nights - QUIET_NIGHTS - 1) % REMIND_EVERY == 0 and last != day
+    return 3 if said else 0
 
 
 def read(month: str, through: str) -> int:
@@ -147,15 +179,13 @@ def read(month: str, through: str) -> int:
         ev = forward_events(load_alerts(DB, CHANNEL), store, date.fromisoformat(through), fill_bars=False)
     ev = ev[ev.status == "ok"].reset_index(drop=True)
     if ev.empty:
-        print("forward split: not read (the forward record returned no event)")
-        return 3
+        return postponed("the forward record returned no event")
     # stage 1: labels and price-test states. No result has been computed yet.
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
     with vendor_budget.client(vendor_budget.DIAGNOSTIC, base_url=BASE, headers=h, timeout=TIMEOUT) as client:
         flags, failed = price_tests(Api(client), ev)
     if failed > fs.MAX_RETRY_SHARE * len(ev):
-        print(f"forward split: not read tonight ({failed} of {len(ev)} price-test requests failed; tried again tomorrow)")
-        return 3
+        return postponed(f"{failed} of {len(ev)} price-test requests failed")
     ev = labelled(ev, flags)
     ev = ev.merge(stamps(), on=["symbol", "posted_at"], how="left")
     ev = ev.assign(taken=ev.taken.fillna(False).astype(bool))
@@ -167,16 +197,12 @@ def read(month: str, through: str) -> int:
         up = pd.read_csv(SHADOW_UP, usecols=["symbol", "session", "sigma", "w", "net"])
         calm = pd.read_csv(SHADOW_CALM, usecols=["symbol", "session", "w"])
     except (OSError, ValueError) as exc:                            # absent, or caught while it was being rewritten
-        print(f"forward split: not read tonight (the volatility shadow could not be read: {type(exc).__name__}; "
-              "tried again tomorrow)")
-        return 3
+        return postponed(f"the volatility shadow could not be read: {type(exc).__name__}")
     ev, vol_notes = with_volatility(ev, up, calm)
     absent = vol_notes[NO_SHADOW_LINE]
     if absent:      # the shadow holds every scored forward alert once it has run for these sessions: a gap is a
         #             plumbing fault, never an "unknown volatility". Decided on the keys alone, not on any result.
-        print(f"forward split: not read tonight ({absent} of {len(ev)} alerts have no line in the volatility shadow "
-              "yet; tried again tomorrow)")
-        return 3
+        return postponed(f"{absent} of {len(ev)} alerts have no line in the volatility shadow yet")
     f1_status = decision(ev, np.random.default_rng(SEED))
     try:
         counted = json.loads(SUMMARY.read_text())["months"][month]["n"]

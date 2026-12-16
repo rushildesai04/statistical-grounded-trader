@@ -244,6 +244,12 @@ Completeness, also outcome-blind: if more than 2% of the price-test requests fai
 failed request that stays under that share is "price test undetermined" and its alert is in the unknown row, never
 "not under the price test". A stored list that cannot be read, or whose stamp inside disagrees with its file name
 by more than 90 seconds, is UNKNOWN (cause: the stored file cannot be read); no older list stands in for it.
+A symbol is matched to the list exactly as the bot's own stamp matches it (`borrow.BorrowBook.lookup`: the list's
+own spelling, no re-spelling of share classes), so the label and the stamp beside it use one convention.
+
+A postponed night is not a failure: it is logged and the job ends normally. A read still not completed on the third
+night is said to the owner once (the job's failure text), then once a week while it lasts. The count of postponed
+nights is kept in `reports/forward_split/postponed.json`; it holds no result and no label.
 
 Where it lives: logic `src/sgt/fast/forward_split.py`, runner script `scripts/forward_split.py` (job `forwardsplit`,
 22:25 ET on weekdays, one line "not due" until the read), tests `tests/fast/test_forward_split.py`. Output, once:

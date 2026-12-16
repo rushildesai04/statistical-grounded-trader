@@ -137,12 +137,16 @@ def main() -> int:
         print("not run: inside alert hours (registration: read after the close, outside alert hours)")
         return 1
     from sgt.core.secrets import get_secret
+    from sgt.ops import vendor_budget
 
     ev = pd.read_csv(IN / "events.csv", usecols=["symbol", "session", "entry_ts", "entry", "sigma"])
     cache = OUT / "bars"
     cache.mkdir(parents=True, exist_ok=True)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
-    with httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=TIMEOUT) as client:
+    # 2026-12-16: through the vendor budget, in the diagnostic class (it yields to monitoring and to the nightly jobs;
+    # a request the budget does not send is an unread session here, never a guessed one).
+    with vendor_budget.client(vendor_budget.DIAGNOSTIC, base_url="https://data.alpaca.markets", headers=h,
+                              timeout=TIMEOUT) as client:
         t = recompute(ev, client, cache)
     res = counts(t)
     t.to_csv(OUT / "alerts.csv", index=False)

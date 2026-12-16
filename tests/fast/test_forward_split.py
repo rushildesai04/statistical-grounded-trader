@@ -378,9 +378,9 @@ def test_failed_requests_stop_the_read_before_any_result_is_computed(home, monke
     ev, calls = events(["AAA", "BBB", "CCC"]), []
     stub_read(monkeypatch, home, ev, {"AAA": "fail", "BBB": (bars([10.0] * 16), (10.0, 9.9, 10.0)),
                                       "CCC": (bars([10.0] * 16), (10.0, 9.9, 10.0))}, [0.1, 0.1, 0.1], calls)
-    assert fsx.read("2026-12", "2026-12-31") == 3
-    assert "not read tonight (1 of 3" in capsys.readouterr().out
-    assert calls == [] and not fsx.OUT.exists()                                      # no result computed, nothing written
+    assert fsx.read("2026-12", "2026-12-31") == 0                                    # one postponed night is not a failure
+    assert "not read tonight (1 of 3 price-test requests failed)" in capsys.readouterr().out
+    assert calls == [] and [f.name for f in fsx.OUT.iterdir()] == ["postponed.json"]    # no result computed or written
 
 
 def test_a_shadow_that_is_missing_or_behind_stops_the_read_and_nothing_is_written(home, monkeypatch, capsys):
@@ -389,15 +389,36 @@ def test_a_shadow_that_is_missing_or_behind_stops_the_read_and_nothing_is_writte
     stub_read(monkeypatch, home, ev, {"AAA": ok, "BBB": ok, "CCC": ok}, [0.10, -0.20, 0.05], calls)
     whole = pd.read_csv(fsx.SHADOW_UP)
     whole.iloc[:2].to_csv(fsx.SHADOW_UP, index=False)                               # the shadow has not reached CCC yet
-    assert fsx.read("2026-12", "2026-12-31") == 3
-    assert "1 of 3 alerts have no line in the volatility shadow" in capsys.readouterr().out and not fsx.OUT.exists()
+    only_the_count = lambda: [f.name for f in fsx.OUT.iterdir()] == ["postponed.json"]   # noqa: E731
+    assert fsx.read("2026-12", "2026-12-31") == 0
+    assert "1 of 3 alerts have no line in the volatility shadow" in capsys.readouterr().out and only_the_count()
     fsx.SHADOW_UP.unlink()
-    assert fsx.read("2026-12", "2026-12-31") == 3
-    assert "could not be read" in capsys.readouterr().out and not fsx.OUT.exists()
+    assert fsx.read("2026-12", "2026-12-31") == 0
+    assert "could not be read" in capsys.readouterr().out and only_the_count()
     fsx.SHADOW_UP.write_text("symbol,session\nAAA,2026-12-01\n")                    # caught half written: columns missing
-    assert fsx.read("2026-12", "2026-12-31") == 3 and not fsx.OUT.exists()
+    assert fsx.read("2026-12", "2026-12-31") == 0 and only_the_count()
+    assert json.loads((fsx.OUT / "postponed.json").read_text())["nights"] == 1      # three runs, one night
     whole.to_csv(fsx.SHADOW_UP, index=False)
     assert fsx.read("2026-12", "2026-12-31") == 0 and (fsx.OUT / "result.json").exists()
+
+
+def test_a_postponed_read_is_quiet_for_two_nights_said_on_the_third_and_then_weekly(home, monkeypatch, capsys):
+    from datetime import date, timedelta
+
+    codes = []
+    for night in range(17):
+        monkeypatch.setattr(fsx, "today", lambda d=date(2027, 1, 1) + timedelta(days=night): d)
+        codes.append(fsx.postponed("the vendor was busy"))
+        assert fsx.postponed("the vendor was busy") == 0                            # a rerun the same day never texts twice
+    assert [i + 1 for i, c in enumerate(codes) if c] == [3, 10, 17] and set(codes) == {0, 3}
+    doc = json.loads((fsx.OUT / "postponed.json").read_text())
+    assert doc == {"nights": 17, "last": "2027-01-17", "reason": "the vendor was busy"}
+    assert "night 17 without the read" in capsys.readouterr().out
+    assert sorted(f.name for f in fsx.OUT.iterdir()) == ["postponed.json"]          # a count; no result, no label
+    for bad in ("{ not json", '{"nights": true, "last": "2027-01-17"}', '{"nights": -4, "last": "x"}', '{"nights": "9"}'):
+        (fsx.OUT / "postponed.json").write_text(bad)                                # a damaged count starts again, quietly
+        monkeypatch.setattr(fsx, "today", lambda: date(2027, 2, 1))
+        assert fsx.postponed("x") == 0 and json.loads((fsx.OUT / "postponed.json").read_text())["nights"] == 1
 
 
 def test_the_whole_read_writes_its_result_last_and_is_final(home, monkeypatch, capsys):
