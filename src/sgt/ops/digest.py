@@ -132,6 +132,25 @@ def challenger_research(root: Path = Path("reports/fade_challengers")) -> str | 
     return line if isinstance(line, str) and len(line) <= 300 else None
 
 
+def one_read_research(root: Path, today: date, days: int = 5) -> str | None:
+    """The line of a report that is read ONCE (reports/forward_split, 2026-12-16). Unlike a nightly shadow its line
+    never changes, so it is shown for ``days`` calendar days from the day of the read and then no more (owner,
+    2026-12-08: an unchanged line is named once, not every night). None before the read, and None when the file does
+    not say on which day it was read."""
+    p = root / "shadow_summary.json"
+    if not p.exists():
+        return None
+    try:
+        doc = json.loads(p.read_text())
+        read_on = date.fromisoformat(doc["read_on"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    line = doc.get("line")
+    if not (0 <= (today - read_on).days <= days):
+        return None
+    return line if isinstance(line, str) and len(line) <= 300 else None
+
+
 def book_lines(db: OpsStore, today: date) -> list[str]:
     out = []
     with db.tx() as c:

@@ -107,7 +107,7 @@ Part B as written above is withdrawn in part. It would have counted the forward 
 stock-loan class of "enough shares, none or too few, no stamp" at two order sizes. Read against earlier decisions
 (which this registration should have cited and did not), that count is not mine to make:
 
-- Owner, 2026-11-26, on `draft_clarification_forward_borrow_split_2026-11-25.md`: "Do not invent position sizes for
+- Owner, 2026-11-26, on `clarification_forward_borrow_split_2026-11-25.md` (then a draft): "Do not invent position sizes for
   untaken alerts. 'Too few shares' requires a predefined quantity; otherwise mark it not assessable. Keep confirmed
   zero, absent listing, and missing data separate." The withdrawn class constructed two order sizes for every alert,
   and the bot's stamp stores 0 for a listed zero and for an absent listing alike.

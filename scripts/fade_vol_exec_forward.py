@@ -15,7 +15,7 @@ results); a bar set that cannot be read leaves its field "unknown", never a gues
 by the stock-loan stamp against two order sizes. Removed before any run: the owner ruled on 2026-11-26 that no
 position size is invented for an alert the book did not take, that a listed zero, an absent listing and missing
 data stay apart, and that the forward record's flagged / unflagged split is not computed before its decision
-(`draft_clarification_forward_borrow_split_2026-11-25.md`).
+(`clarification_forward_borrow_split_2026-11-25.md`).
 """
 from __future__ import annotations
 

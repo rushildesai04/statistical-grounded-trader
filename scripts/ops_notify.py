@@ -89,6 +89,10 @@ JOBS = {
                  "tomorrow; its figures stay sealed."),
     "analyst": ("AI trade analyst", "No lessons tonight; trading is unaffected. It retries tomorrow."),
     "fadevol": ("fade calm-skip / vol-sizing shadow", "Nothing was traded; it catches up on the next run."),
+    # 2026-12-16: the forward record by exclusion flag (one read, at the forward record's decision point).
+    "forwardsplit": ("forward record by exclusion flag (a research report, read once)",
+                     "Nothing was traded and no book reads it. If the read was due tonight it was not completed; "
+                     "it is tried again tomorrow night and nothing was read early."),
     "megacapoverlay": ("megacap timing-overlay shadow", "Nothing was traded; it catches up on the next run."),
     "preflight": ("pre-market health check", "The check itself failed; reply STATUS to confirm the books are running."),
     "weekly": ("Friday weekly review", "Trades and positions are unaffected; only the weekly text is missing."),
