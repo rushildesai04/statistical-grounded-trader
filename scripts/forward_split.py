@@ -223,11 +223,14 @@ def f1_record(through: str) -> tuple[pd.DataFrame, str]:
     store = ParquetBarStore("data/alpaca")
     with contextlib.redirect_stdout(sys.stderr):                    # the research loaders print their own counts
         ev = forward_events(load_alerts(DB, CHANNEL), store, date.fromisoformat(through), fill_bars=False)
-    ev = ev[ev.status == "ok"].reset_index(drop=True)
+    ev = ev[ev.status == "ok"].reset_index(drop=True)                # F1's own event filter already keeps only these
     if ev.empty:
         return ev.assign(net=pd.Series(dtype=float)), "no event"
-    ev = ev.assign(net=score(ev, store).net.to_numpy(), session=ev.session.astype(str))
-    return ev, decision(ev[ev.net.notna()], np.random.default_rng(SEED))
+    sc = score(ev, store)
+    ev = ev.assign(net=sc.net.to_numpy(), gross=sc.gross.to_numpy(), session=ev.session.astype(str))
+    # F1 decides on the rows that have a gross result (`alert_fade_forward.main`: dropna(subset=["gross"])): the same
+    # rows here, so this status is F1's own and cannot differ from it by a row filter (review, 2026-12-16).
+    return ev, decision(ev[ev.gross.notna()], np.random.default_rng(SEED))
 
 
 def read(month: str, through: str, ev: pd.DataFrame, f1_status: str) -> int:

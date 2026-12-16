@@ -215,16 +215,25 @@ def test_the_shadow_is_read_only_when_its_own_run_finished_and_covers_the_month(
         assert "could not be read (fade_calmskip" in fsx.shadow_pending("2026-12-31"), bad
 
 
-def stub_read(monkeypatch, home, ev: pd.DataFrame, api_table: dict, nets: list[float], calls: list, status: str = KEEP):
+class Calls(list):
+    decided_on: list
+
+
+def stub_read(monkeypatch, home, ev: pd.DataFrame, api_table: dict, nets: list[float], calls: Calls, status: str = KEEP):
     """Everything the read loads from the other scripts and from the vendor, replaced by stand-ins."""
     import exec_ledger
 
     def score(e, store):
         calls.append("score")
-        return pd.DataFrame({"net": nets})
+        return pd.DataFrame({"net": nets, "gross": nets})
 
+    def decision(t, rng):
+        decided_on.append(list(t.symbol))                                            # F1's rows: those with a gross result
+        return status
+
+    decided_on = calls.decided_on = []
     monkeypatch.setitem(sys.modules, "alert_fade_forward", SimpleNamespace(
-        CHANNEL="x", DB="x", SEED=1, decision=lambda t, rng: status,
+        CHANNEL="x", DB="x", SEED=1, decision=decision,
         forward_events=lambda alerts, store, end, fill_bars: ev))
     monkeypatch.setitem(sys.modules, "alert_fade_test", SimpleNamespace(score=score))
     monkeypatch.setitem(sys.modules, "telegram_alert_test", SimpleNamespace(load_alerts=lambda db, channel: None))
@@ -246,14 +255,14 @@ def run(ev: pd.DataFrame, nets: list[float], status: str = KEEP) -> int:
 
 
 def test_failed_requests_leave_the_read_pending_and_nothing_is_written(home, monkeypatch, capsys):
-    ev, calls = events(["AAA", "BBB", "CCC"]), []
+    ev, calls = events(["AAA", "BBB", "CCC"]), Calls()
     stub_read(monkeypatch, home, ev, {"AAA": "fail", "BBB": FLAT, "CCC": FLAT}, [0.1, 0.1, 0.1], calls)
     assert run(ev, [0.1, 0.1, 0.1]) == 0                                             # one postponed night is not a failure
     assert "PENDING, not read tonight (1 of 3 price-test requests failed)" in capsys.readouterr().out and only_the_count()
 
 
 def test_a_shadow_that_is_absent_unfinished_or_behind_leaves_the_read_pending(home, monkeypatch, capsys):
-    ev, calls, nets = events(["AAA", "BBB", "CCC"]), [], [0.10, -0.20, 0.05]
+    ev, calls, nets = events(["AAA", "BBB", "CCC"]), Calls(), [0.10, -0.20, 0.05]
     stub_read(monkeypatch, home, ev, {"AAA": FLAT, "BBB": FLAT, "CCC": FLAT}, nets, calls)
     put_shadow(home, ev.iloc[:2], nets[:2])                                          # one alert of three has no line
     assert run(ev, nets) == 0
@@ -278,7 +287,7 @@ def test_a_shadow_that_is_absent_unfinished_or_behind_leaves_the_read_pending(ho
 
 def test_a_few_alerts_missing_from_a_finished_shadow_are_reported_incomplete_and_none_is_left_out(home, monkeypatch, capsys):
     names = [f"S{i:02d}" for i in range(60)]
-    ev, calls, nets = events(names), [], [0.01] * 60
+    ev, calls, nets = events(names), Calls(), [0.01] * 60
     stub_read(monkeypatch, home, ev, dict.fromkeys(names, FLAT), nets, calls)
     put_shadow(home, ev.iloc[:59], nets[:59])                                        # the shadow finished without S59
     assert run(ev, nets) == 0
@@ -315,12 +324,13 @@ def test_a_postponed_read_is_quiet_for_two_nights_said_on_the_third_and_then_wee
 # ---------------------------------------------------------------- the whole read
 
 def test_the_whole_read_writes_its_result_last_and_is_final(home, monkeypatch, capsys):
-    ev, calls = events(["AAA", "BBB", "CCC"]), []
+    ev, calls = events(["AAA", "BBB", "CCC"]), Calls()
     put_list(home / "borrow", "20261201", "1430", "2026-12-01T14:30:00+00:00", [("AAA", 12.0, 0.1, 500), ("BBB", 5.0, 0.1, 0)])
     stub_read(monkeypatch, home, ev, {"AAA": FLAT, "BBB": FLAT, "CCC": (bars([10.0] * 5 + [8.0] + [10.0] * 10), (10.0, 9.9, 10.0))},
               [0.10, -0.20, float("nan")], calls)
     fsx.SUMMARY.write_text(json.dumps({"months": {"2026-12": {"n": 301, "through": "2026-12-31"}}}))
     assert fsx.main() == 0 and calls == ["score"]                                    # F1's scorer, once
+    assert calls.decided_on == [["AAA", "BBB"]]                                    # F1's rule saw F1's rows: a gross result
     doc = json.loads((fsx.OUT / "result.json").read_text())
     assert doc["rule"] == fs.RULE and "amendment A1" in doc["rule"] and doc["month"] == "2026-12" and doc["f1_status"] == KEEP
     d = doc["d"]
