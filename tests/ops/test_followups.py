@@ -282,6 +282,13 @@ def test_the_every_minute_job_sends_a_queued_text_once_and_the_ledger_job_is_cha
         def send(self, text):
             self.sent.append(text)
 
+        def send_one(self, body, validity_s=None):
+            self.sent.append(body)
+            return {"id": "SM" + "0" * 31 + "1", "status": "queued"}
+
+        def fetch(self, message_id):
+            return "found", {"sid": message_id, "status": "sent"}
+
         def inbound(self, since):
             return []
 
@@ -324,7 +331,8 @@ def test_a_review_text_the_carrier_did_not_deliver_is_a_warning_in_the_nightly_t
                                        "model": {"status": "ok", "net": -0.063}}) + "\n" for i in range(25)))
     er.run(db, NIGHT, led, tmp_path / "out.json")
     st = tt.load(db, er.KEY)
-    for phase, word in ((tt.FAILED, "NOT delivered"), (tt.NO_RECEIPT, "no delivery receipt")):
+    for phase, word in ((tt.FAILED, "NOT delivered"), (tt.NO_RECEIPT, "no delivery receipt"),
+                        (tt.UNKNOWN, "delivery NOT KNOWN yet"), (tt.UNRESOLVED, "delivery UNRESOLVED")):
         tt._save(db, {**st, "attempts": 3, "note": "carrier verdict undelivered (error 30007)"}, phase=phase)
         marks: dict = {}
         out = fu.lines(db, NIGHT + timedelta(days=1), marks, (None, ""))
@@ -340,3 +348,98 @@ def test_a_review_text_the_carrier_did_not_deliver_is_a_warning_in_the_nightly_t
     assert fu.brief({fu.REVIEW: marks[fu.MARK][fu.REVIEW]}) == "✅ automatic check done: first-25 short review (report page)."
     fu.commit(db, marks[fu.MARK], NIGHT + timedelta(days=3))
     assert not any("first-25" in ln for ln in fu.lines(db, NIGHT + timedelta(days=4), {}, (None, "")))
+
+
+def _plain(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    return OpsStore(tmp_path / "reports" / "ops" / "ops.db")
+
+
+def _selftest(out):
+    return [x for x in out if x.startswith("• send-path self-test")]
+
+
+def test_the_self_test_is_reported_through_the_nightly_block_done_only_on_the_carriers_receipt(tmp_path, monkeypatch):
+    """Owner 2026-12-16: "Complete the scheduled self-test automatically and verify the actual send and carrier
+    receipt. Report its outcome through the existing workflow." """
+    db = _plain(tmp_path, monkeypatch)
+    assert _selftest(fu.lines(db, NIGHT, {}, (None, ""))) == []      # no test text was ever queued: no line
+    tt.queue(db, "selftest_2026-12-16", "SGT test, one time. Details: {report}", T0)
+    marks: dict = {}
+    assert _selftest(fu.lines(db, NIGHT, marks, (None, ""))) == [
+        "• send-path self-test (one test text): waiting: test text 2026-12-16: queued: sent by the every-minute job"]
+    assert fu.brief(marks[fu.MARK]) is None                          # waiting is not news for the short text
+    fu.commit(db, marks[fu.MARK], NIGHT)
+    st = tt.load(db, "selftest_2026-12-16")
+    tt._save(db, {**st, "attempts": 1, "sending_at": "2026-12-16T13:30:05+00:00", "sent_at": "2026-12-16T13:30:05+00:00"},
+             phase=tt.SENT, status="sent")
+    assert "waiting: test text 2026-12-16: sent, receipt awaited (carrier status sent; 1 attempt)" in \
+        _selftest(fu.lines(db, NIGHT, {}, (None, "")))[0]            # handed over is not delivered
+    tt._save(db, tt.load(db, "selftest_2026-12-16"), phase=tt.DELIVERED, status="delivered",
+             closed_at="2026-12-16T13:32:07+00:00")
+    marks = {}
+    line = _selftest(fu.lines(db, NIGHT, marks, (None, "")))[0]
+    assert line.startswith("• send-path self-test (one test text): ✅ done: test text 2026-12-16: delivered (carrier "
+                           "receipt; 1 attempt); sent Wed 12-16 08:30 ET, receipt read Wed 12-16 08:32 ET.")
+    assert fu.brief(marks[fu.MARK]) == "✅ automatic check done: send-path self-test (report page)."
+    fu.commit(db, marks[fu.MARK], NIGHT)
+    assert _selftest(fu.lines(db, NIGHT + timedelta(days=1), {}, (None, ""))) == []           # reported once
+    tt.queue(db, "selftest_2026-12-20", "SGT test, one time. Details: {report}", T0 + timedelta(days=4))
+    later = _selftest(fu.lines(db, NIGHT + timedelta(days=4), {}, (None, "")))                # a later test is a new item
+    assert later == ["• send-path self-test (one test text): waiting: test text 2026-12-20: queued: sent by the "
+                     "every-minute job"]
+    with db.read() as k:
+        assert k.execute("SELECT COUNT(*) FROM audit WHERE event='followup_complete'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("phase, word, nights", [(tt.UNKNOWN, "delivery NOT KNOWN yet", 2),
+                                                 (tt.UNRESOLVED, "delivery UNRESOLVED", 1),
+                                                 (tt.FAILED, "NOT delivered after 3 attempts", 1),
+                                                 (tt.NO_RECEIPT, "no delivery receipt", 1)])
+def test_a_self_test_that_did_not_arrive_is_a_fault_said_while_it_is_open_and_once_when_closed(tmp_path, monkeypatch,
+                                                                                              phase, word, nights):
+    db = _plain(tmp_path, monkeypatch)
+    tt.queue(db, "selftest_2026-12-16", "SGT test, one time. Details: {report}", T0)
+    tt._save(db, {**tt.load(db, "selftest_2026-12-16"), "attempts": 3 if phase == tt.FAILED else 1, "note": "why"},
+             phase=phase)
+    said = []
+    for night in range(3):
+        marks: dict = {}
+        out = _selftest(fu.lines(db, NIGHT + timedelta(days=night), marks, (None, "")))
+        said.append(bool(out))
+        if out:
+            assert "⚠️ FAULT" in out[0] and word in out[0]
+            assert fu.brief(marks[fu.MARK]) == "⚠️ automatic check fault: send-path self-test (report page)."
+        fu.commit(db, marks[fu.MARK], NIGHT + timedelta(days=night))
+        if phase == tt.UNKNOWN and night == 1:                       # it is closed on the second day
+            tt._save(db, tt.load(db, "selftest_2026-12-16"), phase=tt.UNRESOLVED)
+            nights, word = 3, "delivery UNRESOLVED"
+    assert sum(said) == nights
+    assert not any(k.startswith("followup_fault") for k in tt.open_keys(db))       # no text about a lost text
+
+
+def test_any_other_text_whose_delivery_is_not_confirmed_is_named_and_nothing_is_texted_about_it(tmp_path, monkeypatch):
+    """Owner 2026-12-16: "report unresolved delivery without blindly resending." """
+    db = _plain(tmp_path, monkeypatch)
+    tt.queue(db, "followup_fault:evidence", "SGT automatic check: a fault. Details: {report}", T0)
+    tt.queue(db, "fine", "a delivered one", T0)
+    tt._save(db, {**tt.load(db, "fine"), "attempts": 1}, phase=tt.DELIVERED)
+
+    def said(night):
+        marks: dict = {}
+        out = [x for x in fu.lines(db, NIGHT + timedelta(days=night), marks, (None, "")) if "text delivery not confirmed" in x]
+        fu.commit(db, marks[fu.MARK], NIGHT + timedelta(days=night))
+        return out, marks[fu.MARK]
+
+    assert said(0)[0] == []                                          # queued or delivered: nothing to say
+    tt._save(db, {**tt.load(db, "followup_fault:evidence"), "attempts": 1}, phase=tt.UNKNOWN)
+    out, new = said(1)
+    assert out == ["• ⚠️ text delivery not confirmed (nothing is sent again without evidence): followup_fault:evidence: "
+                   "delivery NOT KNOWN yet (1 attempt): the request left and no answer is on record; the carrier's list is "
+                   "checked again, and nothing is sent again without evidence"]
+    assert fu.brief(new) == "⚠️ automatic check fault: a text's delivery (report page)."
+    assert said(2)[0] == out                                         # still unknown: said again
+    tt._save(db, tt.load(db, "followup_fault:evidence"), phase=tt.UNRESOLVED)
+    assert "delivery UNRESOLVED after 24 h" in said(3)[0][0]
+    assert said(4)[0] == [] and said(5)[0] == []                     # closed: named once
+    assert sorted(tt.open_keys(db)) == [] and len(tt.states(db)) == 2             # and no text was queued about it

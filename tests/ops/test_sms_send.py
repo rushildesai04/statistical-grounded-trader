@@ -126,3 +126,89 @@ def test_a_network_error_after_a_delivered_part_reports_the_part_so_it_is_not_se
     with pytest.raises(httpx.ConnectError):                              # nothing out: the plain error, retried whole
         s0.send(entry_text())
     assert text_guard.send_capped(db, s0.send, "fade_text", 5, "short text", "short") == "failed" and len(bodies) == 3
+
+
+# ------------------------------------------------------------------ one message, its id, its record (2026-12-16)
+MID = "SM" + "ab12" * 8
+
+
+def _carrier(monkeypatch, handler):
+    monkeypatch.setattr(sms, "get_secret", lambda name, **_: {"twilio_account_sid": "ACx", "twilio_auth_token": "t",
+                                                               "twilio_from_number": "+15550000001",
+                                                               "owner_phone": "+15550000002"}[name])
+    seen = []
+
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+    return sms.Sms(client=httpx.Client(transport=httpx.MockTransport(wrapped), base_url="https://x")), seen
+
+
+def test_one_message_goes_with_the_carriers_limit_and_its_id_comes_back(monkeypatch):
+    s, seen = _carrier(monkeypatch, lambda r: httpx.Response(201, json={"sid": MID, "status": "queued", "body": "x"}))
+    assert s.send_one("hello", 900) == {"id": MID, "status": "queued"}
+    form = parse_qs(seen[0].content.decode())
+    assert seen[0].method == "POST" and seen[0].url.path.endswith("/Messages.json")
+    assert form == {"From": ["+15550000001"], "To": ["+15550000002"], "Body": ["hello"], "ValidityPeriod": ["900"]}
+    s.send_one("hello")
+    assert "ValidityPeriod" not in parse_qs(seen[1].content.decode())   # only when asked for
+
+
+@pytest.mark.parametrize("answer", [{"sid": "SM123"}, {"sid": 7}, {"sid": MID.upper()}, {"sid": "XX" + MID[2:]}, {},
+                                    ["not", "an", "object"], "plain words"])
+def test_an_answer_without_a_well_formed_id_is_accepted_without_one(monkeypatch, answer):
+    reply = httpx.Response(201, text=answer) if isinstance(answer, str) else httpx.Response(201, json=answer)
+    s, _ = _carrier(monkeypatch, lambda r: reply)
+    assert s.send_one("hello", 900)["id"] is None                    # external bytes: an id is never guessed or kept as given
+
+
+def test_a_refusal_and_a_missing_answer_are_told_apart(monkeypatch):
+    s, _ = _carrier(monkeypatch, lambda r: httpx.Response(400, json={"code": 21617}))
+    with pytest.raises(sms.SmsError) as e:
+        s.send_one("hello", 900)
+    assert e.value.status == 400                                     # refused: no message was created
+
+    def gone(request):
+        raise httpx.ReadTimeout("no answer", request=request)
+    s, _ = _carrier(monkeypatch, gone)
+    with pytest.raises(httpx.HTTPError):                             # no answer: whether one was created is not known
+        s.send_one("hello", 900)
+
+
+def test_one_message_is_read_by_its_id(monkeypatch):
+    def handler(r):
+        if r.url.path.endswith(f"/Messages/{MID}.json"):
+            return httpx.Response(200, json={"sid": MID, "status": "delivered", "error_code": None})
+        return httpx.Response(404, json={"code": 20404})
+    s, seen = _carrier(monkeypatch, handler)
+    assert s.fetch(MID) == ("found", {"sid": MID, "status": "delivered", "error_code": None})
+    assert seen[0].method == "GET"
+    assert s.fetch("SM" + "0" * 32) == ("absent", None)
+    n = len(seen)
+    for bad in ("../Accounts", "SM123", "", None, MID + "/x", "SM" + "g" * 32):
+        assert s.fetch(bad) == ("unread", None)                      # never put into a request path
+    assert len(seen) == n
+    s, _ = _carrier(monkeypatch, lambda r: httpx.Response(200, json={"sid": "SM" + "1" * 32, "status": "delivered"}))
+    assert s.fetch(MID) == ("unread", None)                          # a record of another message is not this one's
+    s, _ = _carrier(monkeypatch, lambda r: httpx.Response(500, text="oops"))
+    assert s.fetch(MID) == ("unread", None)
+
+
+def test_the_list_of_messages_to_the_owner_says_whether_it_is_whole(monkeypatch):
+    from datetime import datetime, timezone
+
+    since = datetime(2026, 12, 16, 13, 30, tzinfo=timezone.utc)
+    page = {"messages": [{"sid": MID, "status": "sent"}], "next_page_uri": None}
+    s, seen = _carrier(monkeypatch, lambda r: httpx.Response(200, json=page))
+    assert s.listed(since) == ([{"sid": MID, "status": "sent"}], True)
+    q = dict(seen[0].url.params)
+    assert q == {"To": "+15550000002", "DateSent>": "2026-12-16", "PageSize": str(sms.LIST_PAGE)}
+    s, _ = _carrier(monkeypatch, lambda r: httpx.Response(200, json={**page, "next_page_uri": "/2010-04-01/next"}))
+    assert s.listed(since) == ([{"sid": MID, "status": "sent"}], False)           # the carrier names a further page
+    full = {"messages": [{"sid": MID}] * sms.LIST_PAGE, "next_page_uri": None}
+    s, _ = _carrier(monkeypatch, lambda r: httpx.Response(200, json=full))
+    assert s.listed(since)[1] is False                               # a full page is never taken for the whole list
+    for reply in (httpx.Response(500, text="x"), httpx.Response(200, text="not json"), httpx.Response(200, json=[1]),
+                  httpx.Response(200, json={"messages": "none"})):
+        s, _ = _carrier(monkeypatch, lambda r, reply=reply: reply)
+        assert s.listed(since) is None                               # unreadable is never "empty"

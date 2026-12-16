@@ -30,7 +30,7 @@ from pathlib import Path
 
 from sgt.fast import exec_book
 from sgt.fast.fade_rule import ET
-from sgt.ops import tracked_text
+from sgt.ops import approvals, tracked_text
 from sgt.ops.store import OpsStore, iso, utcnow
 
 log = logging.getLogger(__name__)
@@ -45,8 +45,11 @@ CORRECTIONS_MAX = 3                      # correction texts at most (a conclusio
 NET_ABS_MAX = 3.0                        # a modeled result is a fraction; a larger one means a damaged or re-scaled row
 POPULATION = ("the first {en} trades of the alert short book from sessions {since} on that the nightly ledger "
               "labelled MODELED (no exclusion flag), in the order they were made")
-NO_SINGLE_PAUSE = ("No text command pauses this book alone: PAUSE stops every book, DISARM stops new fast trades for "
-                   "today only. A lasting pause of the alert shorts alone is a code change, made on your word.")
+# Owner 2026-12-16: "The first-25 text should give the exact scoped command when recommending a pause. Do not pause
+# automatically." Until then no command paused this book alone and the text said "Tell Claude".
+SCOPED_PAUSE = (f"To pause only NEW alert shorts, text {approvals.SHORTS_PAUSE}: open shorts keep their stops and "
+                f"timers, every other book keeps trading, and {approvals.SHORTS_RESUME} (it sends a code) allows them "
+                "again. PAUSE alone stops every book. The runner never pauses anything by itself.")
 
 
 class NotReadable(RuntimeError):
@@ -90,8 +93,8 @@ def words(e: dict) -> dict:
         need = "No decision needed on this early look."
     elif e["crossed"]:
         action = "pause new alert shorts (paper) while you decide"
-        need = (f"Decision needed: pause this book, or keep collecting to the {of}-trade review? Tell Claude: "
-                "texting PAUSE would stop every book.")
+        need = (f"Decision needed: pause them, or keep collecting to the {of}-trade review? To pause only new "
+                f"alert shorts, text {approvals.SHORTS_PAUSE} (open shorts keep their exits; nothing pauses by itself).")
     else:
         action = f"keep collecting on paper to the {of}-trade review ({e['n']} of {of} so far)"
         need = "No decision needed from you."
@@ -142,7 +145,7 @@ def page(e: dict, at: str, corrected: bool = False) -> str:
            f"review point ({e['of']} trades). A recommendation here follows from the one average above and the "
            "registered line; no later trade and no other study was read for it. Nothing was paused or changed by the "
            "runner: a pause is your decision.",
-           NO_SINGLE_PAUSE]
+           SCOPED_PAUSE]
     if e.get("awaiting"):
         out.append("Still to be priced: #" + ", #".join(str(i) for i in e["awaiting"]) + " were made before the last "
                    "of these trades and are in the ledger without market data. If the ledger prices one of them it "

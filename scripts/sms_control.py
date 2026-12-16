@@ -260,6 +260,8 @@ def flatten(db: OpsStore, send) -> tuple[bool, str]:
 def status_text(db: OpsStore) -> str:
     pend = approvals.pending(db)
     lines = ["[SGT] status" + ("  ** PAUSED **" if db.paused() else "")]
+    if fade.is_off(db):                           # 2026-12-16: the scoped switch is said where the owner looks first
+        lines.append(f"new alert shorts: PAUSED ({approvals.SHORTS_RESUME} to allow them again)")
     lines += digest.book_lines(db, datetime.now(ET).date()) or ["book: flat"]
     lines.append(broker_line())
     lines.append(size_line(db))
@@ -293,6 +295,30 @@ def size_command(db: OpsStore, sms: Sms, usd: int | None, sid: str) -> str:
     return ""                                      # the challenge text is the reply
 
 
+def pause_shorts(db: OpsStore, sid: str) -> str:
+    """PAUSE SHORTS (owner 2026-12-16): no NEW alert-short entries, from now until RESUME SHORTS. It sets the short
+    book's own off switch (``fade.OFF_FLAG``, in use since 2026-11-12 and until now set only by hand), so every report
+    already understands it: an alert the book would have shorted is recorded as "book off", is still scored by the
+    forward record, and is still traded by the long book. Nothing else is touched: open shorts keep their stops
+    and timers (the exit path never reads the switch), the global pause flag, the ARM state and every other book are
+    as they were. No code is asked: it only reduces exposure, like PAUSE and DISARM."""
+    was = fade.is_off(db)
+    db.set_flag(fade.OFF_FLAG, "1")
+    db.audit("shorts_pause", sid=sid, already=was)
+    return ("SHORTS PAUSED: no new alert shorts" + (" (they were already paused)" if was else "") + ". Open shorts "
+            "keep their stops and timers; every other book keeps trading. " + approvals.SHORTS_RESUME
+            + " allows them again (sends a code).")
+
+
+def resume_shorts(db: OpsStore, approval_id: int, sid: str) -> str:
+    """RESUME SHORTS with its code: new alert-short entries are allowed again. The global pause is not touched."""
+    db.set_flag(fade.OFF_FLAG, "0")
+    db.audit("shorts_resume", sid=sid)
+    approvals.finish(db, approval_id, True, "shorts resumed")
+    return ("SHORTS RESUMED: new alert shorts are allowed again."
+            + (" Trading as a whole is still PAUSED: RESUME restarts it." if db.paused() else ""))
+
+
 def apply_size(db: OpsStore, usd: int, sid: str) -> str:
     db.set_flag(fade.SIZE_FLAG, str(usd))
     db.audit("size", usd=usd, sid=sid)
@@ -313,6 +339,8 @@ def handle(db: OpsStore, sms: Sms, cmd: approvals.Command | None, sid: str) -> s
         voided = approvals.pause(db)
         return ("PAUSED: pending requests expired" + (f", {voided} approved entries cancelled" if voided else "")
                 + ". Exits still apply. RESUME to restart.")
+    if cmd.verb == approvals.SHORTS_PAUSE:
+        return pause_shorts(db, sid)
     if cmd.verb == "PAPER":
         db.set_flag("pilot_fade_live", "0")
         db.audit("paper", sid=sid)
@@ -323,7 +351,7 @@ def handle(db: OpsStore, sms: Sms, cmd: approvals.Command | None, sid: str) -> s
                 "exit on their rules.")
     if cmd.verb == "SIZE" and cmd.code is None:
         return size_command(db, sms, cmd.amount, sid)
-    if cmd.verb in ("RESUME", "FLATTEN", "ARM", "REAL") and cmd.code is None:
+    if cmd.verb in ("RESUME", approvals.SHORTS_RESUME, "FLATTEN", "ARM", "REAL") and cmd.code is None:
         if approvals.challenge(db, sms.send, cmd.verb.lower()) is None:
             return f"A {cmd.verb} code was already sent and is still valid (10 min); reply {cmd.verb} <code>."
         return ""                                  # the challenge text is the reply
@@ -360,6 +388,8 @@ def handle(db: OpsStore, sms: Sms, cmd: approvals.Command | None, sid: str) -> s
                 return f"SIZE not changed: ${usd:,} is now over {fade.MAX_WEIGHT:.0%} of the book (${top:,.0f})."
             approvals.finish(db, row["id"], True, f"size {usd}")
             return apply_size(db, usd, sid)
+        if action == approvals.SHORTS_RESUME.lower():
+            return resume_shorts(db, row["id"], sid)
         if action == "resume":
             db.set_flag("paused", "0")
             db.set_flag("pilot_kill", "0")         # RESUME is the owner's deliberate restart of the real pilot too

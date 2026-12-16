@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from sgt.core import runas
+
 DB_PATH = Path("reports/ops/ops.db")
 
 SCHEMA = """
@@ -273,6 +275,7 @@ SPOOL_MAX_BYTES, SPOOL_MAX_LINES = 5_000_000, 20_000
 
 class OpsStore:
     def __init__(self, path: Path = DB_PATH) -> None:
+        runas.check(path)                   # 2026-12-16: never created or migrated by root in the job user's place
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.decide_lost = 0                # decision lines this process could neither write nor spool

@@ -8,6 +8,7 @@ owner_phone (keychain or SGT_SECRET_*). Bodies are untrusted: truncated here, pa
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -26,6 +27,9 @@ MAX_PARTS = 4                                      # one text is never more than
 CUT_NOTE = "\n… cut here: the rest is on the site"
 BODY_MAX = 200
 TIMEOUT_S = 10.0
+LIST_PAGE = 400                                    # rows asked for in one read of the carrier's list
+MESSAGE_ID = re.compile(r"^(?:SM|MM)[0-9a-f]{32}$")   # the carrier's own id of one message (not a secret: it opens
+#                                                       nothing without the account's key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +81,65 @@ class Sms:
                 #                                     say so too, or the retry texts that part twice (status 0 = none)
             if r.status_code >= 400:
                 raise SmsError(r.status_code, sent=k)
+
+    def send_one(self, body: str, validity_s: int | None = None) -> dict:
+        """Send ONE message and return what the carrier answered: ``{"id", "status"}`` (2026-12-16, owner: "Check
+        the carrier's documented behavior and the actual lookup method"). ``id`` is the carrier's id of the message
+        it created (None when its answer held none): the message is looked up by it afterwards (``fetch``), which
+        does not depend on when a list starts to show it.
+
+        ``validity_s``: the carrier's ``ValidityPeriod``. Its documentation (Message resource, create parameters,
+        read 2026-12-16): "The maximum length in seconds that the Message can remain in Twilio's outgoing message
+        queue. If a queued Message exceeds the validity_period, the Message is not sent." Default 36,000 s. The
+        same pages document NO idempotency key for creating a message, so a request that got no answer cannot be
+        repeated safely: the caller keeps it as unknown.
+
+        Raises ``SmsError`` when the gateway refused (no message was created) and ``httpx.HTTPError`` when no answer
+        came back: whether a message was created is then NOT known."""
+        data = {"From": self.from_number, "To": self.owner, "Body": body}
+        if validity_s is not None:
+            data["ValidityPeriod"] = str(int(validity_s))
+        r = self._c.post("/Messages.json", data=data)
+        if r.status_code >= 400:
+            raise SmsError(r.status_code)
+        try:
+            j = r.json()
+        except ValueError:
+            j = None
+        j = j if isinstance(j, dict) else {}
+        mid, status = j.get("sid"), j.get("status")
+        return {"id": mid if isinstance(mid, str) and MESSAGE_ID.match(mid) else None,
+                "status": status[:20] if isinstance(status, str) else None}
+
+    def fetch(self, message_id: str) -> tuple[str, dict | None]:
+        """The carrier's own record of one message: ("found", row), ("absent", None) when the carrier has no such
+        message, ("unread", None) when it could not be read. One bounded read-only request; the row is external
+        data, returned as it came."""
+        if not isinstance(message_id, str) or not MESSAGE_ID.match(message_id):
+            return "unread", None
+        try:
+            r = self._c.get(f"/Messages/{message_id}.json")
+            if r.status_code == 404:
+                return "absent", None
+            row = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return "unread", None
+        return ("found", row) if isinstance(row, dict) and row.get("sid") == message_id else ("unread", None)
+
+    def listed(self, since) -> tuple[list, bool] | None:
+        """(the carrier's messages TO THE OWNER sent on or after ``since``'s UTC date, newest first; whether that
+        is the whole list). None when it could not be read. The list is whole when the carrier names no further
+        page: only then does a message's absence from it say anything. One bounded read-only request."""
+        try:
+            day = since.astimezone(timezone.utc).date().isoformat()
+            r = self._c.get("/Messages.json", params={"To": self.owner, "DateSent>": day, "PageSize": LIST_PAGE})
+            j = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        rows = j.get("messages") if isinstance(j, dict) else None
+        if not isinstance(rows, list):
+            return None
+        return rows, not j.get("next_page_uri") and len(rows) < LIST_PAGE
 
     def inbound(self, since: datetime) -> list[Inbound]:
         """Owner -> runner messages dated on/after ``since``'s UTC day, oldest first."""

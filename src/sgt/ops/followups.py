@@ -16,6 +16,15 @@ Four items, each with its trigger and its evidence:
   started watch or an incomplete one is not that). Taken from the report's own AI line.
 - the first-25 short review (``sgt.ops.early_review``): read after the nightly ledger run; its line is shown here.
 
+Owner 2026-12-16: "Complete the scheduled self-test automatically and verify the actual send and carrier receipt.
+Report its outcome through the existing workflow." and "report unresolved delivery without blindly resending":
+
+- ``selftest``: the newest test text queued through ``tracked_text`` (key ``selftest_<date>``): done when the carrier's
+  receipt says delivered; a fault when it could not be delivered or its delivery is not known. Shown only when a
+  test text was ever queued.
+- ``texts``: every other tracked text whose delivery is not confirmed (unknown, unresolved, failed, no receipt),
+  named once per state, and every night for as long as it is unknown. No text is sent about a text.
+
 Nothing here waits for, asks for or causes a trade: every check reads records that the books and the collector write
 anyway. ``lines`` only READS (the report may fail to send); ``commit`` stores what the report said, after it was
 sent, so a completion is reported exactly once and a report that never went out reports it again. A material fault
@@ -42,7 +51,13 @@ ENTRY_SINCE = "2026-12-16"               # the first session whose entries are a
 NAMES = {"evidence": "evidence capture in regular hours", "entry_look": "first entry under the newest entry check",
          "ai_window": "first verified analysis-off window"}
 REVIEW = "review"
+SELFTEST, TEXTS = "selftest", "texts"
+SELFTEST_PREFIX = "selftest_"            # tracked-text keys of the send-path test texts
+SELFTEST_TITLE = "send-path self-test (one test text)"
+BRIEF = {**NAMES, SELFTEST: "send-path self-test", REVIEW: "first-25 short review", TEXTS: "a text's delivery"}
+SEEN_MAX = 100                           # text keys remembered as already named
 SAID_MAX = 900
+MARKS = {COMPLETE: "✅ done", FAULT: "⚠️ FAULT", WAITING: "waiting"}
 
 
 def _load(db: OpsStore) -> dict:
@@ -153,6 +168,38 @@ def ai_window(kind: str | None, said: str) -> tuple[str, str]:
                      else "analysis is ON or the watch could not be read: no off-window to verify")
 
 
+def selftest(db: OpsStore) -> tuple[str, str, bool, str] | None:
+    """(state, words, whether the text is closed, its key) of the newest send-path test text; None when none was
+    ever queued."""
+    sts = tracked_text.states(db, SELFTEST_PREFIX)
+    if not sts:
+        return None
+    st = max(sts, key=lambda s: str(s.get("queued_at") or ""))
+    said = f"test text {st['key'][len(SELFTEST_PREFIX):]}: {tracked_text.said(st)}"
+    if st["phase"] == tracked_text.DELIVERED:
+        return COMPLETE, (said + f"; sent {_et(st.get('sent_at') or st.get('sending_at'))}, receipt read "
+                          f"{_et(st.get('closed_at'))}. The real send and the carrier's receipt both worked on the "
+                          "path the first-25 result will use."), True, st["key"]
+    if st["phase"] in tracked_text.NOT_CONFIRMED:
+        return FAULT, said, st["phase"] in tracked_text.CLOSED, st["key"]
+    return WAITING, said, False, st["key"]
+
+
+def texts(db: OpsStore, seen: dict) -> tuple[str, dict] | None:
+    """(words, the keys named so far) for tracked texts whose delivery is not confirmed and that no other line
+    names; None when there is nothing new to say. An unknown one is said every night for as long as it is unknown."""
+    own = (SELFTEST_PREFIX, early_review.KEY)        # the self-test and the review's texts have their own lines
+    bad = [s for s in tracked_text.states(db)
+           if s["phase"] in tracked_text.NOT_CONFIRMED and not str(s["key"]).startswith(own)]
+    say = [s for s in bad if s["phase"] == tracked_text.UNKNOWN or seen.get(s["key"]) != s["phase"]]
+    if not say:
+        return None
+    said = "; ".join(f"{s['key']}: {tracked_text.said(s)}" for s in say[:5])
+    said += f"; and {len(say) - 5} more" if len(say) > 5 else ""
+    kept = {**seen, **{s["key"]: s["phase"] for s in say}}
+    return said, dict(list(kept.items())[-SEEN_MAX:])
+
+
 def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None, str] = (None, "")) -> list[str]:
     """The block for the nightly report: every item not yet reported as complete. A READ: what it found goes into
     ``marks[MARK]`` and is stored by ``commit`` once the report has been sent. Nothing when every item is done."""
@@ -169,8 +216,28 @@ def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None,
             state, said = WAITING, "⚠️ the check could not be read tonight (fault logged)"
         at = iso(now)
         new[name] = {"state": state, "said": said[:SAID_MAX], "at": at}
-        mark = {COMPLETE: "✅ done", FAULT: "⚠️ FAULT", WAITING: "waiting"}[state]
-        out.append(f"• {title}: {mark}: {said}")
+        out.append(f"• {title}: {MARKS[state]}: {said}")
+    cur = st.get(SELFTEST) if isinstance(st.get(SELFTEST), dict) else {}
+    try:
+        got = selftest(db)
+    except Exception:  # noqa: BLE001 - as above
+        log.exception("self-test state could not be read")
+        got = (WAITING, "⚠️ its state could not be read tonight (fault logged)", False, "")
+    # said until its outcome was in a report that was sent; a LATER test text (another key) is a new item
+    told = cur.get("reported") and (cur.get("state") == COMPLETE or cur.get("final")) and \
+        (got is None or cur.get("key") == got[3])
+    if got is not None and not told:
+        new[SELFTEST] = {"state": got[0], "said": got[1][:SAID_MAX], "at": iso(now), "final": got[2], "key": got[3]}
+        out.append(f"• {SELFTEST_TITLE}: {MARKS[got[0]]}: {got[1]}")
+    cur = st.get(TEXTS) if isinstance(st.get(TEXTS), dict) else {}
+    try:
+        got = texts(db, cur.get("seen") if isinstance(cur.get("seen"), dict) else {})
+    except Exception:  # noqa: BLE001 - as above
+        log.exception("tracked texts could not be read")
+        got = ("their states could not be read tonight (fault logged)", {})
+    if got is not None:
+        new[TEXTS] = {"state": FAULT, "said": got[0][:SAID_MAX], "at": iso(now), "seen": got[1]}
+        out.append(f"• ⚠️ text delivery not confirmed (nothing is sent again without evidence): {got[0]}")
     was = st.get(REVIEW) if isinstance(st.get(REVIEW), dict) else {}
     try:
         said, done = early_review.line(db)
@@ -179,7 +246,8 @@ def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None,
         said, done = "⚠️ first-25 short review: its state could not be read tonight (fault logged)", False
     if not was.get("reported"):
         # a result whose text the carrier did not deliver (or never confirmed) is a warning, not a completion
-        lost = not done and any(w in said for w in ("NOT delivered", "no delivery receipt", "could not be completed"))
+        lost = not done and any(w in said for w in ("NOT delivered", "no delivery receipt", "could not be completed",
+                                                    "UNRESOLVED", "NOT KNOWN"))
         new[REVIEW] = {"state": COMPLETE if done else FAULT if lost else WAITING, "said": said[:SAID_MAX], "at": iso(now)}
         out.append(f"• {said}")
     elif was.get("said") != said[:SAID_MAX]:             # reported as done, and its words changed since (a correction)
@@ -193,8 +261,9 @@ def lines(db: OpsStore, now: datetime, marks: dict | None, ai: tuple[str | None,
 def brief(new: dict | None) -> str | None:
     """One sentence for the short nightly text: what completed or faulted tonight. None when nothing did."""
     new = new or {}
-    done = [NAMES.get(k, "first-25 short review") for k, v in new.items() if v.get("state") == COMPLETE]
-    bad = [NAMES.get(k, "first-25 short review (its text or its check)") for k, v in new.items() if v.get("state") == FAULT]
+    done = [BRIEF.get(k, k) for k, v in new.items() if v.get("state") == COMPLETE]
+    bad = [BRIEF.get(k, k) + (" (its text or its check)" if k == REVIEW else "") for k, v in new.items()
+           if v.get("state") == FAULT]
     said = ([f"⚠️ automatic check fault: {'; '.join(bad)}"] if bad else []) + \
            ([f"✅ automatic check{'s' if len(done) > 1 else ''} done: {'; '.join(done)}"] if done else [])
     return ". ".join(said) + " (report page)." if said else None
@@ -207,7 +276,7 @@ def commit(db: OpsStore, new: dict | None, now: datetime) -> None:
     st = _load(db)
     for name, v in new.items():
         cur = st.get(name) if isinstance(st.get(name), dict) else {}
-        keep = {**v, "reported": v["state"] in (COMPLETE, UPDATE)}
+        keep = {**v, "reported": v["state"] in (COMPLETE, UPDATE) or bool(v.get("final"))}
         if v["state"] != COMPLETE and cur.get("first_at"):
             keep["first_at"] = cur["first_at"]
         keep.setdefault("first_at", v["at"])

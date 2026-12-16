@@ -10,7 +10,9 @@ same strategy supersedes the pending one. Five wrong codes within an hour pause 
 everything pending (a spoofed sender cannot see the codes, which only go to the owner's phone).
 Control: PAUSE / DISARM (no code, fail-closed direction), RESUME / FLATTEN / ARM (challenge code first),
 STATUS, PENDING, CMDS. SIZE shows the fade trade size; SIZE <dollars> lowers it at once and raising it needs a
-code (``SIZE <dollars> <code>``; owner 2026-11-09). ARM enables the fast alert-fade book for the current ET trading day only (2026-11-03). Twilio reserves YES/STOP/HELP/START, so they are not used.
+code (``SIZE <dollars> <code>``; owner 2026-11-09). PAUSE SHORTS stops NEW alert-short entries only (no code;
+open shorts keep their stops and timers, every other book keeps trading) and RESUME SHORTS (challenge code first)
+allows them again (owner 2026-12-16). ARM enables the fast alert-fade book for the current ET trading day only (2026-11-03). Twilio reserves YES/STOP/HELP/START, so they are not used.
 """
 from __future__ import annotations
 
@@ -32,12 +34,17 @@ MAX_BAD_CODES = 5
 BAD_WINDOW = timedelta(hours=1)
 CONTROL_TTL = timedelta(minutes=10)
 STALE_EXECUTING = timedelta(minutes=30)
-_CODED = re.compile(rf"^(?:(OK|NO)\s+(\d{{{TRADE_DIGITS}}}|\d{{{CODE_DIGITS}}})|(RESUME|FLATTEN|ARM|REAL)\s+(\d{{{CODE_DIGITS}}}))$")
+# Owner 2026-12-16: "add a clearly named, owner-invoked command for pausing new alert-short entries only. ... Keep the
+# global PAUSE command's behavior unchanged." Two words, so that neither can be read as the global command: the
+# patterns are anchored, "PAUSE" alone is still the global pause and "RESUME <code>" the global resume.
+SHORTS_PAUSE, SHORTS_RESUME = "PAUSE SHORTS", "RESUME SHORTS"
+_CODED = re.compile(rf"^(?:(OK|NO)\s+(\d{{{TRADE_DIGITS}}}|\d{{{CODE_DIGITS}}})|({SHORTS_RESUME}|RESUME|FLATTEN|ARM|REAL)\s+(\d{{{CODE_DIGITS}}}))$")
 # SIZE [$]<dollars> [<6-digit code>]; dollars as 10000, 10,000 or $10000.
 _SIZE = re.compile(rf"^SIZE(?:\s+\$?(\d{{1,3}}(?:,\d{{3}})+|\d{{1,7}}))?(?:\s+(\d{{{CODE_DIGITS}}}))?$")
-_WORD = re.compile(r"^(STATUS|PENDING|PAUSE|RESUME|FLATTEN|ARM|DISARM|REAL|PAPER|CMDS|\?)$")
+_WORD = re.compile(rf"^({SHORTS_PAUSE}|{SHORTS_RESUME}|STATUS|PENDING|PAUSE|RESUME|FLATTEN|ARM|DISARM|REAL|PAPER|CMDS|\?)$")
 
-HELP = ("SGT commands: STATUS, PENDING, PAUSE, RESUME (sends a code), FLATTEN (sends a code), "
+HELP = ("SGT commands: STATUS, PENDING, PAUSE, RESUME (sends a code), PAUSE SHORTS (new alert shorts only; open "
+        "ones keep their exits) / RESUME SHORTS (sends a code), FLATTEN (sends a code), "
         "ARM (sends a code; fast trades for today) / DISARM, REAL (sends a code; real-money fade shorts at "
         "Schwab, still needs ARM each day) / PAPER (real off now), SIZE (fade $ per trade) / SIZE 10000 (set it; "
         "raising sends a code), OK 42 / NO 42 to answer a trade request.")
@@ -143,7 +150,7 @@ def answer(db: OpsStore, cmd: Command, sid: str, now: datetime | None = None) ->
     """Apply an OK/NO/RESUME/FLATTEN code. Returns (reply text, the decided row or None)."""
     now = now or utcnow()
     expire(db, now)
-    want_kind = "control" if cmd.verb in ("RESUME", "FLATTEN", "ARM", "REAL", "SIZE") else None
+    want_kind = "control" if cmd.verb in ("RESUME", SHORTS_RESUME, "FLATTEN", "ARM", "REAL", "SIZE") else None
     with db.tx() as c:
         row = c.execute("SELECT * FROM approvals WHERE status='pending' AND code=?", (cmd.code,)).fetchone()
         ok = row is not None and ((row["kind"] == "control") == (want_kind == "control"))
@@ -216,13 +223,15 @@ def lockout(db: OpsStore, now: datetime) -> None:
 
 
 def challenge(db: OpsStore, send, action: str, now: datetime | None = None, usd: int | None = None) -> int | None:
-    """RESUME / FLATTEN / ARM / REAL / SIZE: text a one-time code that must be echoed back (SIZE: with its amount)."""
+    """RESUME / RESUME SHORTS / FLATTEN / ARM / REAL / SIZE: text a one-time code that must be echoed back (SIZE:
+    with its amount). The code is bound to its action: a RESUME SHORTS code never resumes all trading, or the reverse."""
     now = now or utcnow()
     expire(db, now)
     with db.tx() as c:
         if c.execute("SELECT 1 FROM approvals WHERE status='pending' AND strategy=?", (f"control:{action}",)).fetchone():
             return None                       # one live challenge per action: a spoofed repeat cannot replace it
-    what = {"resume": "Resume trading", "flatten": "FLATTEN: close every broker position and zero the approved book",
+    what = {"resume": "Resume trading", SHORTS_RESUME.lower(): "RESUME SHORTS: allow new alert-short entries again",
+            "flatten": "FLATTEN: close every broker position and zero the approved book",
             "arm": f"ARM fast alert-fade trades for {now.astimezone(ET):%a %m-%d} (auto-entry, capped)",
             "real": "REAL: real-money fade shorts at Schwab on ARMed days ($10k cap, stop held at Schwab)",
             "size": f"SIZE: paper fade trades ${usd or 0:,} each from the next entry"}
