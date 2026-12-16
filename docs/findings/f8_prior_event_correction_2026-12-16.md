@@ -90,6 +90,9 @@ nightly settlement, hours before the next session). Nothing else changes:
 - Price and window refusals, the 7-day window, same-day alerts: as before.
 - The would-have result (`wh_net`) is never read by the rule; only the bar's existence and price.
 - Every decision made from the deploy on carries `repeat-v2` in its rule label. Earlier rows keep theirs.
+- One known edge, in the direction the rule already accepts (a refusal): the row passed the entry-window check on the
+  alert's own minute, and the official bar can start up to 5 minutes later. In the window's last minutes the
+  correction can count a bar the research places just after 15:44. The bar's time is not stored on the row.
 
 Not reachable the same way: the same-day rule (first event per stock and day). The official bars are not available
 inside the session, so a first alert our feed is silent on cannot be known as an event before a later alert of that

@@ -10,7 +10,8 @@ the same. No result, and ``wh_note`` says why, when there was no regular-hours t
 
 A MEASUREMENT: never part of a book value, a total or a text. One FACT of it is read by a rule since 2026-12-16
 (repeat-v2, ``fade.prior_alert``): ``wh_entry`` on a row our feed showed no print for is the official record that
-the tested entry bar existed, and its price; the would-have result itself (``wh_net``) is never read by a rule. A short on a stock with no shares listed at IBKR at
+the tested entry bar existed, and its price; the would-have result itself (``wh_net``) is never read by a rule.
+A short on a stock with no shares listed at IBKR at
 the alert could not have been placed at that broker then (one broker, one time): its number says what the gate cost or saved on paper, not what was available.
 ``short_from`` is also the official result of a short that WAS taken but is not a tested event (``fade_live``).
 """

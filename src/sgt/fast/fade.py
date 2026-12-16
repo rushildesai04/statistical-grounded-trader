@@ -239,6 +239,8 @@ RULE_VERSION = ("fade 2026-11-21: F6 no-news, F7 beta<3 (unknown = no short), F8
 # took effect with the deploy of this change (docs/PLAYBOOK.md, section 5, 2026-12-07).
 # 2026-12-09: lines written by runner v144 and earlier carry it without the first-event-v2 part (owner 2026-12-09).
 # 2026-12-09: lines written by runner v146 and earlier carry it without the first-event-v3 part (owner's decision D3).
+# 2026-12-16: lines written by runner v166 and earlier carry it without the repeat-v2 part (a correction, section 2 of
+# docs/PLAYBOOK.md; docs/findings/f8_prior_event_correction_2026-12-16.md).
 RECORDED = ("status", "reason", "news_own", "beta")     # a row update that touches one of these is a decision
 
 
@@ -404,7 +406,10 @@ def prior_alert(db: OpsStore, symbol: str, day: date) -> str | None:
     OUR one-exchange feed showed no print. When the nightly official bars put a tested entry bar priced $1-50 on that
     row (``wh_entry``: the open of the first regular-hours minute at or after alert + 10 s, within 5 minutes, written by
     ``sgt.fast.would_have`` at settlement), the alert IS an event of the research and counts. With no official record
-    yet (settlement has not scored the row) it stays uncounted, as before."""
+    yet (settlement has not scored the row) it stays uncounted, as before. One known edge, in the conservative direction
+    the rule already accepts: the row passed the entry-window check on the alert's own minute, while the official bar can
+    start up to 5 minutes later, so in the window's last minutes this can count a bar the research places just outside
+    09:30-15:44 (the bar's time is not stored)."""
     lo, hi = (day - timedelta(days=REPEAT_DAYS)).isoformat(), (day - timedelta(days=1)).isoformat()
     marks = ",".join("?" * len(NOT_EVENT_SKIPS))
     with db.tx() as c:
