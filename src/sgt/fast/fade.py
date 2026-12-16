@@ -88,7 +88,10 @@ BETA_UNKNOWN = "beta unknown at entry (no beta, no short)"
 NO_REPEAT, REPEAT_DAYS = True, 7
 REPEAT_REASON = "alerted in the prior 7 days (multi-day runner, amendment F8)"
 NO_PRINT_REASON = "no trade print within 5 min (halted or no quote)"
-# Skips that show the alert had no tested entry bar (not an event); "no quote within 5 min" is the pre-11-09 wording.
+# Skips where OUR FEED showed no tested entry bar; "no quote within 5 min" is the pre-11-09 wording. One exchange's
+# silence is not the tape's: of the 28 such skips scored from 2026-11-12 to 2026-12-15, the official bars show a tested
+# entry bar priced $1-50 for 10 (docs/findings/f8_prior_event_correction_2026-12-16.md). Such a skip is "not an event"
+# for the repeat rule only until the official record says otherwise (``prior_alert``, repeat-v2).
 NOT_EVENT_SKIPS = (NO_PRINT_REASON, "no quote within 5 min", "session closed before entry")
 # Listener recovery 2026-11-22: the stock DID trade in the tested entry bar, but no print came after the listener was
 # back (a recovered alert, or a restart with the alert waiting). An operational skip, like "alert received late": the
@@ -229,7 +232,9 @@ RULE_VERSION = ("fade 2026-11-21: F6 no-news, F7 beta<3 (unknown = no short), F8
                 "holds the stock's slot for the day; a later alert is recorded with its row id, not shorted; unknown "
                 "qualification = not shorted | first event 2026-12-09 (first-event-v2): an alert refused for borrow at "
                 "its entry holds the slot as well | first event 2026-12-09 (first-event-v3): so does one refused at its "
-                "entry because its beta was unknown or because the book was off")
+                "entry because its beta was unknown or because the book was off | repeat 2026-12-16 (repeat-v2): a "
+                "prior alert our feed showed no print for counts as an event once the official bars show its "
+                "tested entry bar priced $1-50")
 # 2026-12-07: decision lines written by runner v137 and earlier carry the label without the first-event part; the rule
 # took effect with the deploy of this change (docs/PLAYBOOK.md, section 5, 2026-12-07).
 # 2026-12-09: lines written by runner v144 and earlier carry it without the first-event-v2 part (owner 2026-12-09).
@@ -393,15 +398,22 @@ def prior_alert(db: OpsStore, symbol: str, day: date) -> str | None:
     operational skips (paused, late, not approved): real alerts whose price and entry bar were never checked, so the
     live set can be slightly larger than the tested one (review 2026-11-12: 4 of 100 live decisions, all OMH, a true
     multi-day runner). It never counts alerts shown not to be events: price/window filters and NOT_EVENT_SKIPS. A row
-    that settlement later voids still counts until then (rare; same conservative direction)."""
+    that settlement later voids still counts until then (rare; same conservative direction).
+
+    repeat-v2 (2026-12-16, a correction to the tested definition, not a new rule): a NOT_EVENT_SKIPS row says only that
+    OUR one-exchange feed showed no print. When the nightly official bars put a tested entry bar priced $1-50 on that
+    row (``wh_entry``: the open of the first regular-hours minute at or after alert + 10 s, within 5 minutes, written by
+    ``sgt.fast.would_have`` at settlement), the alert IS an event of the research and counts. With no official record
+    yet (settlement has not scored the row) it stays uncounted, as before."""
     lo, hi = (day - timedelta(days=REPEAT_DAYS)).isoformat(), (day - timedelta(days=1)).isoformat()
     marks = ",".join("?" * len(NOT_EVENT_SKIPS))
     with db.tx() as c:
         r = c.execute("SELECT MAX(session) FROM fade_trades WHERE symbol=? AND session BETWEEN ? AND ? AND ("
                       "status IN ('ask','pending','open','est_closed','settled') "
                       f"OR (status='skipped' AND reason NOT IN ({marks})) "
+                      f"OR (status='skipped' AND reason IN ({marks}) AND wh_entry BETWEEN ? AND ?) "
                       f"OR (status='filtered' AND reason IN ({','.join('?' * len(EVENT_FILTERS))})))",
-                      (symbol, lo, hi, *NOT_EVENT_SKIPS, *EVENT_FILTERS)).fetchone()
+                      (symbol, lo, hi, *NOT_EVENT_SKIPS, *NOT_EVENT_SKIPS, PRICE_MIN, PRICE_MAX, *EVENT_FILTERS)).fetchone()
     return r[0] if r else None
 
 
