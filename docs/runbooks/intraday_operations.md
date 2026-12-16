@@ -544,19 +544,58 @@ a trade. State is in the `flags` table of the operations database, so a restart 
 **The first-25 text.** `sgt.ops.early_review` reads `exec_book.early("short")`: the plain mean of the first 25 trades of
 the registered sample, never the all-trades mean that `exec_book.review` shows while it collects. The recommendation
 follows from that one number and the registered -5% line; no later trade and no other study is read. Under the line
-it asks the pause question; nothing is paused by the runner (no text command pauses this book alone: `PAUSE` stops
-every book). A check that cannot be completed (the review's state and the average disagree, a result that is not a
+it asks the pause question and names the exact command (`PAUSE SHORTS`, below); nothing is paused by the runner. A check that cannot be completed (the review's state and the average disagree, a result that is not a
 plausible fraction, a ledger that lost its trades) gives no number: the fault is kept and one notice is texted,
 however many nights it fails. A trade priced later that changes the first 25 is read again; a text follows only if the
 conclusion changed (at most 3 corrections).
 
-**Sent once, receipt followed** (`sgt.ops.tracked_text`). The text is queued under a key that can be queued once,
-ever. The every-minute job (`sms_control.py poll`) writes "sending" before the request leaves, so two jobs cannot both
-send and a job killed mid-send does not send again: the next minute looks the text up in the carrier's own list (the
-receipt mechanism of `sgt.ops.delivery`). It is sent again only when the gateway refused it, when the carrier's list
-does not hold it 10 minutes after the attempt began, or on a final "undelivered" / "failed": 3 attempts at most,
-5 minutes apart. A text with no receipt is never sent again; after 24 hours it is closed as "no receipt" and the
-nightly report says so. The site's link is put in at the send and is not stored.
+**Sent once, receipt followed** (`sgt.ops.tracked_text`; reworked 2026-12-16). The text is queued under a key that
+can be queued once, ever. The every-minute job (`sms_control.py poll`) writes "sending" before the request leaves, so
+two jobs cannot both send and a job killed mid-send does not send again.
+
+How a send is looked up. The carrier's answer to the request holds its own id of the message it created; that id is
+kept in the text's state (not in the audit) and the message is read BY IT (`Sms.fetch`, one exact record). The
+carrier documents no idempotency key for creating a message (Twilio, Message resource and "Requests to Twilio", read
+2026-12-16), so a request that got no answer cannot simply be repeated.
+
+| What happened at the send | State | What follows |
+|---|---|---|
+| answered, message created | `sent` | read by its id until `delivered` / `read` (done) or `failed` / `undelivered` |
+| refused (HTTP 4xx) | `retry` | no message was created: sent again after 5 min |
+| no answer: timeout, broken connection, HTTP 5xx, the job died | `unknown` | reconciled against the carrier's list of messages to the owner (`Sms.listed`), found by the text's own words; reported every night while unknown |
+
+A text is sent again ONLY on evidence that the attempt before cannot deliver any more, 3 attempts at most: (1) the
+gateway refused it; (2) the carrier's final verdict is `failed` or `undelivered`; (3) for an `unknown` attempt: every
+request carries the carrier's `ValidityPeriod` of 15 minutes ("If a queued Message exceeds the validity_period, the
+Message is not sent"), and 30 minutes after that limit the carrier's WHOLE list (no further page) still holds no
+message with these words. "Not in the list" by itself, an unreadable list, or a list that is not whole never sends
+anything. An accepted text with no verdict is closed after 24 hours as "no receipt"; an unknown attempt that could not
+be reconciled is closed as "unresolved". Neither is sent again; the nightly report names both.
+
+The trade-off that remains: rule (3) rests on the carrier's list being complete 30 minutes after the limit, which the
+carrier does not document. If a created message appeared later than that, the owner would get the text twice. In the
+other direction, a text closed as "unresolved" or "no receipt" may never have arrived and is not sent again: the
+result is then in the nightly report and on the report page only. The site's link is put in at the send and is not
+stored.
+
+**Self-test of that path.** A test text queued under a key `selftest_<date>` is reported in the same nightly block:
+done when the carrier's receipt says delivered (with the send time and the receipt time), a fault when it failed or
+its delivery is not known. The nightly text carries one sentence for either.
+
+**Pausing new alert shorts only** (owner 2026-12-16). Text `PAUSE SHORTS`: no new alert-short entries from then on. No
+code is asked (it only reduces exposure). Open shorts keep their stops and timers; the long book, the model books and
+the global pause are untouched. `RESUME SHORTS` texts a 6-digit code; `RESUME SHORTS <code>` allows new shorts again.
+The command sets the short book's own switch (`fade_off` in the `flags` table), so every report already names the
+state, an alert refused meanwhile is recorded as "book off", is still scored by the forward record and is still seen
+by the long book. `PAUSE` / `RESUME` are unchanged and independent: `RESUME` does not undo `PAUSE SHORTS`, and a
+`RESUME SHORTS` code cannot resume all trading. `STATUS` shows the scoped pause. Nothing pauses by itself.
+
+**Hand commands on the runner run as the job user** (owner 2026-12-16). A `fly ssh` session is root; every job is the
+user `sgt`. Twice a root hand command left state the jobs could not write (2026-12-14 a link file, 2026-12-16 a report
+folder). Run a hand command as `/app/deploy/entrypoint.sh as-job <command...>`: the WHOLE command (also its `mkdir`)
+runs as the job user in the volume's folder, and nothing else is made or re-owned. Python refuses the mistake by
+itself: `OpsStore` checks who owns the place before it creates or migrates anything and raises `WrongUser` when the
+process is root and the place is the job user's (`sgt.core.runas`).
 
 **A fault** in one of the three nightly checks (the record differs from the database, an outcome in the record, the
 collector stopped, a real entry without the new record, a request seen while analysis is off) is in the nightly report

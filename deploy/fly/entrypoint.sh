@@ -4,10 +4,21 @@
 set -eu
 # Fly mounts the volume root-owned: fix ownership once, then re-exec unprivileged (uid 10001).
 if [ "$(id -u)" = "0" ]; then
-  mkdir -p "${SGT_HOME:?}" && chown -R sgt:sgt "$SGT_HOME"
+  # `as-job` (below) only drops to the job user: the ownership repair is for the boot, never a cleanup after a hand command
+  if [ "${1:-}" != "as-job" ]; then mkdir -p "${SGT_HOME:?}" && chown -R sgt:sgt "$SGT_HOME"; fi
   exec setpriv --reuid=sgt --regid=sgt --init-groups "$0" "$@"
 fi
 cd "${SGT_HOME:?}"
+# Hand commands (owner 2026-12-16: "use the job-user wrapper consistently and check ownership before mutations").
+# `entrypoint.sh as-job <command...>` runs the WHOLE command as the job user, in the volume's folder: a `fly ssh`
+# session is root, and a root `mkdir` or a root python left state the jobs could not write (2026-12-14, 2026-12-16).
+# Nothing else is done here: no folder is made, no ownership is changed. Python refuses the same mistake by itself
+# (sgt.core.runas).
+if [ "${1:-}" = "as-job" ]; then
+  shift
+  [ "$#" -gt 0 ] || { echo "usage: entrypoint.sh as-job <command...>" >&2; exit 2; }
+  exec "$@"
+fi
 mkdir -p reports/feed_trial reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent

@@ -85,8 +85,8 @@ def test_a_crossed_line_asks_the_pause_question_once_in_the_owners_format(world)
     assert queued(db) == {er.KEY: (
         "SGT short review: the first 25 qualifying trades averaged -6.3% after the model's costs. That is under the "
         "registered -5% pause line. Recommended next step: pause new alert shorts (paper) while you decide. Decision "
-        "needed: pause this book, or keep collecting to the 50-trade review? Tell Claude: texting PAUSE would stop "
-        "every book. Details: {report}")}
+        "needed: pause them, or keep collecting to the 50-trade review? To pause only new alert shorts, text PAUSE "
+        "SHORTS (open shorts keep their exits; nothing pauses by itself). Details: {report}")}
     saved = json.loads(out.read_text())
     assert saved["mean"] == pytest.approx(-0.063) and saved["crossed"] is True and saved["counted_now"] == 26
     assert len(saved["trades"]) == 25 and saved["trades"][-1][1] == 924 and saved["threshold"] == -0.05
@@ -97,7 +97,8 @@ def test_a_crossed_line_asks_the_pause_question_once_in_the_owners_format(world)
     assert list(queued(db)) == [er.KEY] and json.loads(out.read_text())["evaluated_at"] == saved["evaluated_at"]
     page = (led.parent / "reports/charts/report.html").read_text()
     assert "Registered early look of the alert short book" in page and "#900 (2026-12-01) to #924 (2026-12-13)" in page
-    assert "the early look can never keep a book" in page and "PAUSE stops every book" in page
+    assert "the early look can never keep a book" in page and "PAUSE alone stops every book" in page
+    assert "To pause only NEW alert shorts, text PAUSE SHORTS" in page and "never pauses anything by itself" in page
     assert "net of modeled spread and delay" in page and "execution feasibility not established" in page
     with db.read() as c:                             # nothing was paused, sized or changed by the read
         assert c.execute("SELECT COUNT(*) FROM flags WHERE key IN ('paused','fade_off','disarmed')").fetchone()[0] == 0
