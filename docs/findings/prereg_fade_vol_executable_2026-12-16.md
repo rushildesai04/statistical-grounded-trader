@@ -183,3 +183,36 @@ Computed after the run to describe what the registered weight does to losses; it
 Reading: the weight raises the average in both parts of the period and deepens the drawdown by about 40%; the jumpy
 group is stopped more often (28% against 6% for the calm group), and with or without the weight the average is
 carried by the best 5% of trades.
+
+## Part B result (run once, 2026-12-16 16:14 to 16:22 ET, after the close; `reports/fade_vol_exec/forward/feed_agreement.json`)
+
+Features only, as narrowed by amendment A1: the 228 forward alerts of the volatility shadow through 2026-12-15 (32
+sessions). No result of any alert was read; the input holds none. Every bar set was read (456 of 456). The script's
+own check: sigma recomputed from the official bars is within 5% of the shadow's figure for 225 of the 225 alerts
+that have one.
+
+| Official sigma group (228 alerts) | alerts | free feed: same group | free feed: another group | free feed: sigma unknown |
+|---|---|---|---|---|
+| under CALM | 36 | 17 | 15 (12 middle, 3 at or above M) | 4 |
+| CALM to under M | 66 | 22 | 24 (all at or above M) | 20 |
+| M and above | 123 | 64 | 2 (middle) | 57 |
+| unknown | 3 | 3 | 0 | 0 |
+
+| Of the 225 alerts whose official sigma is known | count |
+|---|---|
+| sigma known from the free feed as well | 144 (64%) |
+| not known from the free feed (fewer than 10 one-exchange bars in the 30 minutes before the entry) | 81 (36%) |
+| known on both and in the same group | 103 of 144 |
+| known on both and on the same side of M | 115 of 144 (51% of the 225) |
+| known on both and on the wrong side of M | 29 of 144 (27 read as jumpy that are not; 2 the other way) |
+
+Reading. The vol-up weight needs sigma at the decision. The feed the live book reads during the day gives the
+official side of M for about half of the forward alerts (115 of 225). For the group that carries the training effect
+(M and above, 123 alerts) it knows 64 and is silent on 57. Where it errs it errs upward: 27 of the 102 alerts that
+are officially below M read as jumpy on one exchange, which under vol-up sizing would enlarge the positions the
+training sample shows losing. So the registered weight, as defined on official bars, cannot be applied at the
+decision from the current feed for roughly half the alerts. This is a fact about the input, not about the effect:
+the shadow keeps scoring the registered weight on official bars, and the forward decision at 300 alerts is unchanged.
+
+What it does not show: any result by group (none was read); whether a sigma from official bars that are 16 minutes
+old (free) would carry the effect (a different definition, not tested); anything about borrow.
