@@ -101,7 +101,7 @@ The result column of that file is never loaded by the script. Counts only: they 
 real account could have reached, not what it earned. They are read after the close of a session, outside alert
 hours, with the vendor requests of the diagnostic class.
 
-### Amendment A1 to Part B (2026-12-16 10:05 ET, before any Part B input was read and before any Part B number existed)
+### Amendment A1 to Part B (2026-12-16 09:37 ET, before any Part B input was read and before any Part B number existed)
 
 Part B as written above is withdrawn in part. It would have counted the forward alerts by the price test and by a
 stock-loan class of "enough shares, none or too few, no stamp" at two order sizes. Read against earlier decisions
