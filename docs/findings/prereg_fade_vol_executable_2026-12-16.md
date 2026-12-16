@@ -216,3 +216,43 @@ the shadow keeps scoring the registered weight on official bars, and the forward
 
 What it does not show: any result by group (none was read); whether a sigma from official bars that are 16 minutes
 old (free) would carry the effect (a different definition, not tested); anything about borrow.
+
+## Part C (registered 2026-12-16 16:28 ET, before any Part C number existed): would official bars that are 16 minutes old give the same group?
+
+**Why.** Part B shows that the feed the live book reads cannot give the registered sigma at the decision for about
+half the forward alerts. The vendor's plan terms make the official (all-exchange) bars free once they are 15 minutes
+old. So one no-cost question remains before the input problem is called a data-access problem only: is the group an
+alert gets from official bars as they stand 16 minutes before the entry the group it gets from the registered sigma?
+This is a question about an input. It is not a test of the vol-up weight and reads no result.
+
+**Definition (one change, no other).** Delayed sigma = the registered function (`fade_volsize_study.sigma`,
+unchanged: the last 31 completed official minute closes before the knowledge time, at least 11 of them) with the
+knowledge time set to the entry minus 16 minutes (15 minutes of delay plus one minute for the bar to be complete and
+served). The entry itself, CALM and M are unchanged.
+
+**Population and data.** The same 228 forward alerts as Part B, from the same input file (features only: it holds no
+result) and the official bar sets Part B saved. No vendor request. A bar set that cannot be read leaves the field
+unknown.
+
+**Counted, each with its denominator.** Of the alerts whose registered official sigma is known (225 in Part B):
+delayed sigma known / unknown; same group; same side of M; the table of registered group by delayed group; and of the
+official M-and-above alerts how many the delayed sigma reads at or above M, below it, or cannot read.
+
+**Reading rule, fixed now.** "A stand-in worth one forward shadow" only if the delayed sigma is known for at least
+90% of the alerts whose registered sigma is known AND falls on the registered side of M for at least 90% of those it
+knows. Otherwise "not a stand-in". The two 90% figures are working thresholds of mine with no measurement behind
+them; the counts are reported whatever they are, and a result near a threshold is said to be near it.
+
+**What each reading would lead to.** A stand-in changes no size and adopts nothing: it would justify registering one
+record-only forward shadow of the delayed definition, read with the existing one at the 300-alert decision. Not a
+stand-in closes the no-cost route: the registered weight then needs the real-time official tape at the decision, an
+entitlement that is the owner's spending decision.
+
+**Not done.** No result of any alert is read. The training sample is not scored under the delayed definition (that
+would be a performance test of a new variant, and is not run here). Nothing by the price test or by stock loan.
+
+**The 15-minute term, checked once.** One probe on the runner (two bar requests, diagnostic budget class): official
+bars ending 16 minutes before the request, and official bars ending 5 minutes before it. Its outcome is recorded
+with the result. If the first is refused, Part C is moot and is reported as such.
+
+Run once: `python scripts/fade_vol_delayed_agreement.py` (it refuses a second run while its output exists).
