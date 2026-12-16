@@ -176,6 +176,47 @@ not read, and no close-to-close figure is computed here.
 exists: the headline is the as-computed definition; the diagnostic column follows, labelled diagnostic. Neither is dropped,
 re-ordered or re-labelled after the numbers are seen.
 
+## 3b. Proposed extension E1 (2026-12-16): one more column, the registered volatility group
+
+**Status: DRAFT, like the rest of this document. Nothing computed.** Proposed with
+`day_audit_2026-12-15.md` (section 7). It adds no sample, no threshold and no reading date.
+
+**Why.** The strongest lead on the forward scoreboard is sizing by pre-alert volatility
+(`prereg_fade_calmskip_2026-11-08`, challengers `vol up` and `calm skip`, decided once at 300 forward alerts). A
+training-only diagnostic (`prereg_fade_vol_executable_2026-12-16`) found the effect on both sides of the price test.
+Nothing says whether it exists on forward alerts a real account could have sold, and the audits keep finding the
+book's winners among shorts that carry an exclusion flag. Without this column the 300 read decides the volatility
+challengers on every alert only; a split made afterwards would be a second look at alerts already seen.
+
+**What is added.** For every alert of D (section 3a), one more fact: its volatility group, from the value the
+volatility shadow itself stored for that alert (`reports/fade_volup/shadow.csv`, column `sigma`; the registered
+function and constants, nothing recomputed): UNDER CALM, CALM TO UNDER M, M AND ABOVE, UNKNOWN (fewer than 10
+bars, or the alert is not in the shadow). Every alert has exactly one group; the groups sum to D.
+
+**What is reported, once, at the same read as the split.** The two registered statistics of the volatility
+challengers (return per dollar under the `vol up` weight minus equal size; the alerts `calm skip` keeps minus all),
+computed as registered, on these rows, each with its count:
+
+| Row | Alerts |
+|---|---|
+| Headline | SHARES LISTED and not under the price test |
+| Beside it, never pooled | under the price test only; no shares listed only (ZERO LISTED and NOT ON THE LIST shown apart); both; UNKNOWN |
+
+and the count of alerts in each volatility group on each row. No position size is constructed; the "too few
+shares" diagnostic of section 3a is unchanged and is not crossed with the volatility group.
+
+**What it can and cannot say.** It has no verdict of its own and changes neither the volatility challengers'
+registered decision nor F1's. It informs one thing: if `vol up` or `calm skip` reads as ahead at the 300 read and
+its statistic on the headline row is at or below zero, the owner is told that the lead does not sit in alerts a
+real account could have sold, before anything else follows. If the headline row holds fewer than 30 alerts in the
+M AND ABOVE group, the report says in its first line that the row is too small to read and gives the counts only.
+
+**Overlap.** The same alerts as the split and as the volatility shadow; counted once. Sessions before 2026-11-23
+keep their own table (C4) and are labelled development. H1's figures are not read.
+
+**Effort.** One join and one table added to the build of section 5; its tests: every alert in exactly one group,
+UNKNOWN never merged, the too-small line, no size constructed.
+
 ## 4. What this does not do
 
 No new hypothesis, no new sample, no threshold, no early reading. H1 stays sealed and is not touched. The cohort
