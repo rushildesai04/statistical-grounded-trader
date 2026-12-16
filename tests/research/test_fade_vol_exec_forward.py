@@ -1,5 +1,5 @@
-"""Part B of prereg_fade_vol_executable_2026-12-16: composition of the forward alerts. No network, no real data, and
-no result column anywhere in the inputs."""
+"""Part B of prereg_fade_vol_executable_2026-12-16 (as narrowed by amendment A1): could the volatility group have been
+known from the free feed. No network, no real data, no result column, and no price-test or stock-loan class."""
 from __future__ import annotations
 
 import sys
@@ -49,7 +49,6 @@ def minutes(start, closes, low=None):
 @pytest.fixture(autouse=True)
 def no_wait(monkeypatch):
     monkeypatch.setattr(fw, "THROTTLE", 0.0)
-    monkeypatch.setattr(sys.modules["fade_price_test_study"], "THROTTLE", 0.0)
 
 
 def test_no_vendor_request_inside_alert_hours():
@@ -60,22 +59,14 @@ def test_no_vendor_request_inside_alert_hours():
     assert fw.in_alert_hours(datetime(2026, 12, 19, 11, 0, tzinfo=ET)) is False        # a Saturday
 
 
-def test_the_loan_class_needs_a_stamp_and_enough_shares_for_the_order():
-    assert fw.loan(None, 2.0, 1250.0) == "no stamp"
-    assert fw.loan(float("nan"), 2.0, 1250.0) == "no stamp"
-    assert fw.loan(0, 2.0, 1250.0) == "none or too few"
-    assert fw.loan(624, 2.0, 1250.0) == "none or too few"
-    assert fw.loan(625, 2.0, 1250.0) == "enough"
-    assert fw.loan(625, 2.0, 5000.0) == "none or too few"
-    assert fw.loan(625, 0.0, 1250.0) == "no stamp"
-
-
-def test_reach_never_guesses():
-    assert fw.reach(None, "enough") == "unknown"
-    assert fw.reach(False, "no stamp") == "unknown"
-    assert fw.reach(True, "enough") == "under the price test"
-    assert fw.reach(False, "enough") == "sellable at the bid, shares listed"
-    assert fw.reach(False, "none or too few") == "not under the price test, no shares"
+def test_no_alert_is_classified_by_price_test_or_stock_loan():
+    """Amendment A1: the owner's 2026-11-26 rulings. The script holds no such class and reads no stamp."""
+    src = Path(fw.__file__).read_text()
+    code = src[src.index("from __future__"):]
+    for word in ("ib_avail", "price_test", "stamps", "loan", "SIZES", "net"):
+        assert word not in code, word
+    for name in ("loan", "reach", "classify", "SIZES"):
+        assert not hasattr(fw, name)
 
 
 def test_minute_bars_tell_an_empty_session_from_an_unanswered_request(tmp_path):
@@ -96,43 +87,45 @@ def test_minute_bars_tell_an_empty_session_from_an_unanswered_request(tmp_path):
     assert len(c.calls) == n                                                            # the second read is the cache
 
 
-def test_classify_and_counts_read_no_result_and_use_only_what_was_known_at_the_entry(tmp_path):
+def test_recompute_and_counts_read_features_only(tmp_path):
     rng = np.random.default_rng(5)
     jumpy = (10 * np.exp(np.cumsum(rng.normal(0, 0.04, 40)))).tolist()                  # sigma about 0.04: M and above
     calm = (10 * np.exp(np.cumsum(rng.normal(0, 0.005, 40)))).tolist()                  # sigma about 0.005: under CALM
+    mid = (10 * np.exp(np.cumsum(rng.normal(0, 0.02, 40)))).tolist()                    # official: CALM to under M
     day = "2026-12-01"
-    daily_fell = {"bars": [{"t": "2026-11-27T05:00:00Z", "l": 9.0, "c": 10.0}, {"t": "2026-11-30T05:00:00Z", "l": 8.0, "c": 9.5}]}
-    daily_flat = {"bars": [{"t": "2026-11-27T05:00:00Z", "l": 9.9, "c": 10.0}, {"t": "2026-11-30T05:00:00Z", "l": 9.8, "c": 10.0}]}
-    c = Client({("AAA", "1Day", "sip"): Answer(200, daily_fell), ("BBB", "1Day", "sip"): Answer(200, daily_flat),
-                ("AAA", "1Min", "sip"): Answer(200, {"bars": minutes(f"{day} 14:30", jumpy)}),
+    c = Client({("AAA", "1Min", "sip"): Answer(200, {"bars": minutes(f"{day} 14:30", jumpy)}),
                 ("AAA", "1Min", "iex"): Answer(200, {"bars": minutes(f"{day} 14:30", jumpy[:5])}),     # too few free-feed bars
                 ("BBB", "1Min", "sip"): Answer(200, {"bars": minutes(f"{day} 14:30", calm)}),
-                ("BBB", "1Min", "iex"): Answer(200, {"bars": minutes(f"{day} 14:30", calm)})})
+                ("BBB", "1Min", "iex"): Answer(200, {"bars": minutes(f"{day} 14:30", calm)}),
+                ("DDD", "1Min", "sip"): Answer(200, {"bars": minutes(f"{day} 14:30", mid)}),
+                ("DDD", "1Min", "iex"): Answer(200, {"bars": minutes(f"{day} 14:30", jumpy)})})        # the free feed says jumpy
     at = pd.Timestamp(f"{day} 15:10", tz="UTC")
     from fade_volsize_study import sigma
-    ev = pd.DataFrame({"symbol": ["AAA", "BBB", "CCC"], "session": [day] * 3, "entry_ts": [str(at)] * 3, "entry": [10.0, 10.0, 5.0],
-                       "sigma": [sigma(fw.OneDay(fw.minute_bars(c, "AAA", day, "sip", tmp_path)), "AAA", day, at),
-                                 sigma(fw.OneDay(fw.minute_bars(c, "BBB", day, "sip", tmp_path)), "BBB", day, at), np.nan]})
-    stamps = pd.DataFrame({"symbol": ["AAA", "BBB", "BBB"], "session": [day] * 3,
-                           "posted_at": ["2026-12-01T15:09:00+00:00", "2026-12-01T15:09:10+00:00", "2026-12-01T16:00:00+00:00"],
-                           "ib_avail": [1000, 100, 999999]})
-    assert "net" not in ev and "net" not in stamps
-    t = fw.classify(ev, stamps, c, tmp_path)
-    a, b, cc = (t[t.symbol == s].iloc[0] for s in ("AAA", "BBB", "CCC"))
-    assert a.flag is True and a.loan_1250 == "enough" and a.loan_5000 == "enough"       # yesterday fell 10%: carried
-    assert b.flag is False and b.loan_1250 == "none or too few"                          # the FIRST stamp of the day decides
-    assert cc.flag is None and cc.loan_1250 == "no stamp"                                # no bars at all: unknown
-    assert np.isnan(a.sigma_iex) or a.sigma_iex is None                                  # five free-feed bars: not computable
-    assert b.sigma_iex == pytest.approx(b.sigma)
+
+    def official(sym):
+        return sigma(fw.OneDay(fw.minute_bars(c, sym, day, "sip", tmp_path)), sym, day, at)
+
+    ev = pd.DataFrame({"symbol": ["AAA", "BBB", "CCC", "DDD"], "session": [day] * 4, "entry_ts": [str(at)] * 4,
+                       "entry": [10.0, 10.0, 5.0, 10.0], "sigma": [official("AAA"), official("BBB"), np.nan, official("DDD")]})
+    assert st.group(ev.sigma.to_numpy()).tolist() == [st.GROUPS[2], st.GROUPS[0], st.GROUPS[3], st.GROUPS[1]]
+    assert "net" not in ev
+    t = fw.recompute(ev, c, tmp_path)
+    assert list(t.columns) == ["symbol", "session", "sigma", "sigma_sip", "sigma_iex", "sip_read", "iex_read", "iex_bars_before_entry"]
+    a, b, cc, d = (t[t.symbol == x].iloc[0] for x in ("AAA", "BBB", "CCC", "DDD"))
+    assert a.sigma_iex is None or np.isnan(a.sigma_iex)                                  # five free-feed bars: not computable
+    assert a.iex_bars_before_entry == 5
+    assert b.sigma_iex == pytest.approx(b.sigma) and b.sigma_sip == pytest.approx(b.sigma)
+    assert not cc.sip_read and not cc.iex_read                                           # no answer: unknown, never a guess
     r = fw.counts(t)
-    assert r["alerts"] == 3
-    g = r["by_group"]["1250"]
-    assert g[st.GROUPS[2]]["under the price test"] == 1 and g[st.GROUPS[2]]["all"] == 1
-    assert g[st.GROUPS[0]]["not under the price test, no shares"] == 1
-    assert g[st.GROUPS[3]]["unknown"] == 1
-    assert r["feed"]["official_sigma_known"] == 2 and r["feed"]["free_feed_sigma_known"] == 1
-    assert r["feed"]["jumpy_official"] == 1 and r["feed"]["jumpy_official_and_free_feed"] == 0
-    assert sum(1 for x in c.calls if x[1] == "1Day") == 3                                # one daily read a stock
+    assert r["alerts"] == 4 and r["free_feed_bars_not_read"] == 1 and r["official_bars_not_read"] == 1
+    assert r["official_group_counts"] == {st.GROUPS[0]: 1, st.GROUPS[1]: 1, st.GROUPS[2]: 1, st.GROUPS[3]: 1}
+    k = r["of_official_sigma_known"]
+    assert k == {"n": 3, "free_feed_sigma_known": 2, "free_feed_sigma_unknown": 1, "recomputed_official_sigma_within_5pct": 3}
+    assert r["of_both_known"] == {"n": 2, "same_group": 1, "same_side_of_M": 1}
+    x = r["official_group_by_free_feed_group"]
+    assert x[st.GROUPS[2]][st.GROUPS[3]] == 1 and x[st.GROUPS[1]][st.GROUPS[2]] == 1 and x[st.GROUPS[0]][st.GROUPS[0]] == 1
+    assert sum(sum(v.values()) for v in x.values()) == r["alerts"]                       # the table adds to the population
+    assert all(call[1] == "1Min" for call in c.calls)                                    # no daily read: no price-test flag
 
 
 def test_main_refuses_inside_alert_hours(monkeypatch, capsys):

@@ -1,16 +1,21 @@
-"""Part B of prereg_fade_vol_executable_2026-12-16: the forward alerts by volatility group and by what a real account
-could have done at the alert. COMPOSITION ONLY: no result of any alert is read (the inputs hold none).
+"""Part B of prereg_fade_vol_executable_2026-12-16, as narrowed by its amendment A1 (2026-12-16, before any Part B
+number existed): could the volatility group of a forward alert have been known at the decision? FEATURES ONLY: no
+result of any alert is read (the input holds none), and no alert is classified by the price test or by stock loan.
 
     python scripts/fade_vol_exec_forward.py            # after a session's close, outside alert hours
 
-Inputs (made by read-only prints from the runner, see `forward_in/README` written beside them):
+Input (made by a read-only print from the runner):
   reports/fade_vol_exec/forward_in/events.csv   symbol, session, entry_ts, entry, sigma   (the volatility shadow, no result)
-  reports/fade_vol_exec/forward_in/stamps.csv   symbol, session, posted_at, ib_avail      (the stock-loan stamp of each alert row)
-For each alert: the price-test flag at the entry (official daily and minute bars), the stock-loan class at two order
-sizes, and sigma recomputed from the official minute bars and from the one-exchange (free) minute bars, to see
-whether the group could have been known at the decision from the feed the live book reads.
+For each alert sigma is recomputed from the official minute bars (a check of this script against the shadow's own
+figure) and from the one-exchange (free) minute bars, the feed the live book reads during the day.
 External bytes: bars are parsed strictly, one throttled request each, cached under the output folder (data, not
 results); a bar set that cannot be read leaves its field "unknown", never a guess.
+
+2026-12-16, amendment A1: the first draft (commit 4b69e3b, never run) also counted each alert by the price test and
+by the stock-loan stamp against two order sizes. Removed before any run: the owner ruled on 2026-11-26 that no
+position size is invented for an alert the book did not take, that a listed zero, an absent listing and missing
+data stay apart, and that the forward record's flagged / unflagged split is not computed before its decision
+(`draft_clarification_forward_borrow_split_2026-11-25.md`).
 """
 from __future__ import annotations
 
@@ -26,7 +31,6 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fade_price_test_study import daily_bars, price_test  # noqa: E402
 from fade_vol_exec_study import GROUPS, group  # noqa: E402
 from fade_volsize_study import sigma  # noqa: E402
 
@@ -34,7 +38,6 @@ IN = Path("reports/fade_vol_exec/forward_in")
 OUT = Path("reports/fade_vol_exec/forward")
 ET = ZoneInfo("America/New_York")
 THROTTLE, TIMEOUT = 1.0, 15.0                 # one request a second: far under the account's limit, outside alert hours
-SIZES = (1250.0, 5000.0)                      # dollars of one short: today's 1.25% of the book, and the full 5%
 ALERT_HOURS = ((9, 25), (16, 10))             # no vendor request of this script inside these New York hours
 NUM = ("o", "h", "l", "c")
 
@@ -85,98 +88,65 @@ def minute_bars(client: httpx.Client, symbol: str, session: str, feed: str, cach
     return b.dropna(subset=["ts"]).sort_values("ts").reset_index(drop=True)
 
 
-def rth(b: pd.DataFrame) -> pd.DataFrame:
-    t = b.ts.dt.tz_convert(ET)
-    m = t.dt.hour * 60 + t.dt.minute
-    return b[(m >= 570) & (m < 960)]
-
-
-def loan(avail: object, entry: float, dollars: float) -> str:
-    """The stock-loan stamp against the shares one short of ``dollars`` needs."""
-    if avail is None or (isinstance(avail, float) and np.isnan(avail)):
-        return "no stamp"
-    if not entry or entry <= 0:
-        return "no stamp"
-    return "enough" if float(avail) >= dollars / entry else "none or too few"
-
-
-def reach(flag: object, loan_class: str) -> str:
-    """What a real account could have done at the alert, from the two records."""
-    if flag is None or loan_class == "no stamp":
-        return "unknown"
-    if flag is True:
-        return "under the price test"
-    return "sellable at the bid, shares listed" if loan_class == "enough" else "not under the price test, no shares"
-
-
-def classify(ev: pd.DataFrame, stamps: pd.DataFrame, client: httpx.Client, cache: Path) -> pd.DataFrame:
-    st = stamps.sort_values("posted_at").drop_duplicates(["symbol", "session"], keep="first").set_index(["symbol", "session"])
-    span = ev.groupby("symbol").session.agg(["min", "max"])
-    daily = {sym: daily_bars(client, sym, date.fromisoformat(str(v["min"])) - timedelta(days=20),
-                             date.fromisoformat(str(v["max"])), cache) for sym, v in span.iterrows()}
+def recompute(ev: pd.DataFrame, client: httpx.Client, cache: Path) -> pd.DataFrame:
+    """Sigma of each alert from the official and from the free-feed minute bars, with the registered function."""
     out = []
     for r in ev.itertuples():
         at = pd.Timestamp(r.entry_ts)
         at = at.tz_localize("UTC") if at.tzinfo is None else at.tz_convert("UTC")
-        d = daily[r.symbol]
-        prev = d[d.d < str(r.session)]
         sip = minute_bars(client, r.symbol, str(r.session), "sip", cache)
         iex = minute_bars(client, r.symbol, str(r.session), "iex", cache)
-        flag = None
-        if len(prev) and sip is not None:
-            flag = price_test(rth(sip), at, float(prev.close.iloc[-1]), float(prev.low.iloc[-1]),
-                              float(prev.close.iloc[-2]) if len(prev) > 1 else None)
         s_sip = sigma(OneDay(sip), r.symbol, str(r.session), at) if sip is not None and len(sip) else None
         s_iex = sigma(OneDay(iex), r.symbol, str(r.session), at) if iex is not None and len(iex) else None
-        avail = st.ib_avail.get((r.symbol, str(r.session))) if (r.symbol, str(r.session)) in st.index else None
-        row = {"symbol": r.symbol, "session": str(r.session), "sigma": r.sigma, "sigma_sip": s_sip, "sigma_iex": s_iex,
-               "iex_read": iex is not None, "flag": flag}
-        for dollars in SIZES:
-            row[f"loan_{int(dollars)}"] = loan(avail, float(r.entry), dollars)
-        out.append(row)
+        before = int((iex.ts < at).sum()) if iex is not None else None
+        out.append({"symbol": r.symbol, "session": str(r.session), "sigma": r.sigma, "sigma_sip": s_sip, "sigma_iex": s_iex,
+                    "sip_read": sip is not None, "iex_read": iex is not None, "iex_bars_before_entry": before})
     return pd.DataFrame(out)
 
 
 def counts(t: pd.DataFrame) -> dict:
+    """How often the free feed gives the group the official bars give. Every figure names its denominator in its key."""
     g = group(t.sigma.astype(float).to_numpy())
     gi = group(t.sigma_iex.astype(float).to_numpy())
-    res = {"alerts": int(len(t)), "sessions": int(t.session.nunique()), "by_group": {}, "feed": {}}
-    for dollars in SIZES:
-        col = f"loan_{int(dollars)}"
-        r = np.array([reach(f, lc) for f, lc in zip(t.flag.tolist(), t[col].tolist(), strict=True)])
-        res["by_group"][str(int(dollars))] = {
-            name: {k: int(((g == name) & (r == k)).sum()) for k in sorted(set(r))} | {"all": int((g == name).sum())}
-            for name in GROUPS}
-    known = g != GROUPS[3]
-    res["feed"] = {
-        "official_sigma_known": int(known.sum()),
-        "free_feed_sigma_known": int((known & (gi != GROUPS[3])).sum()),
-        "same_side_of_M": int((known & (gi != GROUPS[3]) & ((g == GROUPS[2]) == (gi == GROUPS[2]))).sum()),
-        "same_group": int((known & (gi == g)).sum()),
-        "jumpy_official": int((g == GROUPS[2]).sum()),
-        "jumpy_official_and_free_feed": int(((g == GROUPS[2]) & (gi == GROUPS[2])).sum()),
-        "jumpy_free_feed_only": int(((g != GROUPS[2]) & known & (gi == GROUPS[2])).sum()),
-        "recomputed_official_sigma_within_5pct": int((known & (np.abs(t.sigma_sip.astype(float) / t.sigma.astype(float) - 1) <= 0.05)).sum()),
+    known, iknown = g != GROUPS[3], gi != GROUPS[3]
+    both = known & iknown
+    ratio = t.sigma_sip.astype(float) / t.sigma.astype(float)
+    return {
+        "alerts": int(len(t)), "sessions": int(t.session.nunique()),
+        "official_group_counts": {name: int((g == name).sum()) for name in GROUPS},
+        "free_feed_bars_not_read": int((~t.iex_read.astype(bool)).sum()),
+        "official_bars_not_read": int((~t.sip_read.astype(bool)).sum()),
+        "of_official_sigma_known": {
+            "n": int(known.sum()),
+            "free_feed_sigma_known": int(both.sum()),
+            "free_feed_sigma_unknown": int((known & ~iknown).sum()),
+            "recomputed_official_sigma_within_5pct": int((known & (np.abs(ratio - 1) <= 0.05)).sum()),
+        },
+        "of_both_known": {
+            "n": int(both.sum()),
+            "same_group": int((both & (gi == g)).sum()),
+            "same_side_of_M": int((both & ((g == GROUPS[2]) == (gi == GROUPS[2]))).sum()),
+        },
+        "official_group_by_free_feed_group": {
+            name: {other: int(((g == name) & (gi == other)).sum()) for other in GROUPS} for name in GROUPS},
     }
-    return res
 
 
 def main() -> int:
     if in_alert_hours(datetime.now(ET)):
-        print("not run: inside alert hours (registration: composition is read after the close, outside alert hours)")
+        print("not run: inside alert hours (registration: read after the close, outside alert hours)")
         return 1
     from sgt.core.secrets import get_secret
 
     ev = pd.read_csv(IN / "events.csv", usecols=["symbol", "session", "entry_ts", "entry", "sigma"])
-    stamps = pd.read_csv(IN / "stamps.csv", usecols=["symbol", "session", "posted_at", "ib_avail"])
     cache = OUT / "bars"
     cache.mkdir(parents=True, exist_ok=True)
     h = {"APCA-API-KEY-ID": get_secret("alpaca_key_id"), "APCA-API-SECRET-KEY": get_secret("alpaca_secret_key")}
     with httpx.Client(base_url="https://data.alpaca.markets", headers=h, timeout=TIMEOUT) as client:
-        t = classify(ev, stamps, client, cache)
+        t = recompute(ev, client, cache)
     res = counts(t)
     t.to_csv(OUT / "alerts.csv", index=False)
-    (OUT / "composition.json").write_text(json.dumps(res, indent=2))
+    (OUT / "feed_agreement.json").write_text(json.dumps(res, indent=2))
     print(json.dumps(res, indent=2))
     return 0
 

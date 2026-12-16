@@ -101,6 +101,31 @@ The result column of that file is never loaded by the script. Counts only: they 
 real account could have reached, not what it earned. They are read after the close of a session, outside alert
 hours, with the vendor requests of the diagnostic class.
 
+### Amendment A1 to Part B (2026-12-16 10:05 ET, before any Part B input was read and before any Part B number existed)
+
+Part B as written above is withdrawn in part. It would have counted the forward alerts by the price test and by a
+stock-loan class of "enough shares, none or too few, no stamp" at two order sizes. Read against earlier decisions
+(which this registration should have cited and did not), that count is not mine to make:
+
+- Owner, 2026-11-26, on `draft_clarification_forward_borrow_split_2026-11-25.md`: "Do not invent position sizes for
+  untaken alerts. 'Too few shares' requires a predefined quantity; otherwise mark it not assessable. Keep confirmed
+  zero, absent listing, and missing data separate." The withdrawn class constructed two order sizes for every alert,
+  and the bot's stamp stores 0 for a listed zero and for an absent listing alike.
+- The same draft (C4) keeps the forward record's flagged / unflagged split from 2026-11-23 uncomputed until its one
+  read at the forward decision: "no count, no average". The draft is not accepted; drafts stay unrun.
+- The price-test count of forward alerts is one of that split's rows, and the price-test events are also the
+  sample of the sealed limit-order study (`prereg_short_price_test_limit_2026-11-22`).
+
+What remains of Part B, and is all that `scripts/fade_vol_exec_forward.py` now does: for each forward alert of the
+volatility shadow, sigma recomputed with the registered function from the official minute bars (a check of the
+script against the shadow's own figure) and from the one-exchange minute bars the live book reads during the day.
+Counts only, each with its denominator: alerts with sigma known on each feed, in the same group, on the same side
+of M. No result, no price-test flag, no stock-loan stamp. Read after the close, outside alert hours.
+
+What a real account could have reached in each volatility group stays an open question. It belongs in the forward
+split that already has a draft, read once at the forward decision, and is put to the owner as an extension of that
+draft (one more column: the registered sigma group), not computed here.
+
 ## Not done
 
 No other threshold, lookback, or grouping of sigma. No split by alert type, price, time of day or year. No held-out
