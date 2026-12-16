@@ -1,12 +1,15 @@
 # Clarification: the forward "flagged / unflagged" split that is already registered (no new test)
 
 **Status: ACCEPTED BY THE OWNER, 2026-12-16 ("Yes, accept option A."): points C1 to C8 and section 3a as written,
-with extension E1 (section 3b). Nothing has been computed: the split is read ONCE, at amendment F1's decision
-point, by `scripts/forward_split.py` (rule id `forward-split-v1 2026-12-16`), and until then that script computes
-nothing, no count and no average. The acceptance covers this definition and its build. It approves no sizing
-change, no live change and no added exposure.** This file was `draft_clarification_forward_borrow_split_2026-11-25.md`
-until the acceptance; the text of sections 1 to 3b below is the text that was accepted, with only the words
-"draft" and "proposed" brought up to date. What the build had to fix beyond that text is in section 3c.
+with extension E1 (section 3b). AMENDED the same day by amendment A1 (section 3c), before any number exists.
+Nothing has been computed: the split is read ONCE, at amendment F1's decision, by `scripts/forward_split.py` (rule
+id `forward-split-v1 2026-12-16, amendment A1`), and until then that script labels nothing and counts nothing by
+flag. The acceptance covers the definition and its build. It approves no sizing change, no live change and no added
+exposure. Two decisions in section 3c (D1, D2) are the owner's and are OPEN; until they are answered the build
+follows the default named there, and the owner's silence is not read as acceptance of anything.** This file was
+`draft_clarification_forward_borrow_split_2026-11-25.md` until the acceptance; the text of sections 1 to 3b below is
+the text that was accepted, with only the words "draft" and "proposed" brought up to date and two bracketed pointers
+to amendment A1.
 
 **How it began.** Owner, 2026-11-25: "P3 must
 identify overlap with the already registered borrow study and H1. Prefer a documented clarification or extension if
@@ -78,6 +81,7 @@ listing of an alert is read from the last stored list stamped at or before the a
 age rule the bot's own stamp uses (`borrow.STALE`: a list more than 3 hours old is not used); none such: UNKNOWN. No
 new age limit is introduced. For alerts the bot did stamp, its stamp is shown beside the list's and any
 disagreement is counted, not resolved.
+*[Pointer added 2026-12-16: amended by A1.2, section 3c. The list must have been RECEIVED by the posting time; its stamp alone does not show that.]*
 *This is an extension, not a restatement:* it defines the part the registration left open, with existing rules
 only. It needs the owner's word because it fixes how a registered report is computed.
 
@@ -117,7 +121,7 @@ comparison look larger.
 **C4. Two periods, never pooled.** Sessions before 2026-11-23 were read on 2026-11-21 (no flag -5.20% on 37 alerts,
 flagged +6.21% on 36): development data, shown in its own column. Sessions from 2026-11-23 are unseen and are read
 ONCE, at F1's decision. Nothing is computed before that; no count, no average. The nightly ledger stays without
-`--forward`.
+`--forward`. *[Pointer added 2026-12-16: which moment "F1's decision" is when F1 reads "continue to 600" is A1.3 and open decision D1, section 3c.]*
 
 **C5. A reported split, with no verdict of its own.** It does not change F1's KEEP or DROP, it has no threshold, and
 it is not a second confirmation of the cohort review: the taken shorts are inside the forward alerts, so the two
@@ -226,35 +230,171 @@ keep their own table (C4) and are labelled development. H1's figures are not rea
 **Effort.** One join and one table added to the build of section 5; its tests: every alert in exactly one group,
 UNKNOWN never merged, the too-small line, no size constructed.
 
-## 3c. What the build fixed beyond the accepted text (2026-12-16, before any number exists)
+## 3c. Amendment A1 (2026-12-16, 13:25 ET onward; before any number exists)
 
-The accepted text leaves six things open that code cannot leave open. Each was fixed with the build, before any
-forward alert was labelled or counted, and each is the owner's to strike or change before the read.
+**Why an amendment.** The first build (merged the same morning, commit `b190c99`; it never ran on a due read and
+labelled nothing) carried six notes, N1 to N6, each described as "the owner's to strike or change before the read".
+The owner's brief of 2026-12-16 (about 13:25 ET): "Read the existing registration and distinguish faithful
+implementation from substantive amendments. Resolve routine implementation details yourself. Where the definition
+changes, record a dated amendment and identify any actual owner decision explicitly; silence is not acceptance."
+Three of the six notes were not details: one contradicted an owner ruling already on file, one settled a point the
+registration leaves open, two departed from the accepted words. This section replaces them. The notes as first
+written are in the history of this file at `b190c99`.
 
-| Note | What was fixed | Why, and what it changes |
+Each point is sorted into one of three classes: FAITHFUL (the accepted text, an existing registration or an owner
+ruling already says it; the build follows it), ROUTINE (a detail the text needs and does not decide; settled here),
+CHANGE OF DEFINITION (what is computed differs from the accepted words; the authority for the change is named).
+Decisions that are the owner's are listed apart, at the end, each with the default the build follows meanwhile.
+
+### A1.1 The unit of every figure (was N1). FAITHFUL
+
+Section 3a: D is "every forward alert the forward record scores (status ok: the same rows amendment F1 averages)",
+and C8 asks whether F1's verdict describes alerts with shares listed. F1's verdict is on F1's own net, so every
+figure in the split is that net: the forward record's registered bar replay (entry at the open of the first
+1-minute candle at or after the alert plus 10 s, the 20% stop, 60 minutes, the record's own cost and its assumed
+0.5% locate), computed by its own scorer, unchanged.
+
+It is not an execution-model net (real quotes one second after the bot's decision, the ledger's fills and costs).
+The report says so above its first table and the nightly line says "bar-replay nets". The figures of 2026-11-21
+quoted in C4 (no flag -5.20% on 37 alerts, flagged +6.21% on 36) were execution-model nets, on alerts the bot
+received (77 of 105 had a stored receipt time), under the bot's zero-only stamp: another unit, another population
+and another listing source. The development table of this split is therefore not a recomputation of them and is
+never compared with them row by row. A difference between a figure here and the execution ledger's figure for the
+same alerts is a difference of pricing and cost convention; the report says it is not evidence about the strategy.
+
+### A1.2 One information cutoff, and possession by receipt time (was N2 and N5). CHANGE OF DEFINITION
+
+**Accepted words (C2):** "the last stored list stamped at or before the alert's posting time".
+**Authority for the change.** Owner, 2026-11-27, two days after C2 was drafted: "Preserve source time and receipt
+time separately; later-arriving snapshots must never be used retrospectively as entry-time knowledge." Owner,
+2026-12-16: "apply the registered information cutoff consistently. A list's publication timestamp does not prove
+our system possessed it then. Preserve receipt time and identify information received after the cutoff." The first
+build's N5 ("the stamp decides") was against the first ruling, and its N2 read the price test at a later instant
+than the list. Both are withdrawn.
+
+| | Accepted text / first build | Amendment A1 |
 |---|---|---|
-| N1 | The figure in every row is the forward record's own net: its registered scorer (`scripts/alert_fade_test.py::score`), bar prices, the 20% stop, 60 minutes | F1 decides on this figure, and the split describes F1's record. It is NOT the execution model's re-priced net. The development figures of 2026-11-21 (-5.20% on 37, +6.21% on 36) were model nets under the bot's zero-only stamp; the development table here is in another unit and from another listing source, and the report says so |
-| N2 | The price test is read at the forward record's own entry time (the minutes completed before the entry, regular hours), with the ledger's own reader and rule (`exec_ledger.Api`, `exec_model.ssr`) | The 2026-11-21 figures used the execution model's decision instant. The forward record has no such instant for an alert the bot never received; its entry time exists for every alert |
-| N3 | The read happens at the first finished month whose cumulative count is 300 or more (`reports/alert_fade/forward_summary.json`), whatever F1's status reads there: KEEP, DROP or "continue to 600" | C4 says "at F1's decision". If F1 reads "continue to 600" the split is still read at 300, once, and is not read again at 600: one read, as accepted. C8's sentence for a status that is not KEEP is "recorded, changes nothing" |
-| N4 | The too-small rule of E1 (fewer than 30 alerts in M AND ABOVE: counts only, no statistic) is applied to every row, not only the headline row | The beside rows are smaller than the headline row; a statistic on 5 alerts would be shown where the headline's would be withheld |
-| N5 | A stored list stamped at or before the posting but RECEIVED after it is used as C2 says (the stamp decides) and such alerts are counted on their own line | C2 names the stamp. The count shows how often the bot could not yet have held that list |
-| N6 | A scored alert with no line at all in the volatility shadow stops the read for that night (nothing is written; the next night tries again). UNKNOWN volatility is a stored line with no sigma (fewer than 10 bars) | E1 says "or the alert is not in the shadow". The shadow scores the same alerts with the same scorer every night, so a missing line can only be a shadow that has not finished or a file caught mid-write. Reading it as UNKNOWN would let a plumbing fault change a one-time report. The check uses the alerts' keys only, no result |
+| The cutoff | C2: the alert's posting time, for the list. First build: the forward record's entry time, for the price test | ONE cutoff for both facts: the alert's posting time, C2's own instant. (F1's rule treats the alert as known 10 s later; those 10 s are not used. An earlier cutoff can withhold information; it cannot add any) |
+| The list | the last list STAMPED at or before the cutoff | the newest stored list whose stored RECEIPT time is at or before the cutoff: the list this system held. The age rule is unchanged and is measured from the list's own stamp, as the bot measures it |
+| The price test | first build: the minutes completed before the entry | the minutes completed by the cutoff, same reader and rule (`exec_ledger.Api`, `exec_model.ssr`) |
+| A list stamped by the cutoff, received after it | used; counted on a line | NOT used. Identified per alert (`newer_after_cutoff`, `stamp_list`, `stamp_label`) and counted: how many alerts, and for how many of them the later list says something else than the label |
+| A price test that began between the cutoff and the entry | made the alert "under the price test" | the label stays as it was at the cutoff; the state at the entry is kept beside it per alert (`pt_at_entry`, `pt_after`) and counted |
+| A stored list with no stored receipt time | used by its stamp | UNKNOWN, with a FOURTH cause line beside the three of section 3a: "the list's receipt time was not recorded". What its stamp would say is shown as counts only, never as a label |
 
-Completeness, also outcome-blind: if more than 2% of the price-test requests fail, nothing is read that night. A
-failed request that stays under that share is "price test undetermined" and its alert is in the unknown row, never
-"not under the price test". A stored list that cannot be read, or whose stamp inside disagrees with its file name
-by more than 90 seconds, is UNKNOWN (cause: the stored file cannot be read); no older list stands in for it.
-A symbol is matched to the list exactly as the bot's own stamp matches it (`borrow.BorrowBook.lookup`: the list's
-own spelling, no re-spelling of share classes), so the label and the stamp beside it use one convention.
+Receipt times are stored since the change of 2026-11-27 (commit `a76bc7c`, field `received`). Lists stored before
+it carry none. That covers every development session and the first sessions of D (2026-11-23 to 2026-11-25, and
+2026-11-27 up to the deploy of that change). Which stored lists carry a receipt time is read from the runner's files, read-only,
+and recorded under D2 below before the read. Consequence, stated before any number: UNKNOWN is larger than under
+the accepted words, for those sessions; it is never imputed, and the first line of the report says so if it is the
+largest row (section 3a, unchanged).
 
-A postponed night is not a failure: it is logged and the job ends normally. A read still not completed on the third
-night is said to the owner once (the job's failure text), then once a week while it lasts. The count of postponed
-nights is kept in `reports/forward_split/postponed.json`; it holds no result and no label.
+Per alert the output keeps: the list read, its stamp, its receipt time, the newest list by stamp and what it says,
+the price-test state at the cutoff and at the entry. Nothing received after the cutoff is overwritten or dropped.
 
-Where it lives: logic `src/sgt/fast/forward_split.py`, runner script `scripts/forward_split.py` (job `forwardsplit`,
-22:25 ET on weekdays, one line "not due" until the read), tests `tests/fast/test_forward_split.py`. Output, once:
-`reports/forward_split/report.md`, `alerts.csv`, `result.json` (written last; once it exists nothing is computed
-again) and one line on the nightly report page, shown for five days from the read and then no more.
+### A1.3 When the split is read, and how many times (was N3). FAITHFUL where the texts agree; one case OPEN (D1)
+
+The texts:
+- Amendment F1 (`prereg_alert_fade_2026-11-01.md`): "Decision at the first month-end with n >= 300 forward trades:
+  KEEP if mean net > 0 and the session-bootstrap 95% lower bound > 0; DROP if mean net <= 0; otherwise continue to
+  n >= 600 and decide on mean net > 0 alone."
+- `exec_baseline_2026-11-21.md`: "Alert short, registered forward test (300 alerts, amendment F1) | its own rule,
+  unchanged; reported with the flagged / unflagged split".
+- C4: "read ONCE, at F1's decision." C8 has a sentence for KEEP and one for DROP, and none for "continue".
+- E1: "It adds no sample, no threshold and no reading date", and it speaks of "the 300 read", because the
+  volatility challengers are "decided once at 300 forward alerts" by their own registration.
+
+They agree when F1 reads KEEP or DROP at its 300 month-end: the split is read then, once. They do not agree in one
+case: F1 reads "continue to 600" there. C4 and C8 point to F1's decision, which is then taken at 600; E1's words and
+the challengers' registration point to 300. The first build read at 300 whatever F1 said and never again: that
+settled an open point by itself. It is withdrawn.
+
+What the build does now:
+1. Before the first finished month with 300 forward trades: nothing, as before. Not even F1's status.
+2. From that month on: F1's OWN status at that month-end is computed (its events, its scorer, its rule and seed;
+   the figure F1's nightly job prints; nothing by flag).
+3. KEEP or DROP: the split is read, once.
+4. "continue to 600": nothing is labelled, counted or averaged by flag. The job prints one line saying so and
+   waits. At the first finished month with 600 trades F1 decides, and the split is read then, once.
+
+Step 4 is the branch that consumes nothing: a record that has not been read can still be read at either moment; a
+read cannot be taken back. It is the default, not a decision made for the owner: see D1.
+
+### A1.4 Insufficient sample is not an unfavourable result (was N4). FAITHFUL; the first build departed
+
+**Accepted words (E1):** the two statistics are "computed as registered, on these rows, each with its count", and
+"If the headline row holds fewer than 30 alerts in the M AND ABOVE group, the report says in its first line that
+the row is too small to read and gives the counts only." The rule is written for the headline row. The first build
+withheld the statistics on every row under 30; that is not what was accepted, and it is withdrawn.
+
+- Headline row (SHARES LISTED, not under the price test) with fewer than 30 alerts in M AND ABOVE: counts only, and
+  the first line says: too small to read, "an insufficient sample for the volatility challengers, not a result for
+  or against them".
+- Rows beside it: their statistics with their counts, as written. The text sets no minimum for them; the report
+  says beside the table that a statistic on a few alerts describes those alerts and nothing more.
+- C8's sentence carries its count and standard error. Where D holds no SHARES LISTED alert the sentence is "missing
+  evidence, not a result". (The first build would have printed "above zero" there: a defect, fixed, with a test.)
+- A statistic that cannot be computed is "not computable", never "at or below zero".
+- No wording anywhere turns a small or missing sample into "the lead does not sit in sellable alerts". That
+  sentence needs a computed statistic at or below zero on a headline row of 30 or more.
+
+### A1.5 Missing records are kept, named and investigated (was N6). FAITHFUL to E1; the first build departed
+
+**Accepted words (E1):** "UNKNOWN (fewer than 10 bars, or the alert is not in the shadow)." The first build stopped
+the read on any alert without a line, on the reasoning that this "can only be" a fault in the job. Absence does not
+establish its own cause. Withdrawn.
+
+- An alert with no line in the volatility shadow is kept in every table. Its volatility group is UNKNOWN at the
+  live rule's weight (1.0, what the shadow's own registration gives an unknown sigma). It is named in the report
+  with whether the shadow holds any other line for its session, and the first line of the report says the
+  volatility column is INCOMPLETE, how many alerts, and that the cause is not established.
+- UNKNOWN volatility has two causes, counted apart: no line; a line with too few bars for a sigma.
+- The read is PENDING, and nothing is written but the count of nights, the reason and the names of the alerts
+  concerned (`reports/forward_split/postponed.json`), when: a shadow file cannot be read; the shadow's own run has
+  not finished (it writes its table first and its summary last: a summary older than its table); its summary is
+  dated before the decision month's last session; or more than 2% of the scored alerts have no line. In the last
+  case the names are on file so that the cause can be found before anything is read.
+- No alert is excluded, silently or otherwise, by any of this. Every check uses the alerts' keys and file state,
+  never a result.
+
+### Routine details settled with the build (none changes what is reported about an alert)
+
+| Detail | Setting |
+|---|---|
+| Failed price-test requests | more than 2% of the alerts: the read is pending that night. A failed request under that share is "price test undetermined": the unknown row, never "not under the price test" |
+| A stored list that cannot be read, or whose stamp disagrees with its file name by more than 90 s | UNKNOWN, cause "the stored file cannot be read"; no older list stands in for it |
+| Symbol matching | exactly as the bot's own stamp matches (`borrow.BorrowBook.lookup`: the list's spelling) |
+| Lists opened for one alert | the 16 newest stamped by the cutoff (4 hours; the age rule is 3) |
+| F1's published month count against its recomputed status | if the count says 300 (or 600) and F1's rule, recomputed, says "collecting": pending, never a read |
+| A pending read | logged, the job ends normally; said to the owner on the third night, then weekly while it lasts |
+| The result file | written last, whole; once it exists the script computes nothing again |
+
+Where it lives: logic `src/sgt/fast/forward_split.py`, runner script `scripts/forward_split.py` (job
+`forwardsplit`, 22:25 ET on weekdays), tests `tests/fast/test_forward_split.py` and
+`tests/fast/test_forward_split_read.py`. Output, once: `reports/forward_split/report.md`, `alerts.csv`,
+`result.json` and one line on the nightly report page, shown for five days from the read.
+
+### Decisions that are the owner's (OPEN; the default is in force until answered)
+
+**D1. If F1 reads "continue to 600" at its 300 month-end, when is the split read?** Arises only in that case.
+
+| | (a) DEFAULT: at F1's KEEP or DROP, at 600 | (b) at the 300 month-end, once, and not again |
+|---|---|---|
+| Follows | C4 and C8 ("at F1's decision") | E1's "the 300 read"; the first build |
+| Consequence | the volatility challengers decide at 300 on every alert, WITHOUT the column by flag; the recommendation of `day_audit_2026-12-15.md` section 6 (the vol-up weight on shorts a real account could sell) cannot be judged on its criteria until the 600 read | C8 has no KEEP or DROP to speak to at the read; the record from 300 to 600 is never split |
+| Reversible | yes: nothing has been read | no |
+
+Needed before the first night after the month in which the 300th forward trade falls. The record held 228 after
+2026-12-15; if it reaches 300 in December that night is 2027-01-01.
+
+**D2. Lists stored before receipt times were recorded: is any other evidence of possession accepted?**
+
+| | (a) DEFAULT: none | (b) the stored file's own write time |
+|---|---|---|
+| Label of those alerts | UNKNOWN, cause "the list's receipt time was not recorded" | from the list, if the file's write time is at or before the cutoff |
+| Condition | none | only if, on lists that carry both, the file's write time and the stored receipt time agree; checked read-only on the runner and recorded here BEFORE the read, without any result |
+| Risk | a larger UNKNOWN row for the first sessions of D | a file copied or rewritten later would carry a false time; the check above is the only guard |
+
+Check for D2 (read-only, keys and file times only): *not yet run; to be recorded here.*
 
 ## 4. What this does not do
 
@@ -262,7 +402,7 @@ No new hypothesis, no new sample, no threshold, no early reading. H1 stays seale
 review and amendment F1 keep their rules and dates. No locate request, no broker account, no paid data: none is
 authorised, and none is needed for this.
 
-## 5. Effort (as estimated in the draft; built 2026-12-16, section 3c)
+## 5. Effort (as estimated in the draft; built 2026-12-16, amended the same day, section 3c)
 
 About a third of a working session: one function that reads the stored list at an alert's time, its tests (the
 existing age rule, each of the four labels, UNKNOWN and each of its causes, a list that is missing or malformed, the
