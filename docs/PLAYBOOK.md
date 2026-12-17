@@ -1660,6 +1660,44 @@ Loss review of the whole day, the winner and the refused alerts included; full r
   once, at the 300 decision (section 7: the accepted forward split).
 - **Counts.** Registered short review 24 of 25 for the early look, 24 of 50 for the review; no average read.
 
+### 2026-12-16 (Wed): three shorts, three gains; one was executable as booked; the first-25 look read -3.5% and did not cross its line
+
+Every alert audited, gains like losses; full record `docs/findings/day_audit_2026-12-16.md`. Paper, 1.25% each.
+Running from 16:13 ET: v167 = `7746381`.
+
+- **Facts.** Three shorts, all closed at the 60-minute exit. Settled replay, net: XHLD +8.4%, SKIL +7.7%, NWGL
+  +33.1%. Execution model at real quotes, net: XHLD +4.8% (MODELED: the 25th member of the registered short
+  review), SKIL +8.1% and NWGL +28.2% (both UNRESOLVED: under the price test). Refused: news 6, repeat 1, beta 1,
+  price 2, outside the hours 5. No failed job and no failed text on record.
+- **The registered look.** The runner read the first-25 early look by itself after the 21:25 ledger: average -3.5%
+  against a pause line of -5%, not crossed; the result text was delivered at 21:29 ET. The review continues to 50
+  (retire at -2% or under; keep needs above 0 with its lower bound above -2%). No rule and no size changed.
+- **Entries.** XHLD's alert arrived 2.4 s into its official entry bar. The registered replay sells at that bar's
+  open (1.58); the live mark was a print 5.4 s old (1.55); the official bid one second after the decision was 1.50.
+  The 5% between the registered and the executable entry is the difference between +8.4% and +4.8%.
+- **Exits.** Live exit marks were prints 359 s (XHLD) and 503 s (NWGL) old. NWGL's 60-minute timer expired inside
+  a volatility pause (13:46:18 to 13:56:18): the live record took the pre-pause print, the settled replay the last
+  close before the pause (4.26), the model the reopening print (4.57, flag `halt`). None is a fill; priced from the
+  quotes and trades after the reopening the cover scenarios run from +22.0% to +28.7% gross, with no evidence that
+  the size was obtainable. On the training fades a pause-length gap before the exit is 8 of 1,335 and moves the
+  average by +0.009 points (`prereg_fade_exit_mark_2026-12-16.md`): a labelling matter for one trade.
+- **Not entered.** SEGG and MB: exchange halts through the whole entry window (first called feed coverage in this
+  audit; corrected from the halt list and the official trades). GANX: the feed gap (309 official trades in its
+  registered minute, none on the one-exchange feed).
+- **Direction.** No trade had support specific to it beyond the gates. Category averages describe populations.
+- **Repeat rule.** NWGL was entered although its 12-15 alert was a tested event on the official record; the live
+  query dropped priors our feed showed no print for. Corrected as `repeat-v2` (section 2): 3 of 342 decisions since
+  adoption were affected. Deployed; its first genuine production exercise is pending until observed. History and
+  review membership unchanged.
+- **The volatility input.** Features only, no result read (`prereg_fade_vol_executable_2026-12-16.md`, Parts B
+  and C): the one-exchange feed puts 115 of 225 forward alerts on the registered side of M, official bars 16
+  minutes old 168 of 211 (rule fixed beforehand: 90%). Neither is a stand-in for the registered sigma. The vol-up
+  weight itself remains a training result; no sizing advantage is established before the 300-alert read.
+- **Put to the owner.** One approval request for the already-built real-time data trial, in two parts: the written
+  question to the vendor first, the month only on satisfactory answers (audit section 9). Nothing bought, no reader
+  switched. D1 and D2 of the forward split stay on their defaults.
+- **Counts.** Registered short review 25 of 25 for the early look (read), 25 of 50 for the review.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
