@@ -1983,7 +1983,7 @@ Proposal: `findings/proposal_selection_value_2026-12-17.md`. Definition as built
   A "beats" is recommended only if all hold: selection value per dollar (the challenger's dollar-weighted result
   minus the live rule's, skips in neither sum) has its lower bound above zero at the registered alpha; the
   challenger's own per-dollar result is above zero (a point estimate; its 95% bound is always shown, with "not
-  established" when the bound is at or under zero); amendment F1 has not dropped the rule and is decided; and the
+  established" when the bound is at or under zero); amendment F1 reads KEEP (DROP withholds; "continue to 600" and "not decided" are pending); and the
   choice among the challengers read together holds (adjusted p under 0.05 by the maximum statistic over the fade
   family on shared whole-session resamples). In the amendment's simulation that last rule takes the share of
   readings that put forward at least one challenger without selection value from about three in eight to about 7%,

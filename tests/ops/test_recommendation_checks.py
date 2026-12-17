@@ -60,13 +60,15 @@ def home(tmp_path: Path, monkeypatch, shadows: dict[str, pd.DataFrame], f1: dict
         t.to_csv(tmp_path / d / "shadow.csv", index=False)
     if f1 is not None:
         (tmp_path / "alert_fade").mkdir(exist_ok=True)
-        (tmp_path / "alert_fade" / "forward_summary.json").write_text(json.dumps({"asof": "x", "months": f1}))
+        (tmp_path / "alert_fade" / "forward_summary.json").write_text(
+            json.dumps({"asof": "x", "months": f1, "decisions": SAID}))
     monkeypatch.setattr(lr, "ROOT", tmp_path)
     monkeypatch.setattr(lr, "OUT", tmp_path / "learning")
     return tmp_path / "learning"
 
 
 KEEP = {"2026-11": {"n": 310, "mean": 0.012, "win": 0.6, "through": "2026-11-30"}}
+SAID = {"2026-11": "KEEP (lower95 +0.30%)"}
 
 
 # --- the owner's four cases ---------------------------------------------------------------------------------------
@@ -77,7 +79,7 @@ def test_a_random_exposure_reduction_against_a_losing_baseline_is_registered_as_
     r = rc.compute([leg("calmskip sizing", t)])["calmskip sizing"]  # dollars on a losing rule lose less per session
     assert r["evaluable"] and abs(r["d"]) < 0.01 and r["d_lower"] < 0 < r["exposure"] < len(t)
     assert r["rx"] < 0 and r["rc"] < 0
-    o = rc.outcome(registered(t), r, "not dropped")
+    o = rc.outcome(registered(t), r, "KEEP")
     assert o["recommended"] is False and o["short"] == "withheld: selection value not shown"
     assert "not separated from a change of exposure" in o["text"] and "loses per dollar" in o["text"]
 
@@ -90,18 +92,18 @@ def test_a_genuinely_informative_selector_on_a_profitable_baseline_is_recommende
     r = res["brain sizing"]
     assert registered(informed_skip(t, seed=4)).startswith("READY: beats")
     assert r["d_lower"] > 0 and r["rx"] > r["rc"] > 0 and r["rx_lower"] > 0 and r["p_adj"] < 0.05 and r["family_size"] == 3
-    o = rc.outcome("READY: beats the live rule (owner decision)", r, "not dropped")
+    o = rc.outcome("READY: beats the live rule (owner decision)", r, "KEEP")
     assert o["recommended"] is True and o["short"].startswith("recommended after the checks")
     assert "selection value" in o["text"] and "lower bound above zero" in o["text"]
     for other in ("calmskip sizing", "volup sizing"):       # the same baseline, no information: never recommended
-        assert rc.outcome("READY: beats the live rule (owner decision)", res[other], "not dropped")["recommended"] is False
+        assert rc.outcome("READY: beats the live rule (owner decision)", res[other], "KEEP")["recommended"] is False
 
 
 def test_a_challenger_with_selection_value_that_still_loses_per_dollar_is_withheld():
     t = informed_skip(events(7, mean=-0.08, sd=0.04), seed=8, share=0.2, noise=0.04)
     r = rc.compute([leg("brain sizing", t, "fade_brain")])["brain sizing"]
     assert registered(t).startswith("READY: beats") and r["d_lower"] > 0 and r["rc"] < r["rx"] < 0
-    o = rc.outcome(registered(t), r, "not dropped")
+    o = rc.outcome(registered(t), r, "KEEP")
     assert o["recommended"] is False and o["short"] == "withheld: beats the live rule and still loses per dollar"
     assert rc.absolute(r).startswith("loses per dollar")
 
@@ -124,7 +126,7 @@ def test_zero_exposure_and_unstable_denominators_are_not_evaluable_and_withheld(
     t = t.assign(w=w(t))
     r = rc.compute([leg("ev sizing", t, "fade_evsize")])["ev sizing"]
     assert r["evaluable"] is False and why in r["reason"] and r["rx"] is None and r["p_adj"] is None
-    o = rc.outcome("READY: beats the live rule (owner decision)", r, "not dropped")
+    o = rc.outcome("READY: beats the live rule (owner decision)", r, "KEEP")
     assert o["recommended"] is False and o["short"] == "withheld: per-dollar result not evaluable" and why in o["text"]
 
 
@@ -182,38 +184,47 @@ def test_choosing_among_many_challengers_without_value_is_held_near_the_family_l
 
 # --- C3: the forward test of the rule itself -----------------------------------------------------------------------
 
-def test_the_forward_tests_state_is_read_from_its_month_end_summary(tmp_path):
+def test_the_forward_tests_verdict_is_looked_up_from_what_the_forward_record_wrote(tmp_path):
     p = tmp_path / "forward_summary.json"
 
-    def state(months) -> str:
-        p.write_text(json.dumps({"asof": "x", "months": months}))
+    def state(months, said="absent") -> str:
+        p.write_text(json.dumps({"asof": "x", "months": months, **({} if said == "absent" else {"decisions": said})}))
         return rc.f1_state(p)
 
+    early = {"2026-11": {"n": 120, "mean": -0.01}, "2026-12": {"n": 299, "mean": -0.01}}
+    at300 = {"2026-11": {"n": 120, "mean": 0.01}, "2026-12": {"n": 305, "mean": 0.004}}
+    at600 = {**at300, "2027-01": {"n": 450, "mean": -0.008}, "2027-02": {"n": 610, "mean": 0.002}}
     assert rc.f1_state(tmp_path / "none.json") == "unknown"
-    assert state({}) == "not decided"
-    assert state({"2026-11": {"n": 120, "mean": -0.01}, "2026-12": {"n": 299, "mean": -0.01}}) == "not decided"
-    assert state({"2026-11": {"n": 120, "mean": 0.01}, "2026-12": {"n": 300, "mean": 0.0}}) == "DROP"
-    assert state({"2026-12": {"n": 305, "mean": 0.004}}) == "not dropped"
-    assert state({"2026-12": {"n": 305, "mean": 0.004}, "2027-01": {"n": 480, "mean": -0.01}}) == "not dropped"
-    assert state({"2026-12": {"n": 305, "mean": 0.004}, "2027-02": {"n": 610, "mean": -0.001}}) == "DROP"
-    assert state({"2026-12": {"n": 305, "mean": -0.004}, "2027-02": {"n": 610, "mean": 0.02}}) == "DROP"
-    assert state({"2026-12": {"n": 305, "mean": float("nan")}}) == "unknown"
+    assert state({}) == state({}, {}) == state(early) == state(early, {}) == "not decided"
+    assert state(at300, {"2026-12": "KEEP (lower95 +0.10%)"}) == "KEEP"
+    assert state(at300, {"2026-12": "DROP (mean net <= 0)"}) == "DROP"
+    assert state(at300, {"2026-12": "continue to 600 (lower95 -1.20%)"}) == "continue to 600"
+    # a month-end between the two decision points is not one: the record's own verdict stands, whatever its mean
+    assert state({**at300, "2027-01": {"n": 450, "mean": -0.008}}, {"2026-12": "KEEP (lower95 +0.10%)"}) == "KEEP"
+    assert state(at600, {"2026-12": "continue to 600 (lower95 -1.20%)", "2027-02": "KEEP (mean net > 0 at n >= 600)"}) == "KEEP"
+    assert state(at600, {"2026-12": "continue to 600 (lower95 -1.20%)", "2027-02": "DROP (mean net <= 0)"}) == "DROP"
+    # fail closed: a month-end has 300 and no verdict is written (an older file), or what is written cannot be used
+    assert state(at300) == state(at300, {}) == "unknown"
+    assert state(at300, {"2026-12": "collecting (305/300 trades)"}) == "unknown"
+    assert state(at300, {"2026-12": 1}) == state(at300, ["KEEP"]) == state(at300, "KEEP") == "unknown"
+    assert state(early, {"2026-12": "KEEP (lower95 +0.10%)"}) == "unknown"          # a verdict before any decision point
     assert state({"2026-12": {"n": "many"}}) == "unknown"
-    p.write_text("{not json")
-    assert rc.f1_state(p) == "unknown"
-    p.write_text("[1, 2]")
-    assert rc.f1_state(p) == "unknown"
+    for junk in ("{not json", "[1, 2]", "{}", '{"months": 3}'):
+        p.write_text(junk)
+        assert rc.f1_state(p) == "unknown"
 
 
 @pytest.mark.parametrize("f1, short", [
     ("DROP", "withheld: the forward test dropped the rule (F1)"),
     ("not decided", "withheld, pending: the forward test (F1) is not decided"),
+    ("continue to 600", "withheld, pending: the forward test (F1) continues to 600 trades"),
+    ("something else", "withheld: the forward test's verdict (F1) could not be read"),
     ("unknown", "withheld: the forward test's verdict (F1) could not be read"),
 ])
 def test_a_challenger_that_passes_everything_else_is_withheld_unless_the_forward_test_stands(f1, short):
     t = events(3, mean=0.02)
     r = rc.compute([leg("brain sizing", informed_skip(t, seed=4), "fade_brain")])["brain sizing"]
-    assert rc.outcome("READY: beats the live rule (owner decision)", r, "not dropped")["recommended"] is True
+    assert rc.outcome("READY: beats the live rule (owner decision)", r, "KEEP")["recommended"] is True
     o = rc.outcome("READY: beats the live rule (owner decision)", r, f1)
     assert o["recommended"] is False and o["short"] == short and len(o["short"]) <= 80
 
@@ -223,9 +234,9 @@ def test_a_registered_verdict_that_is_not_beats_is_never_turned_into_a_recommend
     r = rc.compute([leg("brain sizing", informed_skip(t, seed=4), "fade_brain")])["brain sizing"]
     for status in ("READY: no difference (keep the live rule)", "READY: worse than the live rule (retire)",
                    "READY: not a recommendation (mean size 1.104x, registered 0.90-1.10)", "collecting 299/300", ""):
-        o = rc.outcome(status, r, "not dropped")
+        o = rc.outcome(status, r, "KEEP")
         assert o["recommended"] is False and o["short"] == rc.NOTHING
-    assert rc.outcome("READY: beats the live rule (owner decision)", None, "not dropped")["recommended"] is False
+    assert rc.outcome("READY: beats the live rule (owner decision)", None, "KEEP")["recommended"] is False
 
 
 # --- the read: once, saved apart, the registered rows untouched ------------------------------------------------------
@@ -376,22 +387,26 @@ SAME = "READY: no difference (keep the live rule)"
 
 def test_a_registered_beats_is_never_shown_alone():
     row = [{"challenger": "brain sizing", "status": BEATS, "n": 320}]
-    assert rc.tonight(row, None, None, "not dropped")["brain sizing"]["short"] == \
+    assert rc.tonight(row, None, None, "KEEP")["brain sizing"]["short"] == \
         "withheld, pending: the additional checks are not read yet"
-    assert rc.tonight(row, None, "the saved read cannot be used (ValueError)", "not dropped")["brain sizing"][
+    assert rc.tonight(row, None, "the saved read cannot be used (ValueError)", "KEEP")["brain sizing"][
         "recommended"] is False
-    assert rc.tonight(row, saved_doc(SAME, GOOD), None, "not dropped")["brain sizing"]["short"] == \
+    assert rc.tonight(row, saved_doc(SAME, GOOD), None, "KEEP")["brain sizing"]["short"] == \
         'withheld: the saved read (2026-12-30) did not read "beats"'
     late = [{"challenger": "volup sizing", "status": BEATS, "n": 300}]
-    assert rc.tonight(late, saved_doc(BEATS, GOOD), None, "not dropped")["volup sizing"]["short"] == \
+    assert rc.tonight(late, saved_doc(BEATS, GOOD), None, "KEEP")["volup sizing"]["short"] == \
         "withheld: not in the saved read (decided separately, owner)"
-    ok = rc.tonight(row, saved_doc(BEATS, GOOD), None, "not dropped")["brain sizing"]
+    ok = rc.tonight(row, saved_doc(BEATS, GOOD), None, "KEEP")["brain sizing"]
     assert ok["recommended"] is True and ok["short"] == "recommended after the checks (paper; owner decision)"
     moved = rc.tonight([{"challenger": "brain sizing", "status": SAME, "n": 330}], saved_doc(BEATS, GOOD), None,
-                       "not dropped")["brain sizing"]
-    assert moved["short"] == rc.CHANGED and "has changed since the read" in moved["text"]
+                       "KEEP")["brain sizing"]
+    assert moved["recommended"] is False and moved["short"] == rc.CHANGED and SAME in moved["text"]
+    assert "at the read: recommended (paper; owner decision)" in moved["text"]
+    line = rc.summary([{"challenger": "brain sizing", "status": SAME, "n": 330}], saved_doc(BEATS, GOOD), None, "KEEP")
+    assert line.endswith("none recommended; withheld: brain sizing (recommended at the read; the registered verdict "
+                         "has changed since)")
     assert rc.tonight([{"challenger": "brain sizing", "status": SAME, "n": 330}], saved_doc(SAME, GOOD), None,
-                      "not dropped") == {}
+                      "KEEP") == {}
     for v in (rc.NOTHING, rc.CHANGED):
         assert len(v) <= 80
 
@@ -402,19 +417,19 @@ def test_the_nightly_line_stays_within_the_digests_length_and_never_drops_the_ch
     doc = {"amendment": rc.AMENDMENT, "read_on": "2026-12-30", "not_in_read": [],
            "rows": [{"challenger": k, "status": BEATS} for k in names],
            "checks": {k: {**GOOD, "d_lower": -0.01} for k in names}}
-    line = lr.night_line(rows, doc, None, "not dropped")
+    line = lr.night_line(rows, doc, None, "KEEP")
     assert len(line) <= rc.LINE_MAX and "READY to promote" not in line
     assert line.endswith("checks (0 recommended, 17 withheld): see the scoreboard")
-    six = lr.night_line(rows[:6], {**doc, "rows": doc["rows"][:6]}, None, "not dropped")
+    six = lr.night_line(rows[:6], {**doc, "rows": doc["rows"][:6]}, None, "KEEP")
     assert len(six) <= rc.LINE_MAX and six.startswith(lr.summary_line(rows[:6]))
     assert six.endswith("; 2026-12-17 checks: 0 recommended, 6 withheld (see the scoreboard)")
-    few = lr.night_line(rows[:4], {**doc, "rows": doc["rows"][:4]}, None, "not dropped")
+    few = lr.night_line(rows[:4], {**doc, "rows": doc["rows"][:4]}, None, "KEEP")
     assert len(few) <= rc.LINE_MAX and few.startswith(lr.summary_line(rows[:4]))
     assert few.endswith("(read 2026-12-30): none recommended; withheld: 4 (see the scoreboard)")
-    one = lr.night_line(rows[:1], {**doc, "rows": doc["rows"][:1]}, None, "not dropped")
+    one = lr.night_line(rows[:1], {**doc, "rows": doc["rows"][:1]}, None, "KEEP")
     assert one.endswith("none recommended; withheld: challenger number 00 sizing (selection value not shown)")
     quiet = [{"challenger": "a", "status": SAME, "n": 320, "diff": 0.001}]
-    assert lr.night_line(quiet, {**doc, "rows": [{"challenger": "a", "status": SAME}]}, None, "not dropped") == \
+    assert lr.night_line(quiet, {**doc, "rows": [{"challenger": "a", "status": SAME}]}, None, "KEEP") == \
         lr.summary_line(quiet)
     assert lr.night_line([], None, None, "unknown") is None
 
@@ -424,7 +439,7 @@ def test_recommended_challengers_are_listed_by_adjusted_p_then_name():
     doc = {"amendment": rc.AMENDMENT, "read_on": "2026-12-30", "not_in_read": [],
            "rows": [{"challenger": k, "status": BEATS} for k in ("b", "a", "c")],
            "checks": {"a": {**GOOD, "p_adj": 0.02}, "b": {**GOOD, "p_adj": 0.02}, "c": {**GOOD, "p_adj": 0.001}}}
-    assert "recommended (paper; owner decision): c, a, b" in rc.summary(rows, doc, None, "not dropped")
+    assert "recommended (paper; owner decision): c, a, b" in rc.summary(rows, doc, None, "KEEP")
     assert rc.summary(rows, doc, None, "DROP").endswith(
         "none recommended; withheld: a (the forward test dropped the rule (F1)), b (the forward test dropped the rule "
         "(F1)), c (the forward test dropped the rule (F1))")

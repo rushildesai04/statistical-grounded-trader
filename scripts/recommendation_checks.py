@@ -35,10 +35,10 @@ DEFINITION = "docs/findings/amendment_scoreboard_recommendation_checks_2026-12-1
 SAVED = "recommendation_checks.json"
 SEED, N_BOOT = 20261106, 10_000                 # the scoreboard's own constants
 FAMILY_ALPHA, ABS_ALPHA = 0.05, 0.05
-DECIDE_N, EXTEND_N = 300, 600                   # the scoreboard's decision count; F1's two decision counts
+DECIDE_N = 300                                  # the scoreboard's decision count (and F1's first)
 BEATS = "READY: beats"
 NOTHING = "no registered recommendation to check"
-CHANGED = "recommended at the saved read; the registered verdict has changed since"
+CHANGED = "withheld: recommended at the read; the registered verdict has changed since"
 KEYS = {"evaluable", "reason", "sizing", "rx", "rc", "d", "d_lower", "rx_lower", "rc_lower", "p_adj", "family_size"}
 LINE_MAX = 300                                  # the digest shows a research line only up to this length
 
@@ -133,26 +133,27 @@ def compute(legs: list[Leg], n_boot: int = N_BOOT, seed: int = SEED) -> dict[str
 
 
 def f1_state(path: Path) -> str:
-    """Whether the forward test of the rule itself (amendment F1, ``alert_fade_forward.decision``) has dropped it.
+    """The verdict of the forward test of the rule itself (amendment F1), LOOKED UP from what the forward record
+    wrote at its own decision points (``alert_fade_forward.decisions``: the first finished month-end with 300 or
+    more trades and, after a "continue", the first with 600 or more). Nothing is re-derived here.
 
-    The forward record's summary keeps the cumulative count and mean at each finished month-end and not the verdict,
-    so F1's own mean rule is applied to those saved figures: at the first month-end with 300 or more trades, and at
-    the first with 600 or more (the extension), a mean at or under 0 is DROP. "KEEP" and "continue to 600" are both
-    "not dropped": C3 needs no bound. "not decided" before the first of those month-ends; "unknown" when the file
-    cannot be read or holds a figure that is not a number. Nothing of the forward record is recomputed here."""
+    "KEEP", "DROP", "continue to 600" (F1 is extended: not decided), "not decided" (no month-end has 300 trades
+    yet), or "unknown": the file cannot be read, or a month-end has 300 trades and the record states no verdict
+    (written by a version from before 2026-12-17, or damaged). Only "KEEP" lets C3 hold."""
     try:
-        months = json.loads(Path(path).read_text())["months"]
-        seen = [(int(months[m]["n"]), float(months[m]["mean"])) for m in sorted(months)]
-        if not all(np.isfinite(mean) for _, mean in seen):
+        doc = json.loads(Path(path).read_text())
+        reached = any(int(m["n"]) >= DECIDE_N for m in doc["months"].values())
+        said = doc.get("decisions")
+        if said is None or said == {}:
+            return "unknown" if reached else "not decided"
+        verdicts = [str(said[m]) for m in sorted(said)]
+        if not reached or not all(isinstance(v, str) for v in said.values()):
             return "unknown"
-        state = "not decided"
-        for point in (DECIDE_N, EXTEND_N):
-            at = next(((n, mean) for n, mean in seen if n >= point), None)
-            if at is not None:
-                state = "DROP" if at[1] <= 0 else "not dropped"
-                if state == "DROP":
-                    break
-        return state
+        if any(v.startswith("DROP") for v in verdicts):
+            return "DROP"
+        if verdicts[-1].startswith("KEEP"):
+            return "KEEP"
+        return "continue to 600" if verdicts[-1].startswith("continue") else "unknown"
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return "unknown"
 
@@ -194,8 +195,9 @@ def outcome(status: str, r: dict | None, f1: str) -> dict:
     if not r["rx"] > 0:
         return out(False, "withheld: beats the live rule and still loses per dollar",
                    f"withheld: beats the live rule and still loses per dollar ({_pc(r['rx'])} against {_pc(r['rc'])})")
-    if f1 != "not dropped":
+    if f1 != "KEEP":
         short = {"DROP": "withheld: the forward test dropped the rule (F1)",
+                 "continue to 600": "withheld, pending: the forward test (F1) continues to 600 trades",
                  "not decided": "withheld, pending: the forward test (F1) is not decided"}.get(
                      f1, "withheld: the forward test's verdict (F1) could not be read")
         return out(False, short, f"{short}; {absolute(r)}")
@@ -230,7 +232,7 @@ def save_once(path: Path, doc: dict) -> bool:
     path = Path(path)
     if path.exists():
         return False
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")   # its own name: two writers never share a draft
     tmp.write_text(json.dumps(doc, indent=2))
     try:
         os.link(tmp, path)                      # fails if ``path`` appeared meanwhile: the first read stays
@@ -281,9 +283,11 @@ def tonight(rows: list[dict], doc: dict | None, problem: str | None, f1: str) ->
             if beats:
                 out[k] = held("withheld, pending: the additional checks are not read yet")
         elif o is not None and o["short"] != NOTHING:
-            out[k] = o if beats or not o["recommended"] else {**o, "short": CHANGED,
-                                                              "text": f"{o['text']}; the registered verdict has "
-                                                                      f"changed since the read ({row.get('status')})"}
+            # recommended at the read, and the registered row no longer reads "beats": both are said, and it is
+            # not put forward tonight (the page, the line and the counts agree)
+            out[k] = o if beats or not o["recommended"] else {
+                "recommended": False, "short": CHANGED,
+                "text": f"{CHANGED} (tonight: {row.get('status')}); at the read: {o['text']}"}
         elif beats:
             out[k] = held("withheld: not in the saved read (decided separately, owner)"
                           if o is None or k in doc.get("not_in_read", [])

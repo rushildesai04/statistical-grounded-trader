@@ -200,12 +200,16 @@ can only withhold a recommendation that the registered verdict alone would have 
 Written while the code was built, with the forward count still below 300 and no per-dollar figure computed on any
 real event. Each settles something sections 1 to 9 left open; none changes a condition.
 
-1. **C3, how it is looked up.** The forward record saves the cumulative count and mean at each finished month-end
-   (`reports/alert_fade/forward_summary.json`) and not the verdict. F1's own mean rule is applied to those saved
-   figures: at the first month-end with 300 or more trades, and at the first with 600 or more (the extension), a
-   mean at or under zero is DROP. KEEP and "continue to 600" are both "not dropped". Before the first of those
-   month-ends the state is "not decided" and a recommendation is withheld as pending; a file that cannot be read,
-   or a figure that is not a number, is "unknown" and withholds.
+1. **C3, how it is looked up.** The forward record now writes F1's verdict at F1's own decision points beside its
+   month-end figures (`reports/alert_fade/forward_summary.json`, key `decisions`, from `alert_fade_forward.decisions`:
+   the first finished month-end with 300 or more trades and, only after a "continue", the first with 600 or more).
+   C3 looks that verdict up and re-derives nothing. C3 holds only on KEEP. "continue to 600" is F1 not decided: the
+   recommendation is withheld as pending, with every number of the checks shown, exactly as section 3 says. DROP
+   withholds. Before the first decision point the state is "not decided" (pending). A file that cannot be read, or
+   a month-end with 300 trades and no verdict written, is "unknown" and withholds. A month-end between the two
+   points is not a decision point and changes nothing. (The first build re-derived the verdict from the month-end
+   means and read "continue" as passing; the independent review of 2026-12-17 found that it could differ from the
+   registration, and it was replaced before merge and before any result.)
 2. **The count that starts the read** is the registered row's own `n` (300 or more for at least one fade
    challenger). The checks read the registered frames as they are: a result or a size that is missing makes that
    challenger not evaluable; nothing is dropped or filled.
@@ -215,8 +219,9 @@ real event. Each settles something sections 1 to 9 left open; none changes a con
    Beside every row that reads "beats" tonight, or read "beats" in the saved read, stands one of: the saved
    outcome; "withheld, pending: the additional checks are not read yet"; "withheld: not in the saved read (decided
    separately, owner)"; "withheld: the saved read (date) did not read "beats"" (the registered verdict turned to
-   "beats" on a later night: a later look, not the read); or "recommended at the saved read; the registered
-   verdict has changed since" (shown without the green mark).
+   "beats" on a later night: a later look, not the read); or "withheld: recommended at the read; the registered
+   verdict has changed since" (the saved outcome stays readable in the second section; it is not put forward on a
+   night when the registered row no longer reads "beats").
 5. **The nightly line** is the scoreboard's own line word for word, with the outcome appended after it. The digest
    drops a line longer than 300 characters whole, so the appended part shortens in fixed steps (names and reasons;
    counts; and, last, a line that names no challenger and points to the scoreboard) rather than letting the
