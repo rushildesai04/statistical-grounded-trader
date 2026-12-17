@@ -1622,6 +1622,82 @@ Loss review of the whole day, winners and refused alerts included; full record
 - **Counts.** Registered short review 23 of 50 (YAAS and EPSM counted; ESYN and CNEY carry the price-test flag and
   are not); early look at 25 not due; no average read.
 
+### 2026-12-15 (Tue): two shorts audited (EJH gain under the price test, KYNB loss); the winner was again a short a real account could not have sold as booked
+
+Loss review of the whole day, the winner and the refused alerts included; full record
+`docs/findings/day_audit_2026-12-15.md`. Paper, 1.25% each. Running: v166 = `48e8a82`.
+
+- **Facts.** 82 channel alerts: 22 not a tested kind, 18 outside the hours, 20 duplicates, 22 in-hours rows on 12
+  stocks (2 shorted, 9 news, 4 repeats, 3 price, 1 no shares listed, 3 no print within 5 minutes). Settled replay
+  by the tested rule, net: EJH +44.0%, KYNB -21.75%. Execution model at real quotes: EJH +44.6% (UNRESOLVED: under
+  the price test, so not sellable at the bid the records use), KYNB -20.6% (MODELED; the 24th member of the
+  registered short review). No failed text and no failed job on record.
+- **EJH.** A `resumed` alert, no news, price about $1.60, 65,000 shares listed at a 75.8% annual fee. The stock
+  halved inside the hour through two halts. The rule was followed and the direction was right on every record. The
+  economic merit for a real account is not established: the price test applied (the stock had traded more than 10%
+  under its prior close the day before), and what such a short earns at the only price it may be sold at is the
+  sealed limit-order study's question. The live exit estimate used a print 12.7 minutes old and overstated the
+  result by about 2.5 points; the settled record corrects that every night.
+- **KYNB.** A `volume_increasing` alert at 10:06, no news, price about $2.30, 200,000 shares listed at 0.68%: a short
+  a real account could have sold. The fade developed for one minute (+5.6%), drifted back to the entry, and was
+  stopped by a two-minute spike on the day's heaviest volume (10:16 candle high 2.760 against a settled level of
+  2.7598). Fifteen minutes later the stock was 7% above the entry: not a stop at the top of a move that then
+  collapsed. A stop is a trigger, not a limit; live, settled and modeled levels differed (2.676, 2.7598, 2.628)
+  because their entry references differed.
+- **Classification.** KYNB: a stop during a squeeze inside the tested population, the rule followed at every step.
+  The class is known (section 3, items 4 and 8) and every exit that reacts to it has been tested and rejected
+  (re-short after the stop: `prereg_post_stop_reentry_2026-12-07`; cover on the re-alert: section 3, item 5). No
+  rule is drawn from this loss. Uncertain, and left so: whether a wider stop or the modeled lower entry would have
+  changed it; one trade cannot say.
+- **Refused and missed.** The would-have results of the refused in-hours alerts ran from -22.1% to +17.7% with no
+  side favoured; PPCB (no shares listed) would have been stopped at -21.2%. Three alerts had no trade print within
+  5 minutes on the one-exchange feed (CGTL, SVRE, NWGL); NWGL's would-have was +0.2%.
+- **The recurring observation.** On each day audited this way (11-16, 11-23, 12-14, 12-15) the shorts with no
+  exclusion flag lost and the day's winner, where there was one, carried a flag. These are observations from
+  different populations and are not added together; a flagged short can lose as badly (ESYN, 12-14). The backtest
+  does not show the same thing (`prereg_fade_price_test_2026-11-21`: flagged +1.37%, unflagged +1.76% on 1,331
+  training fades). Whether the forward record's result sits in shorts a real account could sell is now answered
+  once, at the 300 decision (section 7: the accepted forward split).
+- **Counts.** Registered short review 24 of 25 for the early look, 24 of 50 for the review; no average read.
+
+### 2026-12-16 (Wed): three shorts, three gains; one was executable as booked; the first-25 look read -3.5% and did not cross its line
+
+Every alert audited, gains like losses; full record `docs/findings/day_audit_2026-12-16.md`. Paper, 1.25% each.
+Running from 16:13 ET: v167 = `7746381`.
+
+- **Facts.** Three shorts, all closed at the 60-minute exit. Settled replay, net: XHLD +8.4%, SKIL +7.7%, NWGL
+  +33.1%. Execution model at real quotes, net: XHLD +4.8% (MODELED: the 25th member of the registered short
+  review), SKIL +8.1% and NWGL +28.2% (both UNRESOLVED: under the price test). Refused: news 6, repeat 1, beta 1,
+  price 2, outside the hours 5. No failed job and no failed text on record.
+- **The registered look.** The runner read the first-25 early look by itself after the 21:25 ledger: average -3.5%
+  against a pause line of -5%, not crossed; the result text was delivered at 21:29 ET. The review continues to 50
+  (retire at -2% or under; keep needs above 0 with its lower bound above -2%). No rule and no size changed.
+- **Entries.** XHLD's alert arrived 2.4 s into its official entry bar. The registered replay sells at that bar's
+  open (1.58); the live mark was a print 5.4 s old (1.55); the official bid one second after the decision was 1.50.
+  The 5% between the registered and the executable entry is the difference between +8.4% and +4.8%.
+- **Exits.** Live exit marks were prints 359 s (XHLD) and 503 s (NWGL) old. NWGL's 60-minute timer expired inside
+  a volatility pause (13:46:18 to 13:56:18): the live record took the pre-pause print, the settled replay the last
+  close before the pause (4.26), the model the reopening print (4.57, flag `halt`). None is a fill; priced from the
+  quotes and trades after the reopening the cover scenarios run from +22.0% to +28.7% gross, with no evidence that
+  the size was obtainable. On the training fades a pause-length gap before the exit is 8 of 1,335 and moves the
+  average by +0.009 points (`prereg_fade_exit_mark_2026-12-16.md`): a labelling matter for one trade.
+- **Not entered.** SEGG and MB: exchange halts through the whole entry window (first called feed coverage in this
+  audit; corrected from the halt list and the official trades). GANX: the feed gap (309 official trades in its
+  registered minute, none on the one-exchange feed).
+- **Direction.** No trade had support specific to it beyond the gates. Category averages describe populations.
+- **Repeat rule.** NWGL was entered although its 12-15 alert was a tested event on the official record; the live
+  query dropped priors our feed showed no print for. Corrected as `repeat-v2` (section 2): 3 of 342 decisions since
+  adoption were affected. Deployed; its first genuine production exercise is pending until observed. History and
+  review membership unchanged.
+- **The volatility input.** Features only, no result read (`prereg_fade_vol_executable_2026-12-16.md`, Parts B
+  and C): the one-exchange feed puts 115 of 225 forward alerts on the registered side of M, official bars 16
+  minutes old 168 of 211 (rule fixed beforehand: 90%). Neither is a stand-in for the registered sigma. The vol-up
+  weight itself remains a training result; no sizing advantage is established before the 300-alert read.
+- **Put to the owner.** One approval request for the already-built real-time data trial, in two parts: the written
+  question to the vendor first, the month only on satisfactory answers (audit section 9). Nothing bought, no reader
+  switched. D1 and D2 of the forward split stay on their defaults.
+- **Counts.** Registered short review 25 of 25 for the early look (read), 25 of 50 for the review.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert

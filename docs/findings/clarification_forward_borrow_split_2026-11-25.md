@@ -394,7 +394,24 @@ Needed before the first night after the month in which the 300th forward trade f
 | Condition | none | only if, on lists that carry both, the file's write time and the stored receipt time agree; checked read-only on the runner and recorded here BEFORE the read, without any result |
 | Risk | a larger UNKNOWN row for the first sessions of D | a file copied or rewritten later would carry a false time; the check above is the only guard |
 
-Check for D2 (read-only, keys and file times only): *not yet run; to be recorded here.*
+Check for D2 (read-only on the runner as the job user, keys and file times only, no result; run 2026-12-16 16:14 ET):
+
+| | Folders | Files | What was found |
+|---|---|---|---|
+| Lists stored without a receipt time | 18 day folders, 2026-11-04 to 2026-11-27 | 33 to 36 a day | no file carries the `received` column |
+| Lists stored with one | 13 day folders, 2026-11-30 to 2026-12-16 | 32 to 35 a day | every file carries it |
+| Write time against recorded receipt, where both exist | the 13 folders | 5 files sampled a day, 65 in all | the file was written 0 to 8 seconds AFTER its recorded receipt (daily medians 1 to 3 s); never before it |
+| Write time against the list's own stamp | all 31 folders | the same sample, 155 files | 77 to 968 s after the stamp on the days with a receipt time; 50 to 979 s on the earlier days: the same range, so no sign that an earlier file was copied or rewritten later |
+
+What the check supports and what it leaves open. On the sampled files the write time is a receipt time to within 8
+seconds and errs late, which is the safe side (a list read as not yet held gives UNKNOWN, never a label from a list
+we did not have). It is a sample of 5 files a day, not every file, and file times cannot show a rewrite that kept the
+old time. Scale of the choice: amendment F1's status through 2026-11-27 was "collecting (134/300 trades)", so under
+the default (a) about 134 of the first 300 forward trades would carry an UNKNOWN borrow label for this cause.
+
+Recommendation, not a decision (the default (a) stays in force; silence is not acceptance): (b), on one condition
+checked before the read and recorded here: every file of the 13 folders, not a sample, has its write time at or
+after its recorded receipt and no more than 60 seconds after it. If one file fails, (a) stays.
 
 ## 4. What this does not do
 

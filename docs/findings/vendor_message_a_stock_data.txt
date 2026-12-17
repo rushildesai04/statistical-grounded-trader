@@ -6,6 +6,6 @@ Hello. I would like written answers to four questions, for the account registere
 
 3. Total cost. Beyond the $99 a month shown on your plans page, are there exchange, per-user or other fees? Is a professional or non-professional declaration required, what decides the category, and what does each cost?
 
-4. Billing and cancelling. How is the subscription billed, how soon after upgrading is the entitlement active, can it be cancelled at any time, and is a partial month pro-rated or refunded?
+4. Activation and cancelling. How soon after upgrading is the entitlement active? If the subscription is cancelled before the end of a paid month, does access continue until that month ends?
 
 Thank you.
