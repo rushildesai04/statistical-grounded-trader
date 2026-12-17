@@ -1638,8 +1638,8 @@ Loss review of the whole day, the winner and the refused alerts included; full r
   under its prior close the day before), and what such a short earns at the only price it may be sold at is the
   sealed limit-order study's question. The live exit estimate used a print 12.7 minutes old and overstated the
   result by about 2.5 points; the settled record corrects that every night.
-- **KYNB.** A `volume_increasing` alert at 10:06, no news, price about $2.30, 200,000 shares listed at 0.68%: a short
-  a real account could have sold. The fade developed for one minute (+5.6%), drifted back to the entry, and was
+- **KYNB.** A `volume_increasing` alert at 10:06, no news, price about $2.30, 200,000 shares listed at 0.68%: no
+  exclusion flag (MODELED; a listing is not a locate, and no depth or fill is established). The fade developed for one minute (+5.6%), drifted back to the entry, and was
   stopped by a two-minute spike on the day's heaviest volume (10:16 candle high 2.760 against a settled level of
   2.7598). Fifteen minutes later the stock was 7% above the entry: not a stop at the top of a move that then
   collapsed. A stop is a trigger, not a limit; live, settled and modeled levels differed (2.676, 2.7598, 2.628)
@@ -1660,7 +1660,7 @@ Loss review of the whole day, the winner and the refused alerts included; full r
   once, at the 300 decision (section 7: the accepted forward split).
 - **Counts.** Registered short review 24 of 25 for the early look, 24 of 50 for the review; no average read.
 
-### 2026-12-16 (Wed): three shorts, three gains; one was executable as booked; the first-25 look read -3.5% and did not cross its line
+### 2026-12-16 (Wed): three shorts, three gains; one classified MODELED (no borrow, depth or fill established); the first-25 look read -3.5% and did not cross its line
 
 Every alert audited, gains like losses; full record `docs/findings/day_audit_2026-12-16.md`. Paper, 1.25% each.
 Running from 16:13 ET: v167 = `7746381`.
@@ -1671,10 +1671,13 @@ Running from 16:13 ET: v167 = `7746381`.
   price 2, outside the hours 5. No failed job and no failed text on record.
 - **The registered look.** The runner read the first-25 early look by itself after the 21:25 ledger: average -3.5%
   against a pause line of -5%, not crossed; the result text was delivered at 21:29 ET. The review continues to 50
-  (retire at -2% or under; keep needs above 0 with its lower bound above -2%). No rule and no size changed.
+  with every registered criterion: RETIRE at -2% or under; KEEP needs a mean above 0 and its lower bound above
+  -2%; otherwise INCONCLUSIVE, extended once to 100 trades or 2027-02-26. The thresholds are not targets. No rule
+  and no size changed. (Title and this line corrected 2026-12-17: MODELED is the registration's label for a short
+  with no exclusion flag; XHLD carried `thin` and `borrow_conflict`, and no borrow, depth or fill is established.)
 - **Entries.** XHLD's alert arrived 2.4 s into its official entry bar. The registered replay sells at that bar's
   open (1.58); the live mark was a print 5.4 s old (1.55); the official bid one second after the decision was 1.50.
-  The 5% between the registered and the executable entry is the difference between +8.4% and +4.8%.
+  The 5% between the registered and the modeled entry is the difference between +8.4% and +4.8%.
 - **Exits.** Live exit marks were prints 359 s (XHLD) and 503 s (NWGL) old. NWGL's 60-minute timer expired inside
   a volatility pause (13:46:18 to 13:56:18): the live record took the pre-pause print, the settled replay the last
   close before the pause (4.26), the model the reopening print (4.57, flag `halt`). None is a fill; priced from the
@@ -1705,6 +1708,9 @@ Running from 16:13 ET: v167 = `7746381`.
 - **Drift guard** (2026-11-12): the live monitor compares each live book with its tested expectancy every night; an alarm halves that book's size for new trades and texts the owner (section 2). It also judges the fade's forward record (every alert), which is ~10x more trades than the live book and would have caught the November break on 11-10.
 - The **learning scoreboard** (`scripts/learning_report.py`, nightly 22:05 ET, `reports/learning/scoreboard.md`, digest
   line) scores each challenger against the live rule on forward trades and marks it READY at n >= 300.
+  Since 2026-12-17 it applies the size range three registrations require (time of day, confidence, price: forward
+  mean size within 0.9 to 1.1): a bound that passes outside the range reads "READY: not a recommendation", never
+  "beats". It had tested the bound alone (`findings/proposal_selection_value_2026-12-17.md`, section 2).
 - A READY challenger that beats the live rule is proposed to the owner with its numbers; with an OK it is written as
   a prereg amendment and becomes the live rule. A worse one is retired. Nothing is promoted automatically.
 - Live data feeds the next questions: borrow stamps, StockTwits buzz, X buzz, Reddit buzz, signals at entry, news and filings per trade.
@@ -1949,6 +1955,26 @@ runner every weeknight at 21:12 ET (`scripts/borrow_scan.py record`, job `borrow
 night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
+
+### 2026-12-17: what a "beats" at 300 forward alerts is allowed to mean (one proposal, waiting for the owner)
+
+Full text: `findings/proposal_selection_value_2026-12-17.md`. No forward result was read for it; counts only.
+
+- **Where selection evidence comes from.** Every selection idea that survived training is already a forward shadow
+  read at 300 forward alerts (234 in 33 sessions after 12-16: about ten sessions away). No new rule is proposed.
+- **Two problems, kept apart.** Selection is demonstrated, or not, on the official record whatever the live book
+  can see. Data decides what can be applied: time-of-day, confidence and price sizes need only what the book has;
+  the learned size, calm skip, vol up and expected-value size need real-time official bars
+  (`prereg_fade_vol_executable_2026-12-16.md`, Parts B and C).
+- **The gap.** The registered statistic is a difference of sums per session, so it cannot tell selection from a
+  change of total exposure where no size range is registered (four sizing shadows). On synthetic data a skill-less
+  random skip of a fifth passes it 40% of the time when the live rule's true mean is -3%, 22% at -2%, 6% at 0; a
+  per-dollar test holds about 5% throughout. And "beats" is relative: a challenger can pass while losing on every
+  dollar.
+- **Proposed (B).** Registered tests read as registered; a "beats" is recommended only if the challenger also
+  beats the live rule per dollar and its own per-dollar result is above zero; nothing is recommended on a rule that
+  amendment F1 drops; each row says whether today's inputs can apply it. It can only withhold a recommendation.
+  Decision wanted by 2026-12-24.
 
 ### 2026-12-09: where the alert books lose (one registered diagnostic on every event, both directions)
 
