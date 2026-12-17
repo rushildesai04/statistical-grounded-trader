@@ -204,7 +204,7 @@ def build(trades: list[dict], db: OpsStore | None, now: datetime, standalone: bo
             model_cards = []
     board = Path("reports/learning/scoreboard.json")
     try:
-        learning = json.loads(board.read_text()).get("rows") if board.exists() else None
+        learning = charts.scoreboard_rows(json.loads(board.read_text())) if board.exists() else None
     except (OSError, ValueError):
         learning = None                                  # the page still renders without the scoreboard
     models = model_tape.load_for_page(marks=Path("reports/megacap_forward/marks.csv"))   # Models tab (owner 2026-11-06)

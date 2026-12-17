@@ -81,6 +81,29 @@ def decision(t: pd.DataFrame, rng: np.random.Generator) -> str:
     return f"continue to {EXTEND_N} (lower95 {lb:+.2%})" if n < EXTEND_N else "KEEP (mean net > 0 at n >= 600)"
 
 
+def decisions(t: pd.DataFrame, today: date) -> dict[str, str]:
+    """Amendment F1's verdict at its own decision points, stated on the trades through that month-end: the first
+    finished month-end with ``DECIDE_N`` or more trades and, only if that one reads "continue", the first with
+    ``EXTEND_N`` or more. Empty before the first of them.
+
+    Added 2026-12-17 (amendment scoreboard-rec-checks-v1, condition C3; found in its review): the summary kept the
+    month-end figures and not the verdict, so a reader had to re-derive it and could differ from the registration
+    (a month-end between the two points is not a decision point). The rule, its figures and ``months`` are unchanged;
+    this only writes down what ``decision`` says at the registered points."""
+    months = pd.to_datetime(t.session).dt.to_period("M")
+    done = [m for m in sorted(months.unique()) if m.end_time.date() < today]
+    out: dict[str, str] = {}
+    first = next((m for m in done if int((months <= m).sum()) >= DECIDE_N), None)
+    if first is None:
+        return out
+    out[str(first)] = decision(t[months <= first], np.random.default_rng(SEED))
+    if out[str(first)].startswith("continue"):
+        later = next((m for m in done if int((months <= m).sum()) >= EXTEND_N), None)
+        if later is not None:
+            out[str(later)] = decision(t[months <= later], np.random.default_rng(SEED))
+    return out
+
+
 def record(months: dict[str, dict]) -> None:
     from sgt.db.session import get_session, init_db
     from sgt.decision import trial_ledger
@@ -122,7 +145,8 @@ def main() -> int:
     for m, v in months.items():
         print(f"  {m}: n={v['n']} cumulative mean {v['mean']:+.2%}")
     print("status:", decision(t, np.random.default_rng(SEED)))
-    (OUT / "forward_summary.json").write_text(json.dumps({"asof": str(end), "months": months}, indent=2))
+    (OUT / "forward_summary.json").write_text(json.dumps(
+        {"asof": str(end), "months": months, "decisions": decisions(t, now.date())}, indent=2))
     record(months)
     return 0
 

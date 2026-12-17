@@ -1711,6 +1711,11 @@ Running from 16:13 ET: v167 = `7746381`.
   Since 2026-12-17 it applies the size range three registrations require (time of day, confidence, price: forward
   mean size within 0.9 to 1.1): a bound that passes outside the range reads "READY: not a recommendation", never
   "beats". It had tested the bound alone (`findings/proposal_selection_value_2026-12-17.md`, section 2).
+  Also since 2026-12-17 (amendment `scoreboard-rec-checks-v1`, owner: "Proceed with B";
+  `findings/amendment_scoreboard_recommendation_checks_2026-12-17.md`, code `scripts/recommendation_checks.py`): on
+  the first night a fade challenger has 300 events the additional recommendation checks are computed once and saved
+  (`reports/learning/recommendation_checks.json`). They sit in their own section, key and chip beside the
+  registered rows, which they never change; they can only withhold.
 - A READY challenger that beats the live rule is proposed to the owner with its numbers; with an OK it is written as
   a prereg amendment and becomes the live rule. A worse one is retired. Nothing is promoted automatically.
 - Live data feeds the next questions: borrow stamps, StockTwits buzz, X buzz, Reddit buzz, signals at entry, news and filings per trade.
@@ -1956,9 +1961,10 @@ night it cannot finish is texted and caught up on the next run.
 
 ## 7. Open questions and decision points
 
-### 2026-12-17: what a "beats" at 300 forward alerts is allowed to mean (one proposal, waiting for the owner)
+### 2026-12-17: what a "beats" at 300 forward alerts is allowed to mean (option B accepted by the owner the same day)
 
-Full text: `findings/proposal_selection_value_2026-12-17.md`. No forward result was read for it; counts only.
+Proposal: `findings/proposal_selection_value_2026-12-17.md`. Definition as built (it governs):
+`findings/amendment_scoreboard_recommendation_checks_2026-12-17.md`. No forward result was read for either; counts only.
 
 - **Where selection evidence comes from.** Every selection idea that survived training is already a forward shadow
   read at 300 forward alerts (234 in 33 sessions after 12-16: about ten sessions away). No new rule is proposed.
@@ -1967,14 +1973,23 @@ Full text: `findings/proposal_selection_value_2026-12-17.md`. No forward result 
   the learned size, calm skip, vol up and expected-value size need real-time official bars
   (`prereg_fade_vol_executable_2026-12-16.md`, Parts B and C).
 - **The gap.** The registered statistic is a difference of sums per session, so it cannot tell selection from a
-  change of total exposure where no size range is registered (four sizing shadows). On synthetic data a skill-less
-  random skip of a fifth passes it 40% of the time when the live rule's true mean is -3%, 22% at -2%, 6% at 0; a
-  per-dollar test holds about 5% throughout. And "beats" is relative: a challenger can pass while losing on every
-  dollar.
-- **Proposed (B).** Registered tests read as registered; a "beats" is recommended only if the challenger also
-  beats the live rule per dollar and its own per-dollar result is above zero; nothing is recommended on a rule that
-  amendment F1 drops; each row says whether today's inputs can apply it. It can only withhold a recommendation.
-  Decision wanted by 2026-12-24.
+  change of total exposure where no size range is registered (four sizing shadows). On synthetic data a random
+  skip of a fifth that knows nothing about the outcome passes it 40% of the time when the live rule's true mean is
+  -3%, 22% at -2%, 6% at 0; a per-dollar test holds about 5% throughout. Those passes are correct answers to the
+  registered question (fewer dollars on a losing rule lose less per session); what they do not show is selection
+  value. The distinction is exposure reduction versus selection value. And "beats" is relative: a challenger can
+  pass while losing on every dollar.
+- **Accepted (B), built as amendment `scoreboard-rec-checks-v1`.** Registered tests and verdicts stay as they are.
+  A "beats" is recommended only if all hold: selection value per dollar (the challenger's dollar-weighted result
+  minus the live rule's, skips in neither sum) has its lower bound above zero at the registered alpha; the
+  challenger's own per-dollar result is above zero (a point estimate; its 95% bound is always shown, with "not
+  established" when the bound is at or under zero); amendment F1 reads KEEP (DROP withholds; "continue to 600" and "not decided" are pending); and the
+  choice among the challengers read together holds (adjusted p under 0.05 by the maximum statistic over the fade
+  family on shared whole-session resamples). In the amendment's simulation that last rule takes the share of
+  readings that put forward at least one challenger without selection value from about three in eight to about 7%,
+  and passes a true selection value of about 1.6 points per dollar about three times in four (0.8 points: about one
+  in five). One read, saved the first night at 300, never replaced. It can only withhold; no size, rule or trade
+  changes.
 
 ### 2026-12-09: where the alert books lose (one registered diagnostic on every event, both directions)
 

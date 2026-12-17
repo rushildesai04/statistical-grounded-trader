@@ -25,6 +25,29 @@ def test_month_summaries_only_finished_months_cumulative():
     assert abs(m["2026-11"]["mean"] - (-0.01 / 3)) < 1e-12
 
 
+def test_the_verdict_is_written_at_the_registered_decision_points_only():
+    def book(counts: dict[str, int], net: dict[str, float]) -> pd.DataFrame:
+        rows = [(f"{m}-{1 + i % 20:02d}", net[m] + (0.002 if i % 2 else -0.002)) for m, n in counts.items() for i in range(n)]
+        return pd.DataFrame(rows, columns=["session", "net"])
+
+    today = date(2027, 6, 15)
+    assert fw.decisions(book({"2026-11": 120, "2026-12": 150}, {"2026-11": 0.01, "2026-12": 0.01}), today) == {}
+    won = fw.decisions(book({"2026-11": 120, "2026-12": 190, "2027-01": 200},
+                            {"2026-11": 0.02, "2026-12": 0.02, "2027-01": -0.09}), today)
+    assert list(won) == ["2026-12"] and won["2026-12"].startswith("KEEP (lower95")     # January is not a decision point
+    lost = fw.decisions(book({"2026-11": 120, "2026-12": 190, "2027-01": 400},
+                             {"2026-11": -0.02, "2026-12": -0.02, "2027-01": 0.09}), today)
+    assert lost == {"2026-12": "DROP (mean net <= 0)"}                                 # decided; no second point
+    wide = pd.DataFrame({"session": [f"2026-12-{1 + i % 20:02d}" for i in range(310)],
+                         "net": [0.30 if i % 20 == 0 else -0.012 for i in range(310)]})       # mean > 0, bound <= 0
+    more = pd.DataFrame({"session": [f"2027-02-{1 + i % 20:02d}" for i in range(300)], "net": 0.01})
+    assert list(fw.decisions(wide, today)) == ["2026-12"] and fw.decisions(wide, today)["2026-12"].startswith("continue to 600")
+    both = fw.decisions(pd.concat([wide, more], ignore_index=True), today)
+    assert list(both) == ["2026-12", "2027-02"] and both["2027-02"].startswith("KEEP")
+    assert fw.decisions(wide, date(2026, 12, 31)) == {}                                # December not over
+    assert fw.decisions(wide, today) == fw.decisions(wide, today)                      # the same words every night
+
+
 def test_decision_thresholds():
     rng = np.random.default_rng(0)
     days = [f"2026-11-{d:02d}" for d in range(1, 31)]

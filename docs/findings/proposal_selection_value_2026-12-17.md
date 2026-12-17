@@ -1,6 +1,13 @@
 # Proposal: a sizing or selection challenger must pay per dollar before it is recommended (for the scoreboard's read at 300 forward alerts)
 
-Written 2026-12-17, 10:03 ET. **Status: a proposal for the owner's decision. Section 2 is a correction already
+**Decided 2026-12-17 (~10:40 ET): the owner accepted option B** ("Proceed with B"). The definition that was built
+is `amendment_scoreboard_recommendation_checks_2026-12-17.md`; where it differs from sections 4 and 5 below, it
+governs. Two passages below were corrected the same day after the owner's review and are marked where they stand:
+a pass of the registered sum test by a random skip is a correct answer to the registered question, not an error of
+that test (the missing distinction is exposure reduction versus selection value), and how hard a correction is to
+pass is not an argument against it.
+
+Written 2026-12-17, 10:03 ET. **Status at writing: a proposal for the owner's decision. Section 2 is a correction already
 made (a departure from three registrations). Sections 3 to 6 change nothing until the owner says so: no registered
 statistic, threshold, sample or seed is altered, nothing is built, and no forward result was computed or opened for
 this document.** Only event counts were read from the runner (owner's brief of 2026-12-17: "progress one bounded,
@@ -100,9 +107,13 @@ repetitions, one-sided 5%):
 
 Where the live rule's forward mean sits is not known to this document beyond figures already published: the
 registered diagnostic of 2026-12-09 read +0.24% net with a 95% interval of -2.48% to +2.97% on 184 forward events.
-Across that interval the sum test's false-pass rate for a skill-less skip runs from under 1% to about 30%, and for
-skill-less larger sizes the other way round. The registered test is not wrong about what it measures; what it
-measures is not selection alone.
+Across that interval a skip that carries no information about the outcome passes the sum test in under 1% to about
+30% of readings, and larger sizes that carry none the other way round. Each such pass is a correct answer to the
+registered question: fewer dollars on a losing rule do lose less per session, and that is a real improvement of
+session returns. What the pass does not show is selection value. The missing distinction is exposure reduction
+versus selection value: the first is a decision about how much of the book to run, the second is the claim that
+the rule picks better trades. (Corrected 2026-12-17: this paragraph first called those passes a "false-pass rate",
+which described a correct answer of the registered test as an error.)
 
 The second consequence is economic. "Beats the live rule" is relative. If the live rule's forward mean is negative,
 a challenger can pass while still losing money on every dollar it puts to work. That is not a result anyone should
@@ -137,9 +148,11 @@ bars". For the second class a recommendation reads: stays a shadow; reported onc
 corrections inside each study and none across studies; at 5% each, at least one pass among the seven sizing rows
 would come from chance alone about three times in ten if they were independent (they are not; the true figure is unknown). The
 registrations already say the owner chooses at most one. A pass is therefore a candidate size for the PAPER book
-and, like the registered KEEP, never by itself a reason for real money. No alpha is changed: at about 19 points of
-dispersion a trade the tests have little power at 300 as they are, and a correction across all seventeen would
-leave almost none.
+and, like the registered KEEP, never by itself a reason for real money. No registered alpha is changed. (Corrected 2026-12-17: the sentence that stood here argued against a correction
+across the seventeen from how little would pass it. Ease of passing is not a criterion, and the "little power"
+claim was not supported: in the amendment's simulation the registered-alpha check passes a true selection value of
+about 1.6 points per dollar about nineteen times in twenty. The amendment weighs the statistical justification and
+the expected sensitivity in its section 5 and adopts a rule for the choice among the challengers.)
 
 **P7. One read.** The registrations say "at forward n >= 300" and the scoreboard recomputes every night, so after
 the count passes 300 a row's status could change from night to night: more than one look at each test. The read is
@@ -158,8 +171,8 @@ difference" into a recommendation. It can only withhold a recommendation the reg
 | A skill-less change of exposure can be recommended | yes, for four challengers (section 3) | no | no |
 | A challenger that still loses per dollar can be recommended | yes | no | no |
 | Registered statistics changed | none | none (an added condition on the recommendation) | the alpha of seven registrations |
-| Power to find a real selection effect at 300 | as registered | lower than A for a skip when the live rule is negative, because A's extra passes there are the exposure effect; otherwise about the same | very low |
-| Risk | sizing the paper book by an artefact; the first regime change undoes it | a real but small effect is withheld at 300 and has to wait for more data | nothing passes, whatever is true |
+| Power to find a real selection effect at 300 | as registered | lower than A for a skip when the live rule is negative, because A's extra passes there are the exposure effect; otherwise about the same | lower for small effects (corrected 2026-12-17; the amendment's section 5 gives the simulated figures: a true selection value of about 0.8 points per dollar passes about one time in five instead of one in two, about 1.6 points about three times in four) |
+| Risk | sizing the paper book by an artefact; the first regime change undoes it | a real but small effect is withheld at 300 and has to wait for more data | a small real effect is withheld at 300; in exchange the share of readings that put forward at least one challenger without selection value falls from about three in eight to about 7% in the same simulation (corrected 2026-12-17; this cell first read "nothing passes, whatever is true", which was neither shown nor a criterion) |
 | Work | none | about two hours: the per-dollar column and the gate in `learning_report.py`, tests, one deploy outside market hours | the same |
 
 **Recommended: B.** It asks of a selection rule exactly what the brief asks: economic value of its own, shown

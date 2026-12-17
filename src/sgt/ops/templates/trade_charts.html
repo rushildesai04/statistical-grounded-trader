@@ -245,6 +245,7 @@ h1 em { font-style: normal; color: var(--accent); }
   background: color-mix(in srgb, var(--muted) 12%, transparent); }
 .chip.ready-beats { color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); }
 .chip.ready-worse { color: var(--down); background: color-mix(in srgb, var(--down) 14%, transparent); }
+.chip.rec-held { color: var(--alert); background: color-mix(in srgb, var(--alert) 16%, transparent); }
 footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; border-top: 1px solid var(--rule); padding-top: 14px; }
 footer b { color: var(--ink); font-weight: 600; }
 
@@ -916,7 +917,12 @@ function learning() {
     tr.append(el("td", r.diff == null ? null : (r.diff > 0 ? "pos" : "neg"), p(r.diff)));
     const st = String(r.status || ""), chip = el("span", "chip" + (st.startsWith("READY: beats") ? " ready-beats" :
       st.startsWith("READY: worse") ? " ready-worse" : ""), st);
-    const td = el("td"); td.append(chip); tr.append(td);
+    const td = el("td"); td.append(chip);
+    if (r.rec) {  /* 2026-12-17: outcome of the additional recommendation checks; the registered chip stays as it is */
+      const rec = String(r.rec);
+      td.append(document.createTextNode(" "), el("span", "chip" + (rec.startsWith("recommended after the checks") ? " ready-beats" : " rec-held"), rec));
+    }
+    tr.append(td);
     body.append(tr);
   });
   box.hidden = false;
