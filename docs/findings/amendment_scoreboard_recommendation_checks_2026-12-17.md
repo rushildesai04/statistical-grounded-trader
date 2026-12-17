@@ -1,6 +1,6 @@
 # Amendment `scoreboard-rec-checks-v1` (2026-12-17): additional checks before a scoreboard result is recommended
 
-Written 2026-12-17, 10:47 ET, **before any implementation** and before the forward count reaches 300 (234 in 33
+Written 2026-12-17, 10:46 ET, **before any implementation** and before the forward count reaches 300 (234 in 33
 sessions after 2026-12-16; counts only were read). Owner, 2026-12-17: "Proceed with B. Build, review, merge,
 guarded-deploy, and verify the additional recommendation checks before the 300-event read." and "Preserve the
 original registered calculations and verdicts. Store the additional checks separately, with their definition and
@@ -194,6 +194,38 @@ keep printing the registered table as before, and print the saved checks under t
 It recommends no size change, promotes no trading rule, changes no trade, reads no result early, and involves no
 spending. It does not address whether the fade has an edge (F1 and the registered short review decide that). It
 can only withhold a recommendation that the registered verdict alone would have made.
+
+## 10. Clarifications fixed during the build (2026-12-17, before any result)
+
+Written while the code was built, with the forward count still below 300 and no per-dollar figure computed on any
+real event. Each settles something sections 1 to 9 left open; none changes a condition.
+
+1. **C3, how it is looked up.** The forward record saves the cumulative count and mean at each finished month-end
+   (`reports/alert_fade/forward_summary.json`) and not the verdict. F1's own mean rule is applied to those saved
+   figures: at the first month-end with 300 or more trades, and at the first with 600 or more (the extension), a
+   mean at or under zero is DROP. KEEP and "continue to 600" are both "not dropped". Before the first of those
+   month-ends the state is "not decided" and a recommendation is withheld as pending; a file that cannot be read,
+   or a figure that is not a number, is "unknown" and withholds.
+2. **The count that starts the read** is the registered row's own `n` (300 or more for at least one fade
+   challenger). The checks read the registered frames as they are: a result or a size that is missing makes that
+   challenger not evaluable; nothing is dropped or filled.
+3. **Each family is resampled over its own sessions**, so the fade family's numbers do not depend on whether the
+   megacap overlay is in the read.
+4. **A registered "beats" is never shown alone.** The page and the nightly line show tonight's registered rows.
+   Beside every row that reads "beats" tonight, or read "beats" in the saved read, stands one of: the saved
+   outcome; "withheld, pending: the additional checks are not read yet"; "withheld: not in the saved read (decided
+   separately, owner)"; "withheld: the saved read (date) did not read "beats"" (the registered verdict turned to
+   "beats" on a later night: a later look, not the read); or "recommended at the saved read; the registered
+   verdict has changed since" (shown without the green mark).
+5. **The nightly line** is the scoreboard's own line word for word, with the outcome appended after it. The digest
+   drops a line longer than 300 characters whole, so the appended part shortens in fixed steps (names and reasons;
+   counts; and, last, a line that names no challenger and points to the scoreboard) rather than letting the
+   registered names be sent without the outcome beside them.
+6. **A failure never stops the registered scoreboard.** If the checks cannot be made or saved, or the saved file
+   cannot be used, the registered table, rows and line are written as before, the reason is printed, and nothing is
+   recommended. A read that could not be saved showed no number and is made on the next night; a saved file is
+   never replaced, readable or not.
+7. **Every outcome carries the absolute result** in the fixed wording of section 3, including the withheld ones.
 
 ## Appendix: the sensitivity simulation (synthetic; run 2026-12-17 10:44 ET, seed 20261217)
 

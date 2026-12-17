@@ -353,6 +353,21 @@ def book_view(e: dict, bars: pd.DataFrame, *, decided, entered, exited, timefram
 LEARN_KEYS = ("challenger", "prereg", "n", "champ", "chal", "diff", "lower", "status")
 
 
+def scoreboard_rows(doc) -> list | None:
+    """The rows of reports/learning/scoreboard.json for the page. 2026-12-17 (amendment scoreboard-rec-checks-v1):
+    the outcome of the additional recommendation checks rides beside a row as ``rec``; the registered rows
+    themselves are passed on as they are. None when the file holds no rows."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("rows"), list):
+        return None
+    checks = doc.get("checks")
+    seen = checks.get("page") if isinstance(checks, dict) else None
+    if not isinstance(seen, dict):
+        return doc["rows"]
+    return [{**r, "rec": seen[r["challenger"]]}
+            if isinstance(r, dict) and isinstance(r.get("challenger"), str) and isinstance(seen.get(r["challenger"]), str)
+            else r for r in doc["rows"]]
+
+
 def learning_rows(rows: list[dict] | None) -> list[dict]:
     """Scoreboard rows for the page (owner 2026-11-06: make the learning visible): known keys only, finite numbers,
     short strings (rendered with textContent)."""
@@ -365,6 +380,8 @@ def learning_rows(rows: list[dict] | None) -> list[dict]:
                 x[k] = float(v) if math.isfinite(float(v)) else None
             else:
                 x[k] = str(v)[:80] if v is not None else None
+        if r.get("rec") is not None:      # 2026-12-17: the additional checks' outcome, beside the registered status
+            x["rec"] = str(r["rec"])[:80]
         out.append(x)
     return out
 

@@ -13,20 +13,32 @@ confidence, price) recommend only when the paired bound is above 0 AND "the forw
 The scoreboard tested the bound alone. ``Source.mean_w`` now carries that registered range, the mean size is shown
 for every sizing row, and a sizing challenger whose bound passes with a mean size outside its range is marked
 "READY: not a recommendation", never "beats". Sources whose registration names no such range are unchanged.
+
+2026-12-17, amendment ``scoreboard-rec-checks-v1`` (owner: "Proceed with B"; definition in
+docs/findings/amendment_scoreboard_recommendation_checks_2026-12-17.md; code in ``recommendation_checks.py``): on the
+first night a fade challenger has 300 events the additional checks are computed ONCE and saved to
+reports/learning/recommendation_checks.json beside that night's registered rows. They are shown in their own section,
+under their own key and at the end of the nightly line; they can withhold a recommendation and never change a
+registered row, statistic or verdict. Nothing of them is computed before that night.
 """
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
+import recommendation_checks as rc
+
 ROOT = Path("reports")
 OUT = ROOT / "learning"
 DECIDE_N, SEED, N_BOOT = 300, 20261106, 10_000
+ET = ZoneInfo("America/New_York")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +117,9 @@ def status(r: dict, mean_w: tuple[float, float] | None = None) -> str:
     return "READY: no difference (keep the live rule)"
 
 
-def build(root: Path = ROOT) -> list[dict]:
-    rows = []
+def collect(root: Path = ROOT) -> list[tuple[Source, str, pd.DataFrame]]:
+    """Every challenger with its events, in the scoreboard's order."""
+    out = []
     for s in SOURCES:
         p = root / s.dir / "shadow.csv"
         if not p.exists():
@@ -115,11 +128,64 @@ def build(root: Path = ROOT) -> list[dict]:
         if t.empty or "session" not in t:
             continue
         t["session"] = t.session.astype(str)
-        for name, f in challengers(t, s).items():
-            r = {**score(f, s.alpha), "mean_w": mean_size(f), "mean_w_range": list(s.mean_w) if s.mean_w else None}
-            rows.append({"challenger": name, "source": s.dir, "prereg": s.prereg, "alpha": s.alpha, **r,
-                         "status": status(r, s.mean_w)})
+        out += [(s, name, f) for name, f in challengers(t, s).items()]
+    return out
+
+
+def registered(found: list[tuple[Source, str, pd.DataFrame]]) -> list[dict]:
+    """The registered rows: unchanged by the amendment of 2026-12-17."""
+    rows = []
+    for s, name, f in found:
+        r = {**score(f, s.alpha), "mean_w": mean_size(f), "mean_w_range": list(s.mean_w) if s.mean_w else None}
+        rows.append({"challenger": name, "source": s.dir, "prereg": s.prereg, "alpha": s.alpha, **r,
+                     "status": status(r, s.mean_w)})
     return rows
+
+
+def build(root: Path = ROOT) -> list[dict]:
+    return registered(collect(root))
+
+
+def legs(found: list[tuple[Source, str, pd.DataFrame]]) -> list[rc.Leg]:
+    """The challengers as the additional checks read them: the registered frames themselves. A result or a size
+    that is missing makes that challenger not evaluable (and so withheld); nothing is dropped or filled."""
+    return [rc.Leg(name, s.dir, s.alpha, f) for s, name, f in found]
+
+
+def checks(found: list[tuple[Source, str, pd.DataFrame]], rows: list[dict], out: Path, read_on: str) -> tuple[dict | None, str | None]:
+    """The saved read of the additional checks: loaded if there is one, made and saved ONCE on the first night a
+    fade challenger has the decision count, else (None, None). (None, why) when it cannot be used, made or saved:
+    then nothing is recommended, the file is left as it is, and the registered scoreboard is written all the same."""
+    try:
+        saved, problem = rc.load(out / rc.SAVED)
+        if saved is not None or problem is not None:
+            return saved, problem
+        doc = rc.read_now(legs(found), json.loads(json.dumps(rows)), read_on)
+        if doc is None:
+            return None, None
+        rc.save_once(out / rc.SAVED, doc)
+        return rc.load(out / rc.SAVED)                  # what is on disk is the read, whoever wrote it
+    except Exception as e:  # noqa: BLE001  the amendment must never stop the registered scoreboard; said, not hidden
+        print(f"additional checks failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return None, f"the read could not be made or saved ({type(e).__name__})"
+
+
+def night_line(rows: list[dict], saved: dict | None, problem: str | None, f1: str) -> str | None:
+    """The nightly line: the scoreboard's own line, word for word, and after it (only once a registered verdict
+    reads "beats") the outcome of the additional checks. Kept within the digest's length, which drops a longer
+    line whole: the registered names are never sent without the checks' outcome beside them."""
+    line = summary_line(rows)
+    if line is None or rc.summary(rows, saved, problem, f1) is None:
+        return line
+    res = rc.tonight(rows, saved, problem, f1)
+    ok = sum(v["recommended"] for v in res.values())
+    for tail in (rc.summary(rows, saved, problem, f1), rc.summary(rows, saved, problem, f1, short=True),
+                 f"{rc.AMENDED} checks: {ok} recommended, {len(res) - ok} withheld (see the scoreboard)"):
+        if len(f"{line}; {tail}") <= rc.LINE_MAX:
+            return f"{line}; {tail}"
+    n = max(r["n"] for r in rows)
+    return (f"learning: {n}/{DECIDE_N} forward trades; registered verdicts and the {rc.AMENDED} checks ({ok} "
+            f"recommended, {len(res) - ok} withheld): see the scoreboard")
 
 
 def markdown(rows: list[dict], now: datetime) -> str:
@@ -151,13 +217,33 @@ def summary_line(rows: list[dict]) -> str | None:
     return head + f"best so far {lead['challenger']} {lead['diff']:+.2%}/session vs live rule (not decided)"
 
 
+def amended(rows: list[dict], saved: dict | None, problem: str | None, f1: str) -> tuple[str, str | None, dict]:
+    """(the second section of the page, the nightly line, the ``checks`` key of scoreboard.json). If the saved read
+    cannot be shown, the same three are built with that said and nothing recommended: the registered table, rows
+    and line are written whatever happens here."""
+    def view(doc: dict | None, why: str | None) -> tuple[str, str | None, dict]:
+        return (rc.markdown(rows, doc, why, f1), night_line(rows, doc, why, f1),
+                {"amendment": rc.AMENDMENT, "amended": rc.AMENDED, "definition": rc.DEFINITION, "f1": f1,
+                 "problem": why, "read_on": doc["read_on"] if doc else None,
+                 "page": {k: v["short"] for k, v in rc.tonight(rows, doc, why, f1).items()},
+                 "outcomes": rc.outcomes(doc, f1) if doc else {}, "numbers": doc["checks"] if doc else {}})
+    try:
+        return view(saved, problem)
+    except Exception as e:  # noqa: BLE001  as in ``checks``: said on the page and in the log, never hidden
+        print(f"additional checks could not be shown: {type(e).__name__}: {e}", file=sys.stderr)
+        return view(None, f"the saved read could not be shown ({type(e).__name__})")
+
+
 def main() -> int:
     now = datetime.now(timezone.utc)
-    rows = build()
+    found = collect(ROOT)
+    rows = registered(found)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "scoreboard.md").write_text(markdown(rows, now))
-    line = summary_line(rows)
-    (OUT / "scoreboard.json").write_text(json.dumps({"asof": now.isoformat(), "rows": rows, "line": line}, indent=2))
+    saved, problem = checks(found, rows, OUT, now.astimezone(ET).date().isoformat())
+    section, line, extra = amended(rows, saved, problem, rc.f1_state(ROOT / "alert_fade" / "forward_summary.json"))
+    (OUT / "scoreboard.md").write_text(markdown(rows, now) + "\n" + section)
+    (OUT / "scoreboard.json").write_text(json.dumps({"asof": now.isoformat(), "rows": rows, "line": line,
+                                                     "line_registered": summary_line(rows), "checks": extra}, indent=2))
     (OUT / "shadow_summary.json").write_text(json.dumps({"asof": now.isoformat(), "line": line}))   # digest reader
     print(line or "no shadow data yet")
     return 0
