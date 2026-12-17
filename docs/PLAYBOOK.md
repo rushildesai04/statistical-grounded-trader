@@ -1716,6 +1716,10 @@ Running from 16:13 ET: v167 = `7746381`.
   the first night a fade challenger has 300 events the additional recommendation checks are computed once and saved
   (`reports/learning/recommendation_checks.json`). They sit in their own section, key and chip beside the
   registered rows, which they never change; they can only withhold.
+  The reading at 300 is reported with the two early-exposure notes attached:
+  `findings/lock10_shadow_early_inspection_2026-12-11.md` (one LOCK-10 outcome, GVH) and
+  `findings/fade_challengers_early_exposure_2026-12-17.md` (the paths of OCC and MLGO, which bear on H30 above all).
+  Endpoints and criteria are unchanged by either.
 - A READY challenger that beats the live rule is proposed to the owner with its numbers; with an OK it is written as
   a prereg amendment and becomes the live rule. A worse one is retired. Nothing is promoted automatically.
 - Live data feeds the next questions: borrow stamps, StockTwits buzz, X buzz, Reddit buzz, signals at entry, news and filings per trade.
