@@ -14,7 +14,7 @@ demonstrate economic value independently").
 | Where does the next evidence on trade selection come from? | From records already registered. Every selection idea that survived training (time of day, price, confidence, the learned size, calm skip, vol up, expected-value size) is a forward shadow decided at 300 forward alerts. No new rule is proposed here, and none is needed to get that evidence |
 | When? | The scoreboard held 234 of 300 in 33 sessions after 12-16 (about 7.1 a session): about ten sessions, so around 2026-12-31 or the first sessions of January. All 17 fade challengers are marked the same night |
 | What was wrong, and is fixed (section 2)? | Three registrations recommend only when the bound passes AND the forward mean size is within 0.9 to 1.1. The scoreboard tested the bound alone and would have printed "READY to promote" without the second condition. Corrected to the registrations, with tests |
-| What needs a decision (sections 3 to 5)? | The registered statistic is a difference of SUMS per session. For the four sizing shadows with no registered size range it cannot tell selection from a change of total exposure. On synthetic data a challenger with no skill that skips a random fifth of the trades passes that test 40% of the time when the live rule's true mean is -3%, 22% at -2%, 6% at 0. A per-dollar test holds its 5% in every case |
+| What needs a decision (sections 3 to 5)? | Also: the scoreboard recomputes nightly after 300, which is more than one look (P7). Mainly: the registered statistic is a difference of SUMS per session. For the four sizing shadows with no registered size range it cannot tell selection from a change of total exposure. On synthetic data a challenger with no skill that skips a random fifth of the trades passes that test 40% of the time when the live rule's true mean is -3%, 22% at -2%, 6% at 0. A per-dollar test holds its 5% in every case |
 | The proposal | Read every registered test as registered. Put a "beats" forward as a recommendation only if the challenger also beats the live rule per dollar, and its own per-dollar result is above zero. It can only remove a recommendation, never create one |
 | Needed by | before the night the count reaches 300. A decision by 2026-12-24 leaves margin; about two hours of work follow an approval |
 
@@ -63,7 +63,7 @@ a departure from an adopted definition is corrected; a change of definition is o
 
 | | Before | After |
 |---|---|---|
-| The three sources with a registered range | bound alone | bound AND the mean size inside 0.90 to 1.10; outside, or unknown: "READY: not a recommendation (mean size 1.24x, registered 0.90-1.10)", never "beats", never in "READY to promote" |
+| The three sources with a registered range | bound alone | bound AND the mean size inside 0.90 to 1.10; outside, or unknown: "READY: not a recommendation (mean size 1.240x, registered 0.90-1.10)", never "beats", never in "READY to promote" |
 | Every other source | bound alone | unchanged: their registrations name no range |
 | The table | no size shown | a column "mean size [registered range]" for every sizing row |
 | Statistic, alpha, seed, resamples, n | | unchanged |
@@ -141,12 +141,19 @@ and, like the registered KEEP, never by itself a reason for real money. No alpha
 dispersion a trade the tests have little power at 300 as they are, and a correction across all seventeen would
 leave almost none.
 
+**P7. One read.** The registrations say "at forward n >= 300" and the scoreboard recomputes every night, so after
+the count passes 300 a row's status could change from night to night: more than one look at each test. The read is
+the first night on which the count is 300 or more, on the events present that night; that night's rows are saved as
+the decision, and later nights are printed under "after the decision" and decide nothing. (The registration of the
+early-alert study already says this of its own read: "the nightly step decides on the first night the count
+reaches 300".)
+
 What the proposal cannot do: add a challenger, add a look, move a decision point, or turn a registered "no
 difference" into a recommendation. It can only withhold a recommendation the registered test alone would have made.
 
 ## 5. Options
 
-| | A. Read as registered only | **B. Registered, plus P2 to P6 (recommended)** | C. B, plus a correction across all sizing rows (Holm at 5%) |
+| | A. Read as registered only | **B. Registered, plus P2 to P7 (recommended)** | C. B, plus a correction across all sizing rows (Holm at 5%) |
 |---|---|---|---|
 | A skill-less change of exposure can be recommended | yes, for four challengers (section 3) | no | no |
 | A challenger that still loses per dollar can be recommended | yes | no | no |

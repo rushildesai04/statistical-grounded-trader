@@ -97,7 +97,8 @@ def status(r: dict, mean_w: tuple[float, float] | None = None) -> str:
             if m is None:
                 return f"READY: not a recommendation (mean size unknown, registered {mean_w[0]:.2f}-{mean_w[1]:.2f})"
             if not mean_w[0] <= m <= mean_w[1]:
-                return f"READY: not a recommendation (mean size {m:.2f}x, registered {mean_w[0]:.2f}-{mean_w[1]:.2f})"
+                # three decimals: a mean of 1.104 must not print as "1.10x ... registered 0.90-1.10"
+                return f"READY: not a recommendation (mean size {m:.3f}x, registered {mean_w[0]:.2f}-{mean_w[1]:.2f})"
         return "READY: beats the live rule (owner decision)"
     if r["upper"] is not None and r["upper"] < 0:
         return "READY: worse than the live rule (retire)"
@@ -132,7 +133,7 @@ def markdown(rows: list[dict], now: datetime) -> str:
         bound = f" [{r['lower']:+.2%}]" if r["lower"] is not None else ""
         diff = f"{r['diff']:+.2%}{bound}" if r["diff"] is not None else "-"
         rng = r.get("mean_w_range")
-        size = "-" if r.get("mean_w") is None else f"{r['mean_w']:.2f}x" + (f" [{rng[0]:.2f}-{rng[1]:.2f}]" if rng else "")
+        size = "-" if r.get("mean_w") is None else f"{r['mean_w']:.3f}x" + (f" [{rng[0]:.2f}-{rng[1]:.2f}]" if rng else "")
         lines.append(f"| {r['challenger']} | {r['prereg']} | {r['n']} | {r['champ']:+.2%} | {r['chal']:+.2%} | "
                      f"{size} | {diff} | {r['status']} |")
     return "\n".join(lines) + "\n"

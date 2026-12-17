@@ -53,11 +53,11 @@ def test_a_sizing_bound_that_passes_on_more_exposure_is_not_a_recommendation(tmp
     rows = {r["challenger"]: r for r in lr.build(tmp_path)}
     r = rows["tod sizing"]
     assert r["lower"] > 0 and r["mean_w"] == 1.5 and r["mean_w_range"] == [0.9, 1.1]
-    assert r["status"] == "READY: not a recommendation (mean size 1.50x, registered 0.90-1.10)"
+    assert r["status"] == "READY: not a recommendation (mean size 1.500x, registered 0.90-1.10)"
     assert not r["status"].startswith("READY: beats") and len(r["status"]) <= 80      # the page's chip and its 80 chars
     line = lr.summary_line(list(rows.values()))
     assert "READY to promote" not in line
-    assert "| 1.50x [0.90-1.10] |" in lr.markdown(list(rows.values()), datetime(2026, 12, 17, tzinfo=timezone.utc))
+    assert "| 1.500x [0.90-1.10] |" in lr.markdown(list(rows.values()), datetime(2026, 12, 17, tzinfo=timezone.utc))
 
 
 def test_a_sizing_bound_that_passes_inside_the_registered_range_is_the_recommendation(tmp_path):
@@ -74,7 +74,9 @@ def test_the_range_edges_are_inside_and_an_unknown_mean_size_is_never_a_recommen
     ok = {"n": 300, "lower": 0.01, "upper": 0.02}
     assert lr.status({**ok, "mean_w": 0.9}, (0.9, 1.1)).startswith("READY: beats")
     assert lr.status({**ok, "mean_w": 1.1}, (0.9, 1.1)).startswith("READY: beats")
-    assert lr.status({**ok, "mean_w": 0.89}, (0.9, 1.1)).startswith("READY: not a recommendation (mean size 0.89x")
+    assert lr.status({**ok, "mean_w": 0.89}, (0.9, 1.1)).startswith("READY: not a recommendation (mean size 0.890x")
+    just_out = lr.status({**ok, "mean_w": 1.104}, (0.9, 1.1))               # must not read "1.10x ... 0.90-1.10"
+    assert just_out == "READY: not a recommendation (mean size 1.104x, registered 0.90-1.10)" and len(just_out) <= 80
     assert lr.status({**ok, "mean_w": None}, (0.9, 1.1)) == \
         "READY: not a recommendation (mean size unknown, registered 0.90-1.10)"
     assert lr.status({"n": 299, "lower": 0.01, "upper": 0.02, "mean_w": 1.5}, (0.9, 1.1)) == "collecting 299/300"
