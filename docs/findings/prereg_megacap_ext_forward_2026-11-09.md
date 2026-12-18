@@ -62,3 +62,12 @@ of the session and one within 30 minutes of the market's last bar; a name that s
 with the reason recorded in the decision file, and the other names are decided as before. If no name can be built
 (for example no SPY / QQQ context) no decision is written, as before. Nothing else changes: models, features,
 thresholds, costs, fills, evaluation. The research floor (195) is unchanged for training and the out-of-sample record.
+
+## Registered read at 300 symbol-days (recorded 2026-12-18, late)
+
+The ledger (`reports/megacap_ext/marks.csv`) reached 300 symbol-days with the decisions of 2026-12-07, marked at the
+2026-12-08 close: cumulative portfolio net +1.14% (at 285 symbol-days +1.13%, at 315 +1.22%), zero void rows. By the
+rule above the set **CONTINUES** as a forward test. No job read the ledger at that point; the read was made on
+2026-12-18 from the ledger's own rows, with the value at the registered point and not the later one (+2.22% at 405
+symbol-days). Nothing else follows from it: no size, no real money, no change to the criteria.
+
