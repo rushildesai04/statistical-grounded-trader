@@ -2,10 +2,11 @@
 
 Every byte here is hostile external data: the chain is parsed with strict types, finite non-negative numbers and
 bounded counts. A delayed chain is refused. Nothing is a fill: a quote is a quote. No token, header, account number or
-URL query is ever logged or stored by this module. One GET per fetch, at most one retry after a short pause; the HTTP
-client (sgt.brokers.connect.core.ReadOnlyHttp) is already bounded in time and size.
+URL query is ever logged or stored by this module. One GET per fetch, at most one retry after a short pause. The
+client is handed in by the script (the runner's read-only link client, bounded in time and size, GET only): this
+package imports no broker connection itself, like the recorder beside it.
 
-Light imports only (stdlib + the bounded HTTP client), so it is cheap on the throttled runner.
+Light imports only (stdlib), so it is cheap on the throttled runner.
 """
 from __future__ import annotations
 
