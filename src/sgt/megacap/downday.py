@@ -94,8 +94,8 @@ def line(root: Path) -> str | None:
             return None
         avg = f"{r['avg_call']:+.2%}" if r["avg_call"] is not None else "none yet"
         allavg = f"{r['all_avg']:+.2%}" if r["all_avg"] is not None else "none yet"
-        return (f"down-day long calls (record only), {r['sessions']} sessions since {r['since'][5:]}: {r['total']:+.1%} "
-                f"({r['calls']} calls, {r['wins']} winners, avg {avg}); all long calls same days {r['all_total']:+.1%} "
+        return (f"down-day long picks (record only), {r['sessions']} sessions since {r['since'][5:]}: {r['total']:+.1%} "
+                f"({r['calls']} calls, {r['wins']} winners, avg {avg}); all long picks same days {r['all_total']:+.1%} "
                 f"({r['all_calls']} calls, avg {allavg}); decided {DECIDE}"
                 + (f"; {r['skipped']} sessions left out (inputs unreadable)" if r["skipped"] else ""))
     except Exception:  # noqa: BLE001 - an informational line

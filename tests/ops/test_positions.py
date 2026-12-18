@@ -415,11 +415,11 @@ def test_the_renamed_megacap_book_never_says_long_calls_anywhere_user_facing(env
     (book,) = by(got["books"], key="megacap_long")
     assert book["name"] == "Megacap long stock picks (21 names)" and "no option contract is involved" in book["instrument"]
     html = books_page.render(got)
-    # the book's name / label never says "long calls"; the only "long calls" allowed is the registry's motivation
-    # wording about the model's historical calls ("its long calls averaged +0.23% (motivation only)").
+    # the words "long calls" appear nowhere on the page (2026-12-18: the registry's motivation clause said "its long
+    # calls averaged"; on a page with an Options section that reads as option contracts, so it says "long picks").
     assert "Megacap long calls" not in html and "megacap long calls" not in html
     assert "Megacap long stock picks (21 names)" in html
-    assert html.count("long calls") == 1 and "its long calls averaged" in html   # the one motivation clause only
+    assert "long calls" not in html.lower() and "its long picks averaged" in html
     from sgt.ops import digest
     assert digest.name("megacap_long") == "megacap long stock picks" and digest.TRADING == "long stock picks"
 

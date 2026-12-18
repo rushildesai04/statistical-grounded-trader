@@ -41,13 +41,13 @@ KINDS = {k.key: k for k in (
     # tests). One number per side: per-stock and per-forecast figures failed their tests.
     # Audit 2026-11-15: the figure is a backtest on a universe picked with hindsight and its held-out months were
     # never opened; by year the long-calls book lost in 2022 and in January to June 2026 (prereg_long_rules_2026-11-15).
-    Kind("model_long", "daily model long call", 0.0025, None, 0.532, 3448,
-         "3,448 long calls 2020 to mid-2026 (prereg_record_score_2026-11-14)", per="day",
+    Kind("model_long", "daily model long pick", 0.0025, None, 0.532, 3448,
+         "3,448 long picks 2020 to mid-2026 (prereg_record_score_2026-11-14)", per="day",
          # 2026-11-17 (prereg_fresh_names): the same model on 80 large caps it never saw, ranked on 2019 volume, FAILED
          # its test: the book made money (+0.15% a call, 13,542 calls) but a call did not beat the average stock that
          # day (p 0.069). The tested average above stays; the label says what it could not show.
          caveat="Backtest on stocks chosen with hindsight, not yet proven live; its last half-year (Jan to Jun 2026) lost. "
-                "Not confirmed on unseen stocks: on 80 it never saw a long call made +0.15% and did not beat the average "
+                "Not confirmed on unseen stocks: on 80 it never saw a long pick made +0.15% and did not beat the average "
                 "stock that day."),
     Kind("model_short", "daily model short call", -0.0008, None, 0.497, 3405,
          "3,405 short calls 2020 to mid-2026 (prereg_record_score_2026-11-14)", per="day",
@@ -138,7 +138,7 @@ def _long_now(db: OpsStore | None) -> Kind:
     avg = f", average {lo['avg_call']:+.2%}" if lo.get("avg_call") is not None else ""
     live = f"Live since {lo['since'][5:]}: {lo['calls']} calls{avg}, ledger {lo['total']:+.1%}."
     if lo.get("stop"):
-        return replace(k, caveat=live, stopped=f"the long-calls ledger is below its {longonly.STOP:.0%} stop rule")
+        return replace(k, caveat=live, stopped=f"the long-picks ledger is below its {longonly.STOP:.0%} stop rule")
     return replace(k, caveat=f"{k.caveat} {live}")
 
 

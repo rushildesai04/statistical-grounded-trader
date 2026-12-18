@@ -92,9 +92,9 @@ def test_a_model_long_follows_the_long_calls_ledger_and_its_stop_rule(tmp_path):
     assert "hindsight" in s["caveat"] and s["caveat"].endswith("Live since 11-16: 2 calls, average +1.00%, ledger +1.0%.")
     db = _ledger(tmp_path, -0.06)                                    # ledger -6.0% < -5%: the prereg stop
     s = score.for_trade("model_long", 10_000, sigma=0.02, db=db)
-    assert s["go"] is False and s["stopped"] == "the long-calls ledger is below its -5% stop rule"
+    assert s["go"] is False and s["stopped"] == "the long-picks ledger is below its -5% stop rule"
     assert s["usd"] == pytest.approx(25.0)                           # the tested figure is still shown, not rewritten
-    assert score.line(s) == "kind average +$25 a day (swing about $200): NO-GO (the long-calls ledger is below its -5% stop rule)"
+    assert score.line(s) == "kind average +$25 a day (swing about $200): NO-GO (the long-picks ledger is below its -5% stop rule)"
     assert score.for_trade("model_short", 10_000, db=db)["stopped"] is None      # the stop is the long book's own
     (tmp_path / "megacap_ext" / "marks.csv").write_text("garbage")   # unreadable ledger: the tested figure stands
     s = score.for_trade("model_long", 10_000, sigma=0.02, db=db)

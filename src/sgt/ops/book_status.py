@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sgt.ops.store import OpsStore
 
@@ -71,7 +73,7 @@ STATUS: dict[str, dict] = {
     "megacap_long": {
         "rank": 2,
         "status": "continue evaluating",
-        "evidence": "registered forward test since 2026-11-13; 2018 to 2026 out of sample its long calls averaged "
+        "evidence": "registered forward test since 2026-11-13; 2018 to 2026 out of sample its long picks averaged "
                     "+0.23% (motivation only)",
         "next": "registered read 2027-04-30 (stops earlier at -5%)",
         "limits": ["short forward sample",
@@ -149,6 +151,7 @@ STATUS: dict[str, dict] = {
     },
 }
 
+_ET = ZoneInfo("America/New_York")
 MAX_BYTES = 2_000_000          # a section file larger than this is treated as unreadable
 MAX_LIST = 500                 # most entries read from any one list in a file
 MAX_TEXT = 400                 # characters kept from any one string
@@ -175,6 +178,22 @@ def _b(x) -> bool:
 
 def _enum(x, allowed: set[str]) -> str | None:
     return x if isinstance(x, str) and x in allowed else None
+
+
+def _t(x) -> str | None:
+    """A time from a section file as the page shows times: an ISO string in New York time. The files stamp UTC and
+    the page prints the first sixteen characters beside the letters "ET" (2026-12-18, seen on the deployed page:
+    22:59 UTC was shown as "22:59 ET"). A value with no zone, or one that does not parse, is not shown at all:
+    a time whose zone is unknown must not be labelled."""
+    if not isinstance(x, str) or not x or len(x) > 40:
+        return None
+    try:
+        t = datetime.fromisoformat(x)
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        return None
+    return t.astimezone(_ET).isoformat(timespec="seconds")
 
 
 def _list(x, cap: int = MAX_LIST) -> list:
@@ -275,7 +294,7 @@ def pilot_paper_section(root: Path) -> dict:
         if not isinstance(data, dict):
             raise ValueError("not an object")
         return {"present": True, "label": PILOT_PAPER_LABEL,
-                "rule": _s(data.get("rule")), "generated_at": _s(data.get("generated_at"), 40),
+                "rule": _s(data.get("rule")), "generated_at": _t(data.get("generated_at")),
                 "venue": _s(data.get("venue"), 60), "strategy": _s(data.get("strategy"), 60),
                 "cap": _n(data.get("cap")), "kill": _b(data.get("kill")),
                 "positions": [{"symbol": _s(p.get("symbol"), 16), "qty": _i(p.get("qty")),
@@ -285,7 +304,7 @@ def pilot_paper_section(root: Path) -> dict:
                             "side": _s(o.get("side"), 16), "qty": _i(o.get("qty")),
                             "limit_price": _n(o.get("limit_price")), "status": _s(o.get("status"), 24),
                             "filled_qty": _i(o.get("filled_qty")), "avg_price": _n(o.get("avg_price")),
-                            "created_at": _s(o.get("created_at"), 40), "updated_at": _s(o.get("updated_at"), 40),
+                            "created_at": _t(o.get("created_at")), "updated_at": _t(o.get("updated_at")),
                             "reason": _s(o.get("reason"))}
                            for o in _list(data.get("orders")) if isinstance(o, dict)],
                 "reconcile": _reconcile(data.get("reconcile")),
@@ -299,13 +318,13 @@ def pilot_paper_section(root: Path) -> dict:
 def _reconcile(x) -> dict | None:
     if not isinstance(x, dict):
         return None
-    return {"at": _s(x.get("at"), 40), "ok": _b(x.get("ok")), "problems": _strs(x.get("problems"))}
+    return {"at": _t(x.get("at")), "ok": _b(x.get("ok")), "problems": _strs(x.get("problems"))}
 
 
 def _check(x) -> dict | None:
     if not isinstance(x, dict):
         return None
-    return {"at": _s(x.get("at"), 40), "passed": _i(x.get("passed")), "total": _i(x.get("total")),
+    return {"at": _t(x.get("at")), "passed": _i(x.get("passed")), "total": _i(x.get("total")),
             "cases": [{"name": _s(ca.get("name"), 80), "ok": _b(ca.get("ok")), "detail": _s(ca.get("detail"))}
                       for ca in _list(x.get("cases"), MAX_SPEC) if isinstance(ca, dict)]}
 
@@ -327,7 +346,7 @@ def options_section(root: Path) -> dict:
         if not isinstance(data, dict):
             raise ValueError("not an object")
         return {"present": True, "label": OPTIONS_LABEL,
-                "rule": _s(data.get("rule")), "generated_at": _s(data.get("generated_at"), 40),
+                "rule": _s(data.get("rule")), "generated_at": _t(data.get("generated_at")),
                 "strategy": _strategy(data.get("strategy")),
                 "capital": _n(data.get("capital")), "cash": _n(data.get("cash")), "value": _n(data.get("value")),
                 "state": _enum(data.get("state"), {"flat", "open", "stale"}),
@@ -363,9 +382,9 @@ def _opt_next(x) -> dict | None:
 def _opt_position(p: dict) -> dict:
     return {"contract": _s(p.get("contract"), 40), "underlying": _s(p.get("underlying"), 16),
             "type": _enum(p.get("type"), {"CALL", "PUT"}), "strike": _n(p.get("strike")),
-            "expiration": _s(p.get("expiration"), 10), "multiplier": _i(p.get("multiplier")),
-            "qty": _i(p.get("qty")), "entry_price": _n(p.get("entry_price")), "entry_at": _s(p.get("entry_at"), 40),
-            "mark_bid": _n(p.get("mark_bid")), "mark_mid": _n(p.get("mark_mid")), "mark_at": _s(p.get("mark_at"), 40),
+            "expiration": _s(p.get("expiration"), 10), "multiplier": _n(p.get("multiplier")),
+            "qty": _i(p.get("qty")), "entry_price": _n(p.get("entry_price")), "entry_at": _t(p.get("entry_at")),
+            "mark_bid": _n(p.get("mark_bid")), "mark_mid": _n(p.get("mark_mid")), "mark_at": _t(p.get("mark_at")),
             "feed": _s(p.get("feed"), 40), "stale": _b(p.get("stale")), "unrealized": _n(p.get("unrealized")),
             "days_to_expiration": _i(p.get("days_to_expiration"))}
 
@@ -374,7 +393,7 @@ def _opt_order(o: dict) -> dict:
     return {"id": _s(o.get("id"), 60), "event": _s(o.get("event"), 60), "contract": _s(o.get("contract"), 40),
             "side": _enum(o.get("side"), {"BUY", "SELL"}), "qty": _i(o.get("qty")),
             "status": _enum(o.get("status"), {"priced", "not_opened", "not_closed"}), "reason": _s(o.get("reason")),
-            "decided_at": _s(o.get("decided_at"), 40), "quote_at": _s(o.get("quote_at"), 40),
+            "decided_at": _t(o.get("decided_at")), "quote_at": _t(o.get("quote_at")),
             "price": _n(o.get("price")), "fee": _n(o.get("fee")),
             "underlying_bid": _n(o.get("underlying_bid")), "underlying_ask": _n(o.get("underlying_ask"))}
 
@@ -388,8 +407,8 @@ def _opt_event(e: dict) -> dict:
 
 
 def _opt_mark(m: dict) -> dict:
-    return {"session": _s(m.get("session"), 10), "value": _n(m.get("value")), "day": _n(m.get("day")),
-            "quote_at": _s(m.get("quote_at"), 40), "stale": _b(m.get("stale"))}
+    return {"session": _s(m.get("session"), 10), "value": _n(m.get("value")), "day": _s(m.get("day"), 20),
+            "quote_at": _t(m.get("quote_at")), "stale": _b(m.get("stale"))}
 
 
 def _opt_comparison(x) -> dict | None:

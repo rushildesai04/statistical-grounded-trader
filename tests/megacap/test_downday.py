@@ -81,8 +81,8 @@ def test_a_session_whose_inputs_cannot_be_read_is_left_out_whole(root):
 def test_the_summary_line_and_the_registered_ledger_is_untouched(root):
     before = lo.ledger(root)
     line = dd.line(root)
-    assert line.startswith("down-day long calls (record only), 3 sessions since 11-20: ")
-    assert "(3 calls, 3 winners, avg +3.29%)" in line and "all long calls same days" in line and "(6 calls, avg +1.46%)" in line
+    assert line.startswith("down-day long picks (record only), 3 sessions since 11-20: ")
+    assert "(3 calls, 3 winners, avg +3.29%)" in line and "all long picks same days" in line and "(6 calls, avg +1.46%)" in line
     assert line.endswith("decided 2027-04-30") and lo.ledger(root) == before
     (root / "megacap_ext" / "decisions" / "2026-11-23.json").unlink()
     assert dd.line(root).endswith("; 1 sessions left out (inputs unreadable)")

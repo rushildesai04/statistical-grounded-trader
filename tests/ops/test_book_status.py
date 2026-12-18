@@ -50,7 +50,7 @@ OPTIONS_BOOK = {
     "events": [{"event": "enter 2026-12-29", "entry_session": "2026-12-29", "exit_session": "2027-01-05",
                 "contract": "SPY 2027-01-16 C600", "qty": 3, "status": "open", "premium_paid": 1950.0, "fees": 1.95,
                 "option_pnl": 150.0, "stock_pnl": 90.0}],
-    "marks": [{"session": "2026-12-30", "value": 100500.0, "day": 150.0, "quote_at": "2026-12-30T21:00:00+00:00",
+    "marks": [{"session": "2026-12-30", "value": 6.9, "day": "hold", "quote_at": "2026-12-30T21:00:00+00:00",
                "stale": False}],
     "realized": 0.0, "unrealized": 150.0, "fees": 1.95,
     "comparison": {"events_closed": 0, "option_net": 150.0, "stock_net": 90.0, "note": "option ahead so far"},
@@ -172,3 +172,52 @@ def test_headline_extra_carries_cumulative_and_the_never_summed_not_added_books(
     assert na["megacap"]["day"] == 20.0 and na["megacap"]["total"] == 300.0 and na["megacap"]["group"] == "research"
     # the block is a list of per-book figures; nothing in it is a sum
     assert all(set(b) == {"key", "name", "group", "day", "total"} for b in ex["not_added"])
+
+
+def test_a_section_file_time_is_shown_in_new_york_time_or_not_at_all(tmp_path):
+    """2026-12-18, seen on the deployed page: the section files stamp UTC and the page printed "22:59 ET" for a file
+    written at 17:59 ET. Every time read from a section file is converted; a time with no zone is dropped rather
+    than labelled."""
+    from sgt.ops import book_status as bs
+
+    assert bs._t("2026-12-18T22:59:21+00:00") == "2026-12-18T17:59:21-05:00"
+    assert bs._t("2026-07-01T19:55:00.250+00:00") == "2026-07-01T15:55:00-04:00"        # daylight time
+    assert bs._t("2026-12-18T17:59:21-05:00") == "2026-12-18T17:59:21-05:00"
+    for bad in ("2026-12-18T22:59:21", "yesterday", "", None, 5, "2026-12-18T22:59:21+00:00" + "x" * 40):
+        assert bs._t(bad) is None, bad
+    (tmp_path / "options_book").mkdir()
+    (tmp_path / "pilot_paper").mkdir()
+    (tmp_path / "options_book" / "book.json").write_text(json.dumps({
+        "rule": "r", "generated_at": "2026-12-30T20:56:02+00:00", "state": "open",
+        "positions": [{"contract": "SPY   270108C00711000", "type": "CALL", "multiplier": 100.0, "qty": 1,
+                       "entry_at": "2026-12-30T20:56:00.000+00:00", "mark_at": "2026-12-30T20:56:01.120+00:00"}],
+        "orders": [{"id": "o", "side": "BUY", "status": "priced", "decided_at": "2026-12-30T20:56:00.000+00:00",
+                    "quote_at": "2026-12-30T20:55:59.400+00:00"}],
+        "marks": [{"session": "2026-12-30", "value": 21.4, "day": "entry", "quote_at": "2026-12-30T20:56:01+00:00",
+                   "stale": False}]}))
+    (tmp_path / "pilot_paper" / "state.json").write_text(json.dumps({
+        "rule": "r", "generated_at": "2026-12-18T22:59:25.138798+00:00",
+        "reconcile": {"at": "2026-12-18T22:59:24+00:00", "ok": True, "problems": []},
+        "check": {"at": "2026-12-18T16:19:52+00:00", "cases": [], "passed": 8, "total": 8},
+        "orders": [{"client_order_id": "c", "created_at": "2026-12-18T16:19:41+00:00",
+                    "updated_at": "2026-12-18T16:19:43+00:00"}]}))
+    o, p = bs.options_section(tmp_path), bs.pilot_paper_section(tmp_path)
+    assert o["generated_at"].startswith("2026-12-30T15:56") and o["positions"][0]["entry_at"].startswith("2026-12-30T15:56")
+    assert o["positions"][0]["mark_at"].startswith("2026-12-30T15:56") and o["positions"][0]["multiplier"] == 100.0
+    assert o["orders"][0]["decided_at"].startswith("2026-12-30T15:56") and o["orders"][0]["quote_at"].startswith("2026-12-30T15:55")
+    assert o["marks"][0]["day"] == "entry" and o["marks"][0]["quote_at"].startswith("2026-12-30T15:56")
+    assert p["generated_at"].startswith("2026-12-18T17:59") and p["reconcile"]["at"].startswith("2026-12-18T17:59")
+    assert p["check"]["at"].startswith("2026-12-18T11:19") and p["orders"][0]["created_at"].startswith("2026-12-18T11:19")
+
+
+def test_the_cumulative_headline_line_lists_every_headline_book_not_only_those_in_the_listed_sessions():
+    """2026-12-18, seen on the deployed page: the turn-of-month book (in the headline, +$1,390 since its start) was
+    missing from the cumulative line because it had no figure in the eight sessions listed. The line is built from
+    the cumulative block itself, in the page's book order."""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[2] / "src/sgt/ops/templates/books.html").read_text()
+    fn = html[html.index("function renderHeadlineExtra"):html.index("function renderHeadlineExtra") + 700]
+    assert "(DATA.books || []).map(b => b.key).filter(k => num(cum[k]))" in fn
+    assert "keys.filter(k => num(cum[k]))" not in fn
+    assert "Daily marks (per contract, at the bid)" in html
