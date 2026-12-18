@@ -32,7 +32,7 @@ BOOKS = {
                 "forward test, not proven"),
     "megacap_ext": ("Megacap model (15 more names)", "measure", "megacap_ext",
                     "2018-2026 on these names: about +3%/yr, failed", "forward test, not proven"),
-    "megacap_long": ("Megacap long calls only (21 names)", "model", None,
+    "megacap_long": ("Megacap long stock picks only (21 names)", "model", None,
                      "2018-2026: +0.23% per long call, 54% winners; +6.4%/yr at Sharpe 0.92 (already-seen data)",
                      "forward test since 11-16, not proven"),
     # 2026-12-05 (audit): the turn-of-month book traded 11-27 to 12-03 and was on no page (the nightly report counts

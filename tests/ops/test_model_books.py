@@ -143,10 +143,10 @@ def test_the_digest_labels_the_return_and_names_the_book_and_the_summary_labels_
     nav(db, "megacap_ext", WED, {"AMD": 0.1}, 101_000, 0.01)
     nav(db, "megacap_long", WED, {"AMD": 0.05, "MSFT": 0.05}, 100_300, 0.003)
     lines, total = digest.model_books(db, WED)
-    by = {n: next(x for x in lines if digest.bold(n) in x) for n in ("megacap", "megacap 15", "megacap long calls")}
+    by = {n: next(x for x in lines if digest.bold(n) in x) for n in ("megacap", "megacap 15", "megacap long stock picks")}
     tag = digest.italic("carried (no live decision 12-01): not a model call")
-    assert tag in by["megacap 15"] and tag in by["megacap long calls"] and "carried" not in by["megacap"]
-    assert total["long calls"] == pytest.approx(100_300 - 100_300 / 1.003)      # the book moved: its dollars stay counted
+    assert tag in by["megacap 15"] and tag in by["megacap long stock picks"] and "carried" not in by["megacap"]
+    assert total["long stock picks"] == pytest.approx(100_300 - 100_300 / 1.003)      # the book moved: its dollars stay counted
     # no decision on 12-02 either: after tonight's close the three books are named in the "needs you" block
     needs = digest.lifecycle_needs(db, WED, True)
     assert [x.split(" holds")[0] for x in needs] == ["megacap", "megacap_ext", "megacap_long"]
@@ -155,7 +155,7 @@ def test_the_digest_labels_the_return_and_names_the_book_and_the_summary_labels_
     monkeypatch.setattr(summary, "long_day", lambda *_: {"n": 0, "usd": 0.0})
     monkeypatch.setattr(summary, "real_day", lambda *_: None)
     text = summary.build(db, WED)
-    assert "megacap long calls +$300 (carried, no live decision 12-01: not a model call)" in text
+    assert "megacap long stock picks +$300 (carried, no live decision 12-01: not a model call)" in text
     assert "megacap 15 +$1,000 (carried, no live decision 12-01: not a model call)" in text
     assert "megacap +$500 ·" in text or "megacap +$500\n" in text or text.count("megacap +$500 (carried") == 0
 

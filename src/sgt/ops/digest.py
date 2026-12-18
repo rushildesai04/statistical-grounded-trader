@@ -172,7 +172,7 @@ def book_lines(db: OpsStore, today: date) -> list[str]:
 # per segment, and each bold/italic letter is 2 UTF-16 units), so bold is kept to headers and book names. Reply codes
 # are never styled: a copied styled digit is not an ASCII digit and would not parse. Long digests go as numbered parts.
 NAMES = {"etf:B_6040": "60/40", "etf:F1_dual_momentum": "dual momentum", "etf:F2_6040_trend": "60/40 trend",
-         "megacap": "megacap", "megacap_overlay": "megacap overlay", "megacap_ext": "megacap 15", "megacap_long": "megacap long calls",
+         "megacap": "megacap", "megacap_overlay": "megacap overlay", "megacap_ext": "megacap 15", "megacap_long": "megacap long stock picks",
          "tom": "turn-of-month SPY"}       # 2026-12-05: the report called this book "tom"
 _CTRL = {i: None for i in range(32) if i != 10} | {127: None}
 
@@ -217,7 +217,7 @@ def holdings(h: dict[str, float]) -> str:
 # Owner 2026-11-14 (interview): the headline counts TRADING books only. The two long-and-short model tests and the
 # overlay are measurement (model short calls have no expected money: prereg_record_score_2026-11-14; the tests keep
 # running untouched for their evidence); the ETF books are yardsticks. Both are shown, on their own line, not added.
-TRADING, MEASURE, YARD = "long calls", "model tests", "yardsticks"
+TRADING, MEASURE, YARD = "long stock picks", "model tests", "yardsticks"
 NOT_COUNTED = {MEASURE: "measurement only", YARD: "yardsticks"}
 # 2026-12-05 (owner: "verify the turn-of-month book's classification against its specification and show its headline
 # contribution explicitly; do not reclassify it"). By its specification it is a trading book: the rule passed its
@@ -494,7 +494,7 @@ def hold_lines(db: OpsStore) -> list[str]:
     lo = longonly.ledger(root)                          # prereg_megacap_long_forward_2026-11-13 (the deciding ledger)
     if lo["sessions"]:
         avg = f"{lo['avg_call']:+.2%}" if lo["avg_call"] is not None else "none yet"
-        out.append(f"{bold('megacap long calls')} ledger, {lo['sessions']} sessions since {lo['since'][5:]}: "
+        out.append(f"{bold('megacap long stock picks')} ledger, {lo['sessions']} sessions since {lo['since'][5:]}: "
                    f"{lo['total']:+.1%} ({lo['calls']} calls, {lo['wins']} winners, avg {avg}; tested "
                    f"{longonly.TESTED_AVG:+.2%}, {longonly.TESTED_WIN:.0%}); long and short {lo['long_short']:+.1%}, "
                    f"holding {lo['holding']:+.1%}" + _rarity(lo) + (" -> BELOW THE -5% STOP RULE" if lo["stop"] else "")

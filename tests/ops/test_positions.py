@@ -364,6 +364,66 @@ def test_the_headline_table_lists_each_counted_book_on_its_own_and_never_a_measu
     assert "fade" not in rows["2026-11-17"]["parts"]                                       # no figure that day: absent, not zero
 
 
+def test_the_overview_groups_the_books_in_the_fixed_order_and_ranks_the_simulated_strategies(env):
+    """Owner brief 2026-12-18 (W2): the page is the overview of the whole system. The six sections are in a fixed
+    order, each book carries its section group and status registry, and the simulated strategies are ordered by
+    their registry rank (tom, megacap_long, fade, long), not alphabetically."""
+    db, root = env
+    run_book(db, "tom", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 1.0)]})
+    run_book(db, "megacap_long", {"WMT": [100.0, 102.0, 101.0, 104.0]}, {"2026-11-16": [("WMT", 0.05)]})
+    run_book(db, "megacap", {"NVDA": [100.0, 110.0, 99.0, 90.0]}, {"2026-11-16": [("NVDA", 0.2)]})
+    run_book(db, "etf:B_6040", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 0.6)]})
+    fade_row(db, 1, "AAA", "2026-11-18", "settled", 10.0, 9.0, 0.10, settled_at="2026-11-19T01:40:00+00:00")
+    got = positions.build(db, NOW, root)
+    assert [g["id"] for g in got["groups"]] == [
+        "live_broker", "pilot_paper", "simulated", "options", "research", "yardsticks"]
+    groups = {b["key"]: b["group"] for b in got["books"]}
+    assert groups["tom"] == groups["megacap_long"] == groups["fade"] == groups["long"] == "simulated"
+    assert groups["megacap"] == groups["scan"] == "research" and groups["etf:B_6040"] == "yardsticks"
+    simulated = [b["key"] for b in got["books"] if b["group"] == "simulated"]
+    assert simulated == ["tom", "megacap_long", "fade", "long"]                 # by registry rank, not by name
+    # the three file- / database-backed sections are present and, with nothing written, degrade in words
+    assert got["options"] == {"present": False, "missing": "no options book file yet"}
+    assert got["pilot_paper"] == {"present": False, "missing": "not running yet"}
+    assert got["live_broker"]["none"] is True and "Real order submission is switched off" in got["live_broker"]["message"]
+    # every book carries its status registry and a realized / unrealized split that adds to the book's total
+    for b in got["books"]:
+        assert b["registry"] and set(b["registry"]) == {"rank", "status", "evidence", "next", "limits"}
+        if b["split"]:
+            assert b["realized"] + b["unrealized"] == pytest.approx(b["total"])
+
+
+def test_the_headline_total_is_the_sum_of_parts_and_the_not_added_block_is_never_summed(env):
+    db, root = env
+    run_book(db, "tom", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 1.0)]})
+    run_book(db, "megacap", {"NVDA": [100.0, 110.0, 99.0, 90.0]}, {"2026-11-16": [("NVDA", 0.2)]})
+    run_book(db, "etf:B_6040", {"SPY": [700.0, 707.0, 714.0, 721.0]}, {"2026-11-16": [("SPY", 0.6)]})
+    got = positions.build(db, NOW, root)
+    for r in got["headline"]:
+        assert r["total"] == pytest.approx(sum(r["parts"].values()))            # total is the sum of its parts, nothing else
+    ex = got["headline_extra"]
+    assert "tom" in ex["cumulative"] and "megacap" not in ex["cumulative"]       # cumulative: only headline books
+    na = {b["key"] for b in ex["not_added"]}
+    assert na == {"megacap", "etf:B_6040"}                                       # measurement + yardstick, never summed
+    assert all(set(b) == {"key", "name", "group", "day", "total"} for b in ex["not_added"])
+
+
+def test_the_renamed_megacap_book_never_says_long_calls_anywhere_user_facing(env):
+    db, root = env
+    run_book(db, "megacap_long", {"WMT": [100.0, 102.0, 101.0, 104.0]}, {"2026-11-16": [("WMT", 0.05)]})
+    got = positions.build(db, NOW, root)
+    (book,) = by(got["books"], key="megacap_long")
+    assert book["name"] == "Megacap long stock picks (21 names)" and "no option contract is involved" in book["instrument"]
+    html = books_page.render(got)
+    # the book's name / label never says "long calls"; the only "long calls" allowed is the registry's motivation
+    # wording about the model's historical calls ("its long calls averaged +0.23% (motivation only)").
+    assert "Megacap long calls" not in html and "megacap long calls" not in html
+    assert "Megacap long stock picks (21 names)" in html
+    assert html.count("long calls") == 1 and "its long calls averaged" in html   # the one motivation clause only
+    from sgt.ops import digest
+    assert digest.name("megacap_long") == "megacap long stock picks" and digest.TRADING == "long stock picks"
+
+
 def test_every_book_shows_its_own_simulated_capital_its_return_on_it_and_no_combined_account(env):
     """Owner 2026-12-05: "show each book's allocated capital alongside its dollar P&L and percentage return. Make clear
     that the combined headline sums separate simulated books" and "for turn-of-month SPY, display the current $100,000
