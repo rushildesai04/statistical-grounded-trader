@@ -36,6 +36,24 @@ def _next_for_report(open_positions: list[dict], today, cal: Any) -> dict:
     return tc.next_window(today, cal)
 
 
+def step_on(book: bk.Book, now: datetime, cal: Any = None) -> str:
+    """The one-line note the runner's job reads before it starts the interpreter (2026-12-18): "daily" while a
+    contract is held (a mark and a possible exit every session), else the date of the next entry session. The job
+    skips the step only when this is a date after today, so a missing or stale note costs a run, never an action."""
+    cal = cal or default_calendar()
+    if book.open_position() is not None:
+        return "daily"
+    return tc.next_window(now.astimezone(tc.ET).date(), cal).get("entry_session") or "daily"
+
+
+def write_step_on(report_path, book: bk.Book, now: datetime, cal: Any = None) -> None:
+    from pathlib import Path
+    path = Path(report_path).with_name("step_on")
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(step_on(book, now, cal) + "\n")
+    tmp.replace(path)
+
+
 def build_report(book: bk.Book, now: datetime, cal: Any = None, *, extra_errors: list[str] | None = None,
                  switched_off: bool = False) -> dict:
     cal = cal or default_calendar()

@@ -146,13 +146,16 @@
 # Simulated options book (owner brief 2026-12-18): a SPY call over the turn-of-month window, priced on the Schwab
 # option chain (GET only, no order). One step a minute in the last five minutes of the session (15:55-15:59 ET; the
 # 12:55-12:59 runs are for exchange half days: the step checks the calendar and does nothing outside its minutes),
-# then the report file the Books page reads.
+# then the report file the Books page reads. On a session when the book can do nothing (no entry due, nothing held)
+# the job does not start the interpreter at all: the report leaves a one-line note, reports/options_book/step_on,
+# and the job reads it (the runner's processor is throttled and these are the busiest minutes of the day).
 55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook
 55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook
 12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
 12 13 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
 # Execution rehearsal at the broker paper venue (owner brief 2026-12-18): the turn-of-month pilot's own order code,
-# paper orders only, in the last 20 minutes before the close (half days included), then its state file for the site.
-40-55/5 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
-40-55/5 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
+# paper orders only, two passes inside the pilot's last-15-minutes window (the first sends, the second reads the
+# fills; half days included; minutes chosen off the :50 and :55 jobs), then its state file for the site.
+47,53 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
+47,53 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
 8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate

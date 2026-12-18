@@ -274,6 +274,7 @@ def step(now: datetime, *, book: bk.Book, fetch: Fetch, report_path, off_path, c
     from sgt.options import book_report      # lazy: book_report imports this module, so importing it at top would cycle
     rep = book_report.build_report(book, now, cal, extra_errors=errors, switched_off=_is_off(off_path))
     bk.write_json(report_path, rep)
+    book_report.write_step_on(report_path, book, now, cal)
     return msg
 
 

@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None, *, say=print) -> int:
         if a.action == "report":
             rep = book_report.build_report(book, now, switched_off=OFF_PATH.exists())
             bk.write_json(REPORT_PATH, rep)
+            book_report.write_step_on(REPORT_PATH, book, now)
             say(f"options book: report written ({rep['state']}); next entry {rep['next'].get('entry_session')}, "
                 f"exit {rep['next'].get('exit_session')}")
             return 0

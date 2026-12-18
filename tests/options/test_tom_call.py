@@ -417,6 +417,19 @@ def test_the_site_reader_accepts_every_word_the_report_writes(tmp_path):
     assert "filled" not in rp.read_text()
 
 
+def test_the_note_for_the_job_names_the_next_acting_session(tmp_path):
+    """2026-12-18: flat = the next entry session; a contract held = every session; written beside the report."""
+    b, rp, op = _setup(tmp_path)
+    quiet = datetime(2026, 12, 18, 20, 56, tzinfo=UTC)
+    tc.step(quiet, book=b, fetch=_none_fetch("unused", quiet), report_path=rp, off_path=op)
+    assert (tmp_path / "step_on").read_text() == "2026-12-30\n"
+    tc.step(ENTRY, book=b, fetch=_fake_fetch(_entry_body(ENTRY), ENTRY), report_path=rp, off_path=op)
+    assert (tmp_path / "step_on").read_text() == "daily\n"
+    tc.step(EXIT, book=b, fetch=_fake_fetch(_exit_body(EXIT), EXIT), report_path=rp, off_path=op)
+    assert b.open_position() is None and (tmp_path / "step_on").read_text() == "2027-01-28\n"
+    assert br.step_on(b, ENTRY) == "2026-12-30"          # an entry session not yet acted on is today: the step runs
+
+
 def test_report_open_state_and_positions(tmp_path):
     b, rp, op = _open(tmp_path)
     rep = br.build_report(b, ENTRY)

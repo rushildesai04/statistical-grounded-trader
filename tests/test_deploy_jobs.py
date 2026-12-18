@@ -195,8 +195,8 @@ def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close
     for line in ("55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
                  "55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
                  "12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport",
-                 "40-55/5 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
-                 "40-55/5 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
+                 "47,53 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
+                 "47,53 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
                  "8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate"):
         assert line in cron, line
     assert "job pilotpapercheck" not in cron                 # the lifecycle check sends paper orders: by hand only
@@ -222,6 +222,38 @@ def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close
     from sgt.ops import digest
     fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
     assert len(fails) == 1 and fails[0].startswith("options book ")         # the nightly report names it
+
+
+def test_the_options_step_does_not_start_the_interpreter_on_a_session_it_cannot_act(tmp_path):
+    """2026-12-18: ten interpreter starts a day in the last minutes before the close, on a throttled processor, for a
+    book that acts about twice a month. The book leaves a note naming its next acting session; the job skips the step
+    only when that is a date after today. Anything else (no note, "daily", today, a past date, garbage) runs it."""
+    import os
+    import subprocess
+    from datetime import date, timedelta
+
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    (home / "reports/options_book").mkdir(parents=True), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    calls.write_text("")
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    note = home / "reports/options_book/step_on"
+    today = date.today()
+    cases = [(None, 1), ("daily\n", 1), (today.isoformat() + "\n", 1), ((today - timedelta(days=40)).isoformat(), 1),
+             ("not a date\n", 1), ("", 1), ((today + timedelta(days=2)).isoformat() + "\n", 0),
+             ((today + timedelta(days=400)).isoformat(), 0)]
+    for text, want in cases:
+        note.unlink(missing_ok=True)
+        if text is not None:
+            note.write_text(text)
+        calls.write_text("")
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", "optionsbook"], env=env,
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        assert len(calls.read_text().splitlines()) == want, (text, calls.read_text())
 
 
 def test_the_new_job_commands_are_ones_their_scripts_accept():

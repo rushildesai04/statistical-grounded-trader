@@ -38,6 +38,16 @@ optstep() {  # optstep <step>: one step of the options data recorder; logged lik
     python /app/scripts/options_recorder.py "$1" || echo "!!! exit $?"; } >> reports/options_recorder/run.log 2>&1
 }
 
+optbook_due() {  # false only when the options book's own note names a next acting session after today (2026-12-18)
+  # reports/options_book/step_on holds "daily" (a contract is held: mark and exit every session) or the date of the
+  # next entry session. No note, an unreadable one, or a date that is today or past: the step runs (fail open).
+  on=$(cat reports/options_book/step_on 2>/dev/null) || return 0
+  case "$on" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ! expr "$on" \> "$(TZ=America/New_York date +%F)" > /dev/null ;;
+    *) return 0 ;;
+  esac
+}
+
 quietstep() {  # quietstep <folder> <script> <step>: logged like run(), never texted, never fails the job (2026-12-18)
   # The simulated options book and the broker-paper rehearsal: a failed step is "!!! exit" in the folder's run.log,
   # which the nightly report lists; neither holds real money, so neither pages.
@@ -159,7 +169,7 @@ if [ "${1:-}" = "job" ]; then
     # is sent anywhere. `step` runs once a minute in the last five minutes of the session (it acts on entry, exit and
     # mark sessions and is idempotent); `report` rewrites reports/options_book/book.json, which the Books page reads.
     # A file named OFF in reports/options_book stops the step at the next run.
-    optionsbook) quietstep options_book options_book.py step ;;
+    optionsbook) if optbook_due; then quietstep options_book options_book.py step; fi ;;
     optionsbookreport) quietstep options_book options_book.py report ;;
     # Execution rehearsal at the broker PAPER venue (owner brief 2026-12-18; scripts/pilot_paper.py): the real-money
     # pilot's own code (sgt.pilot.executor + book_real) for the turn-of-month book, against the paper venue, in its own
