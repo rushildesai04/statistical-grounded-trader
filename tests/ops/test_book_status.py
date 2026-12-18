@@ -60,7 +60,7 @@ OPTIONS_BOOK = {
 
 def test_options_section_degrades_then_parses_a_good_file_strictly(tmp_path):
     assert book_status.options_section(tmp_path) == {"present": False, "missing": "no options book file yet"}
-    d = tmp_path / "reports" / "options_book"
+    d = tmp_path / "options_book"          # the root handed in IS the reports folder
     d.mkdir(parents=True)
     f = d / "book.json"
     for bad in ("{not json", json.dumps([1, 2]), json.dumps("x")):
@@ -99,7 +99,7 @@ PILOT_STATE = {
 
 def test_pilot_paper_section_degrades_then_parses_a_good_file(tmp_path):
     assert book_status.pilot_paper_section(tmp_path) == {"present": False, "missing": "not running yet"}
-    d = tmp_path / "reports" / "pilot_paper"
+    d = tmp_path / "pilot_paper"
     d.mkdir(parents=True)
     f = d / "state.json"
     f.write_text("{not json")

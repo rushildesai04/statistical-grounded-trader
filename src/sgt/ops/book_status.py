@@ -261,9 +261,9 @@ def live_broker_section(db: OpsStore) -> dict:
 
 # --- broker paper orders (execution rehearsal) ---------------------------------------------------------------
 def pilot_paper_section(root: Path) -> dict:
-    """``reports/pilot_paper/state.json`` (a paper venue's simulated fills). Missing -> not running yet; corrupt,
+    """``<reports>/pilot_paper/state.json`` (a paper venue's simulated fills). Missing -> not running yet; corrupt,
     oversized or wrong-shaped -> could not be read."""
-    path = Path(root) / "reports" / "pilot_paper" / "state.json"
+    path = Path(root) / "pilot_paper" / "state.json"      # root = the reports folder, as positions.build derives it
     try:
         data = _load(path)
     except FileNotFoundError:
@@ -312,10 +312,10 @@ def _check(x) -> dict | None:
 
 # --- options book --------------------------------------------------------------------------------------------
 def options_section(root: Path) -> dict:
-    """``reports/options_book/book.json`` (a simulated option book, priced at quotes, no order sent). Missing ->
+    """``<reports>/options_book/book.json`` (a simulated option book, priced at quotes, no order sent). Missing ->
     no file yet; corrupt, oversized or wrong-shaped -> could not be read. Every contract-level record is kept as
     plain, bounded, strictly typed values; the page escapes them."""
-    path = Path(root) / "reports" / "options_book" / "book.json"
+    path = Path(root) / "options_book" / "book.json"      # root = the reports folder, as positions.build derives it
     try:
         data = _load(path)
     except FileNotFoundError:

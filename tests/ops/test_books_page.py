@@ -175,7 +175,9 @@ def test_the_rendered_page_carries_the_six_overview_sections_in_order_and_the_fi
     from sgt.ops import book_status, positions
     from sgt.ops.store import OpsStore
 
-    db = OpsStore(tmp_path / "ops" / "ops.db")
+    # the production layout: the ops database is reports/ops/ops.db and the page derives its root (the reports
+    # folder) from it; no root is handed in, so a reader that looks anywhere else finds nothing and this test fails
+    db = OpsStore(tmp_path / "reports" / "ops" / "ops.db")
     now = datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)
     (tmp_path / "reports" / "options_book").mkdir(parents=True)
     (tmp_path / "reports" / "options_book" / "book.json").write_text(_json.dumps({
@@ -186,7 +188,8 @@ def test_the_rendered_page_carries_the_six_overview_sections_in_order_and_the_fi
     (tmp_path / "reports" / "pilot_paper" / "state.json").write_text(_json.dumps({
         "venue": "alpaca-paper", "strategy": "fade", "cap": 4000.0, "positions": [], "orders": [],
         "reconcile": None, "check": None, "kill": False, "limitations": [], "errors": []}))
-    data = positions.build(db, now, tmp_path, setup=[])
+    data = positions.build(db, now, setup=[])
+    assert data["options"]["present"] and data["pilot_paper"]["present"]
     html = books_page.render(data)
     titles = [g["title"] for g in book_status.GROUPS]
     idx = [html.find(t) for t in titles]
