@@ -207,6 +207,27 @@ def test_tick_rounds_toward_marketable():
         tick(float("nan"), up=True)
 
 
+async def test_partial_fills_through_sync_are_idempotent_and_clipped(env):
+    """Partial fills cannot be forced at the paper venue (brief #68), so cover them here against the fake broker:
+    a cumulative fill is applied once, a replay of the same report is a no-op, and a broker over-report is clipped
+    to the order quantity (executor passes min(cum, qty) to ledger.fill)."""
+    db, b, p, _ = env
+    cid = await p.place(strategy="6040", decision="d", leg="SPY", symbol="SPY", side="BUY", qty=3,
+                        marks=MARKS, limit_price=500.5)
+    b.fill(cid, 2, 500.0, done=False)                         # 2 of 3 filled so far
+    await p.sync()
+    (pos,) = ledger.positions(db)
+    assert pos.qty == 2 and ledger.get(db, cid)["status"] == "working"
+    await p.sync()                                            # the same cumulative report again: no double count
+    assert ledger.positions(db)[0].qty == 2
+    o = next(o for o in b.orders.values() if o["intent"].client_order_id == cid)
+    o.update(cum=5, avg=500.0, status=OrderStatus.FILLED)     # broker over-reports 5 on a 3-share order
+    await p.sync()
+    assert ledger.positions(db)[0].qty == 3 and ledger.get(db, cid)["status"] == "filled"  # clipped to the order qty
+    await p.sync()                                            # replay after filled: still a no-op
+    assert ledger.positions(db)[0].qty == 3
+
+
 async def test_pause_between_reserve_and_post_wins(env):
     """Review 2026-11-05 L3: a FLATTEN/PAUSE from another process after reserve() still stops the POST."""
     db, b, p, _ = env
