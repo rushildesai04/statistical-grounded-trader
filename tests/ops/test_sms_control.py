@@ -515,7 +515,7 @@ def test_megacap_long_book_takes_long_calls_of_both_sets_only_when_both_are_live
     t = {r["symbol"]: r["target"] for r in rows}
     assert {r["strategy"] for r in rows} == {sc.LONG_BOOK} and set(t) == {"NVDA", "AMD"}       # longs only
     assert t == {"NVDA": 0.2, "AMD": 0.2}                   # owner 2026-11-20: a call is 1/N of the 5 names decided
-    assert len(sms.sent) == 1 and "megacap long calls" in sms.sent[0] and "NVDA long 20%" in sms.sent[0]
+    assert len(sms.sent) == 1 and "megacap long stock picks" in sms.sent[0] and "NVDA long 20%" in sms.sent[0]
 
 
 def test_a_long_call_gets_the_ledgers_weight_whatever_the_stock_and_however_many_calls():
@@ -559,7 +559,7 @@ def test_the_long_book_needs_no_price_history_to_size_and_cuts_an_older_larger_h
 
 def test_megacap_long_book_goes_flat_below_its_stop_rule(db, monkeypatch):
     # audit 2026-11-15: prereg_megacap_long_forward_2026-11-13 "stop at any time if the ledger's cumulative net falls
-    # below -5%" was shown in the digest but never enforced: the book would have kept taking long calls.
+    # below -5%" was shown in the digest but never enforced: the book would have kept taking long stock picks.
     import json
 
     monkeypatch.setattr(sc, "daily_bars", lambda syms: (_ for _ in ()).throw(AssertionError("a stopped book sizes nothing")))
@@ -692,7 +692,7 @@ def test_the_six_name_book_and_the_long_calls_book_go_flat_too_the_overlay_does_
     got = _orders(db)
     assert got == {("megacap", "NVDA"): (0.0, d.isoformat()), (sc.LONG_BOOK, "JPM"): (0.0, d.isoformat()),
                    (sc.LONG_BOOK, "AMD"): (0.0, d.isoformat())}
-    assert len(sms.sent) == 2 and "megacap long calls" in sms.sent[1] and "NO DECISION today" in sms.sent[1]
+    assert len(sms.sent) == 2 and "megacap long stock picks" in sms.sent[1] and "NO DECISION today" in sms.sent[1]
     # a weekend or holiday run never flattens, even with positions held
     _holds(db, "megacap_ext", {"AMD": 0.13})
     sat = d

@@ -99,7 +99,7 @@ def build(db: OpsStore, friday: date, reports: Path = REPORTS) -> str:
     total = traded + fade_usd + long_usd
     lines = [f"[SGT] \U0001F5D3\uFE0F {bold('Week of ' + format(monday, '%b %-d'))}: {bold(usd(total))} this week "
              f"{italic('(paper; separate trading books, summed)')}",
-             f"long calls {usd(traded)}, fade {usd(fade_usd)}, longs {usd(long_usd)}"]
+             f"long stock picks {usd(traded)}, fade {usd(fade_usd)}, longs {usd(long_usd)}"]
     if any(group(b[0]) in NOT_COUNTED for b in books):       # audit 2026-11-15: no "$0, $0" aside without such books
         lines.append(f"{italic('not in the total:')} " + ", ".join(
             f"{g} {usd(v)}" for g, v in aside.items() if any(group(b[0]) == g for b in books)))

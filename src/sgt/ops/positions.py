@@ -17,7 +17,7 @@ Three things are kept apart on purpose:
   close the book booked. The daily books keep target weights and mark every holding to the close each session: they
   record no shares and no realized figure for a partial reduction, and none is made up here.
 
-What does not exist is said, not filled in: every book is paper (no broker record); the megacap "long calls" are
+What does not exist is said, not filled in: every book is paper (no broker record); the megacap long stock picks are
 stock positions, not option contracts; the options recorder stores data-quality counts and holds no position.
 """
 from __future__ import annotations
@@ -48,8 +48,8 @@ MODEL_POLICY = ("re-decided every session at 15:50 ET and booked at that close (
 
 # book -> (name on the site, instrument, exit policy, first session the renewed / carried label can be trusted)
 DAILY = {
-    "megacap_long": ("Megacap long calls (21 names)",
-                     "stock, long only. A \"long call\" is the model calling the stock up: no option contract",
+    "megacap_long": ("Megacap long stock picks (21 names)",
+                     "stock, long only. The daily model calls the stock up; no option contract is involved",
                      MODEL_POLICY, "2026-11-16"),
     "tom": ("Turn-of-month SPY", "ETF (SPY), long only",
             "bought at the close of the second-to-last session of a month, sold at the close of the third session of "
@@ -125,7 +125,7 @@ RELIABLE = [
     "Daily books: orders, marks and per-symbol dollars from each book's first session. Per-symbol dollars of sessions "
     "before 2026-11-15 were replayed from daily closes afterwards (each within $1 of the book).",
     "Renewed / carried labels: from the first live 15:50 decision of each model book (megacap 2026-11-09, the 15 more "
-    "names 2026-11-10, long calls 2026-11-16). Before 2026-11-09 the megacap test traded the previous evening's "
+    "names 2026-11-10, long stock picks 2026-11-16). Before 2026-11-09 the megacap test traded the previous evening's "
     "batch decision, approved by text: those sessions are not classified.",
     "The applied / closed / failed record of the 15:50 book step: from 2026-12-03.",
     "Alert books: every trade row from 2026-11-04 (shorts) and 2026-11-10 (longs). The line-by-line decision record "
@@ -653,9 +653,29 @@ def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dic
         out["episodes"] += e
         out["events"] += v
     out["headline"] = headline(out["books"])
-    out["capital"] = {"each": NAV0, "combined_account": False, "note": COMBINED}
+    out["capital"] = {"each": NAV0, "combined_account": False, "note": COMBINED,
+                      "headline_label": "sum of the day results of separate simulated books (not one account)"}
+    # 2026-12-18 (owner brief, W2): the page is the overview of the whole system. book_status attaches each book's
+    # section group, status registry and realized / unrealized split, and reads the three sections that are not the
+    # simulated books themselves (live broker, broker-paper rehearsal, options). Each reader names its own failure.
+    from sgt.ops import book_status
+    out["groups"] = book_status.GROUPS
+    try:
+        book_status.annotate(out["books"], out["episodes"])
+    except Exception:  # noqa: BLE001 - logged; the page still builds without the registry annotations
+        log.exception("books page: book_status annotation failed")
+        out["errors"].append("the book status registry could not be applied for this build")
+    out["headline_extra"] = book_status.headline_extra(out["books"])
+    out["options"] = book_status.options_section(root)
+    out["pilot_paper"] = book_status.pilot_paper_section(root)
+    out["live_broker"] = book_status.live_broker_section(db)
     order = [TRADING, EXPERIMENT, YARDSTICK]
+
+    def _rank(b: dict) -> int:
+        r = (b.get("registry") or {}).get("rank")
+        return r if isinstance(r, int) else 999
+
     out["books"].sort(key=lambda b: (order.index(b["category"]) if b.get("category") in order else 9,
-                                     b.get("kind") != "alert", b.get("name") or ""))
+                                     _rank(b), b.get("kind") != "alert", b.get("key") or ""))
     out["events"].sort(key=lambda x: (x["date"] or "", x["ts"] or "", x["id"]), reverse=True)
     return out

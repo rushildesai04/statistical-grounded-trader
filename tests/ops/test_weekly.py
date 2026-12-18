@@ -41,7 +41,7 @@ def test_weekly_review_text(tmp_path):
     week = after - before
     assert lines[0] == (f"[SGT] \U0001F5D3\uFE0F {bold('Week of Nov 2')}: {bold(digest.usd(week))} this week "
                         f"{italic('(paper; separate trading books, summed)')}")
-    assert lines[1] == f"long calls +$0, fade {digest.usd(week)}, longs +$0"
+    assert lines[1] == f"long stock picks +$0, fade {digest.usd(week)}, longs +$0"
     assert lines[2] == "" and "not in the total" not in text               # no such books: no "$0, $0" aside
     assert lines[3] == f"\U0001F4B5 {bold('THIS WEEK')}"
     assert lines[4] == (f"\U0001F534 {bold('fade')} {digest.usd(week)}, 3 trades, 1 won, average -0.4% per trade "
@@ -72,9 +72,9 @@ def test_week_dollars_per_daily_book_and_the_switch_line(tmp_path):
     assert f"\U0001F534 {bold('megacap 15')} -$1,000 (-1.00%)" in text
     assert f"\u26AA {bold('megacap overlay')} $0, {italic('flat')} all week" in text
     assert f"\u23F8\uFE0F {bold('60/40')} {italic('no close this week')}" in text   # no dollars invented
-    assert bold("megacap long calls") not in text                               # first mark is next week
+    assert bold("megacap long stock picks") not in text                               # first mark is next week
     # megacap + megacap 15 are model tests (measurement), 60/40 a yardstick: shown, none of them in the total
-    assert text.splitlines()[1].startswith("long calls +$0, fade ")
+    assert text.splitlines()[1].startswith("long stock picks +$0, fade ")
     assert text.splitlines()[2] == f"{italic('not in the total:')} model tests +$1,010, yardsticks +$0"
     assert italic("measurement only, not in the total:") in text and italic("yardsticks, not in the total:") in text
     assert f"\U0001F534 {bold('longs')} " in text and ", 1 trades, 0 won, average -4.0% per trade" in text
@@ -110,7 +110,7 @@ def test_the_weekly_headline_counts_the_long_calls_book_and_nothing_measured(tmp
     nav_row(db, "etf:B_6040", "2026-11-04", 99_700, -0.003, {"SPY": .6})         # yardstick: -$300
     lines = weekly.build(db, date(2026, 11, 6), reports=tmp_path).splitlines()
     assert f"{bold('+$500')} this week" in lines[0]
-    assert lines[1] == "long calls +$500, fade +$0, longs +$0"
+    assert lines[1] == "long stock picks +$500, fade +$0, longs +$0"
     assert lines[2] == f"{italic('not in the total:')} model tests -$1,000, yardsticks -$300"
     i, j = lines.index(italic("measurement only, not in the total:")), lines.index(italic("yardsticks, not in the total:"))
-    assert bold("megacap long calls") in lines[i - 1] and bold("megacap 15") in lines[i + 1] and bold("60/40") in lines[j + 1]
+    assert bold("megacap long stock picks") in lines[i - 1] and bold("megacap 15") in lines[i + 1] and bold("60/40") in lines[j + 1]
