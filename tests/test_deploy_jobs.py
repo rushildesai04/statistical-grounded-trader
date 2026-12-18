@@ -12,7 +12,10 @@ import ops_notify  # noqa: E402
 
 # Jobs that never page by design (entrypoint.sh comments): the per-minute SMS poll (poll.log), and the options data
 # recorder's three steps, whose failures are listed by the nightly report from reports/options_recorder/run.log.
-SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial"}
+SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial",
+          # 2026-12-18: the simulated options book and the broker-paper rehearsal hold no real money: logged, listed
+          # by the nightly report, never texted
+          "optionsbook", "optionsbookreport", "pilotpaper", "pilotpaperstate"}
 
 
 def cron_jobs() -> set[str]:
@@ -179,6 +182,57 @@ def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(t
     from sgt.ops import digest
     fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
     assert len(fails) == 1 and fails[0].startswith("options recorder ")     # the nightly report names it
+
+
+def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close_and_never_text(tmp_path):
+    """Owner brief 2026-12-18. The options book steps once a minute in the last five minutes of a session (and of a
+    half day), the rehearsal runs inside the pilot's own last-15-minutes window; both write their file for the Books
+    page after the close. A failed step is logged and named by the nightly report; nothing is texted."""
+    import os
+    import subprocess
+
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    for line in ("55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
+                 "55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
+                 "12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport",
+                 "40-55/5 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
+                 "40-55/5 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
+                 "8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate"):
+        assert line in cron, line
+    assert "job pilotpapercheck" not in cron                 # the lifecycle check sends paper orders: by hand only
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *"options_book.py step"*) exit 4 ;; esac\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    for job in ("optionsbook", "optionsbookreport", "pilotpaper", "pilotpaperstate", "pilotpapercheck"):
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", job], env=env, capture_output=True,
+                           text=True, timeout=30)
+        assert r.returncode == 0, r.stderr                                  # a failed step never fails or pages
+    assert calls.read_text().splitlines() == ["/app/scripts/options_book.py step", "/app/scripts/options_book.py report",
+                                              "/app/scripts/pilot_paper.py run", "/app/scripts/pilot_paper.py state",
+                                              "/app/scripts/pilot_paper.py check"]                # no ops_notify call
+    book_log = (home / "reports/options_book/run.log").read_text()
+    assert book_log.count("=== ") == 2 and book_log.count("!!! exit 4") == 1
+    assert (home / "reports/pilot_paper/run.log").read_text().count("=== ") == 3
+    from datetime import datetime
+
+    from sgt.ops import digest
+    fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
+    assert len(fails) == 1 and fails[0].startswith("options book ")         # the nightly report names it
+
+
+def test_the_new_job_commands_are_ones_their_scripts_accept():
+    """2026-12-03 rule (a job's command must be one its script accepts), for the two scripts of 2026-12-18."""
+    import importlib.util
+
+    for script, steps in (("options_book.py", ("step", "report")), ("pilot_paper.py", ("run", "state", "check"))):
+        text = (ROOT / "scripts" / script).read_text()
+        for step in steps:
+            assert f'"{step}"' in text, f"{script} does not name the command {step!r}"
+        assert importlib.util.spec_from_file_location("x", ROOT / "scripts" / script) is not None
 
 
 # --- 2026-12-03: a job's command must be one its script accepts ---------------------------------------------------------

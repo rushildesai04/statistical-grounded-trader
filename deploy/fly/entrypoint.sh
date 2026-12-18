@@ -19,7 +19,7 @@ if [ "${1:-}" = "as-job" ]; then
   [ "$#" -gt 0 ] || { echo "usage: entrypoint.sh as-job <command...>" >&2; exit 2; }
   exec "$@"
 fi
-mkdir -p reports/feed_trial reports/options_recorder reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
+mkdir -p reports/feed_trial reports/options_recorder reports/options_book reports/pilot_paper reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
   log="$1"; shift
@@ -36,6 +36,13 @@ run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
 optstep() {  # optstep <step>: one step of the options data recorder; logged like run(), never texted, never fails the job
   { echo "=== $(date '+%F %T %Z') python /app/scripts/options_recorder.py $1"
     python /app/scripts/options_recorder.py "$1" || echo "!!! exit $?"; } >> reports/options_recorder/run.log 2>&1
+}
+
+quietstep() {  # quietstep <folder> <script> <step>: logged like run(), never texted, never fails the job (2026-12-18)
+  # The simulated options book and the broker-paper rehearsal: a failed step is "!!! exit" in the folder's run.log,
+  # which the nightly report lists; neither holds real money, so neither pages.
+  { echo "=== $(date '+%F %T %Z') python /app/scripts/$2 $3"
+    python "/app/scripts/$2" "$3" || echo "!!! exit $?"; } >> "reports/$1/run.log" 2>&1
 }
 
 trialstep() {  # trialstep <step>: the full-tape trial capture; logged like run(), never texted, never fails the job
@@ -147,6 +154,20 @@ if [ "${1:-}" = "job" ]; then
     optprepare) optstep prepare ;;
     optcapture) optstep capture ;;
     optafter)   optstep after ;;
+    # Simulated options book (owner brief 2026-12-18; sgt.options.tom_call): one strategy, a SPY call over the
+    # turn-of-month window, priced on the option chain the read-only Schwab link serves. GET requests only; no order
+    # is sent anywhere. `step` runs once a minute in the last five minutes of the session (it acts on entry, exit and
+    # mark sessions and is idempotent); `report` rewrites reports/options_book/book.json, which the Books page reads.
+    # A file named OFF in reports/options_book stops the step at the next run.
+    optionsbook) quietstep options_book options_book.py step ;;
+    optionsbookreport) quietstep options_book options_book.py report ;;
+    # Execution rehearsal at the broker PAPER venue (owner brief 2026-12-18; scripts/pilot_paper.py): the real-money
+    # pilot's own code (sgt.pilot.executor + book_real) for the turn-of-month book, against the paper venue, in its own
+    # ledger file. Paper orders only: the module refuses any host but the paper one. `pilotpapercheck` is the
+    # order-lifecycle check, started by hand inside a session. A file named OFF in reports/pilot_paper stops all three.
+    pilotpaper) quietstep pilot_paper pilot_paper.py run ;;
+    pilotpaperstate) quietstep pilot_paper pilot_paper.py state ;;
+    pilotpapercheck) quietstep pilot_paper pilot_paper.py check ;;
     megacapext) run reports/megacap_ext/run.log python /app/scripts/megacap_forward.py auto --set ext
                run reports/ops/run.log python /app/scripts/sms_control.py megacapext ;;
     etf)       run reports/forward/run.log python /app/scripts/forward_paper.py refresh || true
