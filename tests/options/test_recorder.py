@@ -78,7 +78,11 @@ def test_the_recorded_names_are_the_21_registered_megacap_names():
 
 
 def test_the_package_can_send_no_order_and_imports_no_book_ledger_or_broker():
-    text = "\n".join(p.read_text() for p in sorted(SRC.glob("*.py")))
+    # 2026-12-18 (owner brief #68): the simulated options book (book.py, chain.py, tom_call.py) now lives beside the
+    # recorder in sgt/options and legitimately imports sgt.core.runas and reads the Schwab link. This test is about the
+    # RECORDER's isolation, so it scans the recorder's own files only (recorder.py, contracts.py). The options book has
+    # its own isolation test, tests/options/test_tom_call.py::test_no_order_submit_module_imported.
+    text = "\n".join((SRC / name).read_text() for name in ("recorder.py", "contracts.py"))
     code = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith(("#", '"""')))
     for verb in (".post(", ".put(", ".patch(", ".delete(", ".request(", "/orders", "/positions"):
         assert verb not in code, verb
