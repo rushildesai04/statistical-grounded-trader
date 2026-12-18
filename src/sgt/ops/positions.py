@@ -233,6 +233,17 @@ PRICE_KIND = {"close": "official close", "open": "opening-auction print (assumed
               "close:no-open-print": "official close (meant for the open; no opening print)"}
 
 
+_OLD_LONG_LABEL = "megacap long calls "
+
+
+def _shown_label(label):
+    """The order label as the page shows it. Orders stored before 2026-12-18 carry "megacap long calls MM-DD" (the book
+    holds stock, never option contracts; owner brief #68); the stored row is left as written, the page says what it is."""
+    if isinstance(label, str) and label.startswith(_OLD_LONG_LABEL):
+        return "megacap long stock picks " + label[len(_OLD_LONG_LABEL):]
+    return label
+
+
 def _event(ep: dict, c: dict, cal, n: int, result: float | None = None) -> dict:
     waiting = c["status"] != "filled"
     return {"id": f"{ep['id']}:{n}", "ep": ep["id"], "book": ep["book"], "symbol": ep["symbol"], "side": ep["side"],
@@ -240,7 +251,7 @@ def _event(ep: dict, c: dict, cal, n: int, result: float | None = None) -> dict:
             "w_from": c["w_from"], "w_to": c["w_to"], "usd": c["usd"], "price": None if waiting else c["price"],
             "price_kind": "not booked yet" if waiting else PRICE_KIND.get(c["at"], c["at"]),
             "cost": c["cost"], "result": result, "status": "waiting" if waiting else "filled",
-            "source": c.get("source"), "label": c.get("label"), "orders": c.get("order_ids") or [],
+            "source": c.get("source"), "label": _shown_label(c.get("label")), "orders": c.get("order_ids") or [],
             "decided": _iso(_dt(c.get("decided_at")))}
 
 
@@ -411,7 +422,7 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
                         if cv * e["last_w"] <= 0:
                             ep["flags"].append({"k": "unresolved", "t": f"held against the {days[-1]} decision"})
             else:
-                ep["last_decision"] = next((c["label"] for c in reversed(e["changes"]) if c.get("label")), None)
+                ep["last_decision"] = next((_shown_label(c["label"]) for c in reversed(e["changes"]) if c.get("label")), None)
         ep["timeline"] = _timeline(e, ep, days, legs.get((s, e["symbol"]), {}), root, first_label, db)
         ep["changes"] = len(e["changes"])
         episodes.append(ep)
@@ -425,7 +436,7 @@ def daily(db: OpsStore, now: datetime, root: Path) -> tuple[list[dict], list[dic
                        "side": "long" if o["target"] > 0 else "short" if o["target"] < 0 else "flat",
                        "date": o["fill_session"], "ts": None, "kind": "void", "reversal": False, "w_from": None,
                        "w_to": o["target"], "usd": None, "price": None, "price_kind": "not applied", "cost": None,
-                       "result": None, "status": "void", "source": o["source"], "label": o["label"], "orders": [o["id"]],
+                       "result": None, "status": "void", "source": o["source"], "label": _shown_label(o["label"]), "orders": [o["id"]],
                        "decided": _iso(_dt(o["created_at"]))})
     return books, episodes, events
 

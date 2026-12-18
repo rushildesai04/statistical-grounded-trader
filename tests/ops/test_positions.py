@@ -424,6 +424,23 @@ def test_the_renamed_megacap_book_never_says_long_calls_anywhere_user_facing(env
     assert digest.name("megacap_long") == "megacap long stock picks" and digest.TRADING == "long stock picks"
 
 
+def test_an_order_label_stored_under_the_old_name_is_shown_under_the_new_one_and_the_stored_row_is_untouched(env):
+    """2026-12-18, seen on the deployed page: history rows carried the STORED order label "megacap long calls 12-17" (written
+    before the rename). The page says what the book holds; the stored row stays as written."""
+    db, root = env
+    run_book(db, "megacap_long", {"WMT": [100.0, 102.0, 101.0, 104.0]}, {"2026-11-16": [("WMT", 0.05)], "2026-11-18": [("WMT", 0.0)]})
+    with db.tx() as c:
+        c.execute("UPDATE book_orders SET label = 'megacap long calls ' || substr(fill_session, 6) WHERE strategy = 'megacap_long'")
+    got = positions.build(db, NOW, root)
+    labels = {e["label"] for e in got["events"] if e["book"] == "megacap_long"}
+    assert labels == {"megacap long stock picks 11-16", "megacap long stock picks 11-18"}
+    assert "long calls" not in books_page.render(got).lower()
+    with db.read() as c:
+        stored = {r[0] for r in c.execute("SELECT label FROM book_orders WHERE strategy = 'megacap_long'")}
+    assert stored == {"megacap long calls 11-16", "megacap long calls 11-18"}                 # the record is not rewritten
+    assert positions._shown_label("megacap 11-16") == "megacap 11-16" and positions._shown_label(None) is None
+
+
 def test_every_book_shows_its_own_simulated_capital_its_return_on_it_and_no_combined_account(env):
     """Owner 2026-12-05: "show each book's allocated capital alongside its dollar P&L and percentage return. Make clear
     that the combined headline sums separate simulated books" and "for turn-of-month SPY, display the current $100,000
