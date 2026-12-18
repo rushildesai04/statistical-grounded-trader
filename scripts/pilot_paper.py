@@ -34,7 +34,7 @@ from sgt.intraday.calendar import default_calendar
 from sgt.ops.store import OpsStore, iso, utcnow
 from sgt.pilot import book_real, ledger
 from sgt.pilot import runtime as pilot_runtime
-from sgt.pilot.executor import Pilot, tick
+from sgt.pilot.executor import LONG_ALLOW, Pilot, tick
 from sgt.pilot.ledger import CapRefused
 from sgt.pilot.paper_venue import AlpacaPaperVenue
 
@@ -58,7 +58,8 @@ LIMITATIONS = [
     "paper venue: the broker's simulated fills; this shows order handling, not real fills, queue position or real "
     "liquidity",
     "partial fills cannot be produced at the paper venue; they are covered by tests against a simulated broker",
-    "the paper account is shared with the monthly 60/40 paper rebalance, which also holds SPY",
+    "the paper account is shared with the monthly 60/40 paper rebalance, which also holds SPY: the rehearsal pass "
+    "that would hold SPY there for days is not run on it; only the lifecycle check (flat again within seconds) is",
     "the real broker's own order endpoint has never been exercised: its first order is part of the activation "
     "decision",
 ]
@@ -103,6 +104,23 @@ async def _venue_or_none(broker: AlpacaBroker) -> AlpacaPaperVenue | None:
     except Exception as exc:  # noqa: BLE001 - connect/guard failures are recorded, never crash the job
         log.error("pilot_paper: paper venue not available: %s", type(exc).__name__)
         return None
+
+
+async def _shared_holdings(venue: AlpacaPaperVenue, ledger_db: OpsStore) -> list[str] | None:
+    """The symbols the pilot may buy that this account holds for someone else (broker quantity differs from the
+    pilot's own ledger). None = the broker's positions could not be read. 2026-12-18: the one paper account carries
+    the monthly 60/40 paper record, whose rebalance plans from the account's SPY and cash; a rehearsal position held
+    there for days would change that record's plan. The pass runs only on an account that holds nothing else in
+    these symbols."""
+    try:
+        broker = await venue.signed_positions()
+    except Exception as exc:  # noqa: BLE001 - unreadable positions = do not trade (fail closed)
+        log.error("pilot_paper: broker positions unreadable: %s", type(exc).__name__)
+        return None
+    own: dict[str, int] = {}
+    for p in ledger.positions(ledger_db):
+        own[p.symbol] = own.get(p.symbol, 0) + p.qty
+    return sorted(sym for sym in LONG_ALLOW if broker.get(sym, 0) != own.get(sym, 0))
 
 
 # --------------------------------------------------------------------------- state.json
@@ -404,6 +422,13 @@ def cmd_run() -> int:
             venue = await _venue_or_none(broker)
             if venue is None:
                 return ["paper venue not connected"]
+            ledger.init(ledger_db)
+            shared = await _shared_holdings(venue, ledger_db)
+            if shared is None:
+                return ["not run: the paper account's positions could not be read"]
+            if shared:
+                return [f"not run: the paper account holds {', '.join(shared)} for another record (the monthly 60/40 "
+                        "paper rebalance); the rehearsal pass needs a paper account of its own"]
             pilot = Pilot(ledger_db, venue, adapter_lookup=venue.lookup, venue_name=VENUE)
             return await book_real.run(pilot, ledger_db, _log_send, pilot_runtime.iex_marks,
                                        targets_db=ops, strategies=("tom",), auto_approve=True, venue=VENUE)

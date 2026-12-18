@@ -56,7 +56,8 @@ execution record, on the least complicated strategy that has any registered supp
 
 | Part of the path | State on 2026-12-18 |
 |---|---|
-| Order lifecycle with the same code (`sgt.pilot.executor.Pilot`, `sgt.pilot.book_real`) against a broker's paper venue | Exercised: eight cases at the Alpaca paper venue, 11:19 ET, 8 of 8 passed, ended flat. Accepted buy acknowledged and filled, position and reconcile correct; working order canceled and its budget released; broker reject recorded with no position; our own refusal before the broker; restart sends no second order; duplicate submit returns the same order; sell to flat; with the stop flag set an entry is refused and an exit still fills |
+| Order lifecycle with the same code (`sgt.pilot.executor.Pilot` and its ledger) against a broker's paper venue | Exercised: eight cases at the Alpaca paper venue, 11:19 ET, 8 of 8 passed, ended flat. Accepted buy acknowledged and filled, position and reconcile correct; working order canceled and its budget released; broker reject recorded with no position; our own refusal before the broker; restart sends no second order; duplicate submit returns the same order; sell to flat; with the stop flag set an entry is refused and an exit still fills |
+| From the paper book's schedule to orders (`sgt.pilot.book_real`: target shares, the approval, the close window, the loss limit) | Tests against a simulated broker only. The rehearsal pass that would run it at a venue is not run: the one paper account also carries the monthly 60/40 paper record, and a position held there for days would change that record's rebalance plan. The script refuses such an account; the pass needs a paper account of its own |
 | Partial fills | Tests against a simulated broker (cumulative reports applied once, over-fill refused, replay does nothing). A paper venue cannot produce a partial fill |
 | Never-acknowledged order after a crash | Tests only (budget stays held until the broker answers) |
 | Schwab account reads | Exercised read-only on the runner: account list, positions, balances, order list all answer. Both accounts CASH, not restricted to closing orders |
@@ -65,6 +66,8 @@ execution record, on the least complicated strategy that has any registered supp
 | Turn-of-month alone | `SGT_PILOT_STRATEGIES=tom`: without it the real path would also ask to enter the 60/40 book |
 
 Paper-venue fills show order handling. They say nothing about real fills, queue position or liquidity.
+The check itself traded on that shared paper account: two round trips of one SPY share within eleven seconds, net
+-$0.08, flat at the end.
 
 ## Sequence once approved
 

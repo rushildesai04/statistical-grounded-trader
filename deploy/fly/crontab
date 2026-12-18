@@ -153,9 +153,10 @@
 55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook
 12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
 12 13 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
-# Execution rehearsal at the broker paper venue (owner brief 2026-12-18): the turn-of-month pilot's own order code,
-# paper orders only, two passes inside the pilot's last-15-minutes window (the first sends, the second reads the
-# fills; half days included; minutes chosen off the :50 and :55 jobs), then its state file for the site.
-47,53 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
-47,53 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper
+# Execution rehearsal at the broker paper venue (owner brief 2026-12-18): its state file for the site, once a day
+# (reads only). The rehearsal PASS (`job pilotpaper`: the turn-of-month pilot's own order code, paper orders) is NOT
+# scheduled: the one paper account also carries the monthly 60/40 paper record, whose rebalance (first five sessions
+# of a month) plans from the account's SPY and cash, and a pass would hold SPY there across those sessions. The
+# script refuses such an account. The pass needs a paper account of its own; the lifecycle check
+# (`job pilotpapercheck`, by hand, flat again within seconds) is what exercises the order path meanwhile.
 8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate

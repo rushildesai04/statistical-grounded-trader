@@ -133,6 +133,45 @@ def test_off_switch_does_nothing(paths, monkeypatch):
     assert not (paths / "state.json").exists()
 
 
+# --------------------------------------------------------------------------- shared account
+async def test_the_pass_names_what_the_account_holds_for_another_record(paths):
+    """2026-12-18: the one paper account also carries the monthly 60/40 paper record. The rehearsal pass must not
+    hold SPY there across its rebalance sessions, so it reports the symbols the account holds beyond its own ledger."""
+    ledger_db = OpsStore(paths / "ledger.db")
+    ledger.init(ledger_db)
+    assert await pilot_paper._shared_holdings(SimPaperVenue(Exchange(seed_spy=78)), ledger_db) == ["SPY"]
+    assert await pilot_paper._shared_holdings(SimPaperVenue(Exchange(seed_spy=0)), ledger_db) == []
+    ledger.reserve(ledger_db, client_order_id="pilot:tom:x:b", strategy="tom", symbol="SPY", side="BUY", qty=2,
+                   limit_price=600.0, marks={"SPY": 600.0})
+    ledger.working(ledger_db, "pilot:tom:x:b", "sim-1")
+    ledger.fill(ledger_db, "pilot:tom:x:b", 2, 600.0)
+    assert await pilot_paper._shared_holdings(SimPaperVenue(Exchange(seed_spy=2)), ledger_db) == []   # only its own
+    assert await pilot_paper._shared_holdings(SimPaperVenue(Exchange(seed_spy=80)), ledger_db) == ["SPY"]
+
+    class Unreadable(SimPaperVenue):
+        async def signed_positions(self):
+            raise RuntimeError("broker down")
+    assert await pilot_paper._shared_holdings(Unreadable(Exchange()), ledger_db) is None
+
+
+def test_the_pass_sends_nothing_on_a_shared_account(paths, monkeypatch, tmp_path, capsys):
+    ex = Exchange(seed_spy=78)
+    monkeypatch.chdir(tmp_path)                               # OpsStore() = reports/ops/ops.db under the temp dir
+    monkeypatch.setattr(pilot_paper, "_new_broker", lambda: _DummyBroker())
+
+    async def _fake_venue(broker):
+        return SimPaperVenue(ex)
+    monkeypatch.setattr(pilot_paper, "_venue_or_none", _fake_venue)
+    monkeypatch.setattr(pilot_paper.pilot_runtime, "iex_marks", lambda syms: {"SPY": 600.0})
+
+    async def boom(*a, **k):
+        raise AssertionError("book_real.run must not be reached on a shared account")
+    monkeypatch.setattr(pilot_paper.book_real, "run", boom)
+    assert pilot_paper.cmd_run() == 0
+    assert "holds SPY for another record" in capsys.readouterr().out
+    assert ex.orders == {} and ex.positions == {"SPY": 78}
+
+
 # --------------------------------------------------------------------------- state.json contract
 async def test_state_json_matches_the_contract(paths, monkeypatch):
     monkeypatch.setattr(pilot_paper.pilot_runtime, "iex_marks", lambda syms: {"SPY": 600.0})

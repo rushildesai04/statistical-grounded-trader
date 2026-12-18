@@ -15,7 +15,7 @@ import ops_notify  # noqa: E402
 SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial",
           # 2026-12-18: the simulated options book and the broker-paper rehearsal hold no real money: logged, listed
           # by the nightly report, never texted
-          "optionsbook", "optionsbookreport", "pilotpaper", "pilotpaperstate"}
+          "optionsbook", "optionsbookreport", "pilotpaperstate"}
 
 
 def cron_jobs() -> set[str]:
@@ -186,8 +186,8 @@ def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(t
 
 def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close_and_never_text(tmp_path):
     """Owner brief 2026-12-18. The options book steps once a minute in the last five minutes of a session (and of a
-    half day), the rehearsal runs inside the pilot's own last-15-minutes window; both write their file for the Books
-    page after the close. A failed step is logged and named by the nightly report; nothing is texted."""
+    half day); both it and the rehearsal write their file for the Books page after the close. A failed step is logged
+    and named by the nightly report; nothing is texted."""
     import os
     import subprocess
 
@@ -195,11 +195,11 @@ def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close
     for line in ("55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
                  "55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
                  "12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport",
-                 "47,53 15 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
-                 "47,53 12 * * 1-5 /app/deploy/entrypoint.sh job pilotpaper",
                  "8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate"):
         assert line in cron, line
-    assert "job pilotpapercheck" not in cron                 # the lifecycle check sends paper orders: by hand only
+    assert "pilotpapercheck" not in cron_jobs()              # the lifecycle check sends paper orders: by hand only
+    # the pass that HOLDS a position is not scheduled on the paper account the 60/40 paper record shares (2026-12-18)
+    assert "pilotpaper" not in cron_jobs()
     home, shim = tmp_path / "home", tmp_path / "bin"
     home.mkdir(), shim.mkdir()
     calls = tmp_path / "calls.txt"

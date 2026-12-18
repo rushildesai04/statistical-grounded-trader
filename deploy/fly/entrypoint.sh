@@ -175,6 +175,8 @@ if [ "${1:-}" = "job" ]; then
     # pilot's own code (sgt.pilot.executor + book_real) for the turn-of-month book, against the paper venue, in its own
     # ledger file. Paper orders only: the module refuses any host but the paper one. `pilotpapercheck` is the
     # order-lifecycle check, started by hand inside a session. A file named OFF in reports/pilot_paper stops all three.
+    # `pilotpaper` (the pass that holds the turn-of-month position) is not in the crontab and refuses a paper account
+    # that holds SPY or IEF for another record (the monthly 60/40 paper rebalance plans from that account).
     pilotpaper) quietstep pilot_paper pilot_paper.py run ;;
     pilotpaperstate) quietstep pilot_paper pilot_paper.py state ;;
     pilotpapercheck) quietstep pilot_paper pilot_paper.py check ;;
