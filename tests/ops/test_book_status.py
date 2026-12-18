@@ -44,7 +44,7 @@ OPTIONS_BOOK = {
                    "mark_at": "2026-12-30T21:00:00+00:00", "feed": "opra", "stale": False, "unrealized": 150.0,
                    "days_to_expiration": 17}],
     "orders": [{"id": "o1", "event": "enter 2026-12-29", "contract": "SPY 2027-01-16 C600", "side": "BUY", "qty": 3,
-                "status": "filled", "reason": "entry", "decided_at": "2026-12-29T20:55:00+00:00",
+                "status": "priced", "reason": "entry", "decided_at": "2026-12-29T20:55:00+00:00",
                 "quote_at": "2026-12-29T20:55:01+00:00", "price": 6.5, "fee": 1.95, "underlying_bid": 599.9,
                 "underlying_ask": 600.1}],
     "events": [{"event": "enter 2026-12-29", "entry_session": "2026-12-29", "exit_session": "2027-01-05",

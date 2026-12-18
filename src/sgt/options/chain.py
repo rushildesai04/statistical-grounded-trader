@@ -221,11 +221,20 @@ def parse_chain(body: object, underlying_symbol: str = "SPY") -> tuple[Chain | N
 
 def fetch_chain(http: Any, token: str, symbol: str, from_date: date, to_date: date, *,
                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                sleep: Callable[[float], None] = time.sleep, strike_count: int = STRIKE_COUNT) -> Fetched:
+                sleep: Callable[[float], None] = time.sleep, strike_count: int = STRIKE_COUNT,
+                strike: float | None = None) -> Fetched:
     """One chain request on the read-only Schwab link (GET only), with one retry after 1 s on a non-200. The bytes are
-    parsed strictly. The bearer token is used in a header and never logged; nothing of the request's query is logged."""
-    params = {"symbol": symbol, "contractType": "CALL", "includeUnderlyingQuote": "true",
-              "fromDate": from_date.isoformat(), "toDate": to_date.isoformat(), "strikeCount": strike_count}
+    parsed strictly. The bearer token is used in a header and never logged; nothing of the request's query is logged.
+
+    ``strike`` asks for that one strike only (a held contract): the strikeCount window is centred on the money and
+    would drop a held strike after a large move in the underlying. Verified on the live link 2026-12-18 11:14 ET: the
+    strike filter returned exactly the one contract."""
+    params: dict[str, Any] = {"symbol": symbol, "contractType": "CALL", "includeUnderlyingQuote": "true",
+                              "fromDate": from_date.isoformat(), "toDate": to_date.isoformat()}
+    if strike is not None:
+        params["strike"] = strike
+    else:
+        params["strikeCount"] = strike_count
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     request_at = clock()
     code: int = 0
@@ -238,4 +247,4 @@ def fetch_chain(http: Any, token: str, symbol: str, from_date: date, to_date: da
             return Fetched(chain, why, request_at, received_at)
         if attempt == 0:
             sleep(1.0)
-    return Fetched(None, f"chain request did not succeed (HTTP {code})", request_at, received_at)
+    return Fetched(None, f"chain request did not succeed (status {code})", request_at, received_at)

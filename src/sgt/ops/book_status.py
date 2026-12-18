@@ -373,7 +373,7 @@ def _opt_position(p: dict) -> dict:
 def _opt_order(o: dict) -> dict:
     return {"id": _s(o.get("id"), 60), "event": _s(o.get("event"), 60), "contract": _s(o.get("contract"), 40),
             "side": _enum(o.get("side"), {"BUY", "SELL"}), "qty": _i(o.get("qty")),
-            "status": _enum(o.get("status"), {"filled", "not_opened", "not_closed"}), "reason": _s(o.get("reason")),
+            "status": _enum(o.get("status"), {"priced", "not_opened", "not_closed"}), "reason": _s(o.get("reason")),
             "decided_at": _s(o.get("decided_at"), 40), "quote_at": _s(o.get("quote_at"), 40),
             "price": _n(o.get("price")), "fee": _n(o.get("fee")),
             "underlying_bid": _n(o.get("underlying_bid")), "underlying_ask": _n(o.get("underlying_ask"))}

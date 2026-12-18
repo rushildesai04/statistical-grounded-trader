@@ -34,13 +34,15 @@ def _fake_fetch(body, received_at, request_at=None):
     chain, why = ch.parse_chain(body, "SPY")
     rq = request_at or received_at
 
-    def fetch(_from, _to):
+    def fetch(_from, _to, strike=None):
+        fetch.strikes.append(strike)
         return ch.Fetched(chain, why, rq, received_at)
+    fetch.strikes = []
     return fetch
 
 
 def _none_fetch(reason, now):
-    def fetch(_from, _to):
+    def fetch(_from, _to, strike=None):
         return ch.Fetched(None, reason, now, now)
     return fetch
 
@@ -306,6 +308,67 @@ def test_mark_carried_stale_when_no_usable_quote(tmp_path):
     assert b.open_position()["mark_stale"] == 1
 
 
+def test_a_held_contract_is_asked_for_by_its_own_strike(tmp_path):
+    """Review 2026-12-18: the strikeCount window is centred on the money, so after a large move the held strike could
+    fall outside it. With a position open the fetch names the held strike; at the entry it names none."""
+    b, rp, op = _setup(tmp_path)
+    f1 = _fake_fetch(_entry_body(ENTRY), ENTRY)
+    tc.step(ENTRY, book=b, fetch=f1, report_path=rp, off_path=op)
+    assert f1.strikes == [None]
+    f2 = _fake_fetch(_exit_body(EXIT), EXIT)
+    tc.step(EXIT, book=b, fetch=f2, report_path=rp, off_path=op)
+    assert f2.strikes == [705.0]
+
+
+def test_the_strike_filter_replaces_the_strike_count_in_the_request():
+    seen = []
+
+    class Http:
+        def get(self, path, *, headers=None, params=None):
+            seen.append(dict(params))
+            return 500, None
+
+    clock = lambda: datetime(2027, 1, 6, 20, 55, tzinfo=UTC)  # noqa: E731
+    ch.fetch_chain(Http(), "tok", "SPY", date(2027, 1, 15), date(2027, 1, 15), clock=clock, sleep=lambda _s: None,
+                   strike=705.0)
+    ch.fetch_chain(Http(), "tok", "SPY", date(2027, 1, 13), date(2027, 1, 27), clock=clock, sleep=lambda _s: None)
+    assert seen[0]["strike"] == 705.0 and "strikeCount" not in seen[0]
+    assert seen[-1]["strikeCount"] == ch.STRIKE_COUNT and "strike" not in seen[-1]
+
+
+def test_a_position_past_its_expiration_is_booked_at_the_lower_bound_and_frees_the_book(tmp_path):
+    """Review 2026-12-18: a contract that reached its expiration with no usable quote must not stay "held" for ever
+    (it would block every later entry). Any session after the expiration books it at 0 and says so."""
+    b, rp, op = _open(tmp_path)
+    late = datetime(2027, 1, 19, 20, 55, 30, tzinfo=UTC)          # the first session after the 2027-01-15 expiration
+    line = tc.step(late, book=b, fetch=_none_fetch("chain request did not succeed (status 400)", late),
+                   report_path=rp, off_path=op)
+    ev = b.event(EVENT)
+    assert ev["status"] == "closed" and "lower bound" in ev["note"] and "lower bound" in line
+    assert ev["option_pnl"] == round(0.0 - 1240.0 - 1.30, 2) and ev["stock_pnl"] is None and ev["intrinsic"] is None
+    assert b.open_position() is None
+    assert b.execution(f"{EVENT}:exit")["price"] == 0.0
+
+
+def test_an_entry_while_an_earlier_contract_is_still_held_is_stored_as_not_opened(tmp_path):
+    b, rp, op = _setup(tmp_path)
+    b.open_the_position({"event": "opt:tom_call:2027-01", "contract": "SPY   270219C00705000", "underlying": "SPY",
+                         "type": "CALL", "strike": 705.0, "expiration": "2027-02-19", "multiplier": 100.0, "qty": 1,
+                         "entry_price": 12.4, "entry_at": "2026-12-30T20:56:00.000+00:00", "entry_fee": 0.65,
+                         "premium_paid": 1240.0, "underlying_entry_ask": 720.05, "entry_session": "2026-12-30",
+                         "exit_session": "2027-01-06", "status": "not_closed", "days_to_expiration": 51})
+    d = datetime(2027, 1, 28, 20, 56, tzinfo=UTC)                 # the entry session of the 2027-02 event
+    assert tc.tom_role(d.date()) == "entry"
+    tc.step(d, book=b, fetch=_fake_fetch(_exit_body(d, opt_bid=0.0), d), report_path=rp, off_path=op)
+    ev, o = b.event("opt:tom_call:2027-02"), b.order("opt:tom_call:2027-02:entry")
+    assert ev["status"] == "not_opened" and "still held" in ev["reason"]
+    assert o["status"] == "not_opened" and o["attempts"] == 1
+    tc.step(d + timedelta(minutes=1), book=b, fetch=_fake_fetch(_exit_body(d, opt_bid=0.0), d), report_path=rp,
+            off_path=op)
+    assert b.order("opt:tom_call:2027-02:entry")["attempts"] == 1    # stored once, not once a minute
+    assert b.execution("opt:tom_call:2027-02:entry") is None
+
+
 # -- report contract -------------------------------------------------------------------------------------------------
 
 def test_report_contract_keys_and_types(tmp_path):
@@ -332,6 +395,26 @@ def test_report_contract_keys_and_types(tmp_path):
     assert rep["comparison"]["events_closed"] == 1 and rep["comparison"]["option_net"] == 258.70
     assert "leverage, not selection" in rep["comparison"]["note"]
     assert len(rep["limitations"]) == 5 and "no order sent" in rep["limitations"][0]
+
+
+def test_the_site_reader_accepts_every_word_the_report_writes(tmp_path):
+    """Review 2026-12-18: the ledger's own words ("buy", "open", "closed") were written straight into the report and
+    the site's strict reader turned them into blanks. The report's file is read back through the site's reader here:
+    every order shows its side and status, and no simulated leg is called filled."""
+    from sgt.ops import book_status
+
+    b, _rp, op = _open(tmp_path)
+    rp = tmp_path / "options_book" / "book.json"
+    tc.step(EXIT, book=b, fetch=_fake_fetch(_exit_body(EXIT, opt_bid=0.0), EXIT), report_path=rp, off_path=op)
+    got = book_status.options_section(tmp_path)
+    assert got["present"] and [o["status"] for o in got["orders"]] and all(o["side"] for o in got["orders"])
+    assert {(o["side"], o["status"]) for o in got["orders"]} == {("BUY", "priced"), ("SELL", "not_closed")}
+    nxt = datetime(2027, 1, 7, 20, 56, tzinfo=UTC)
+    tc.step(nxt, book=b, fetch=_fake_fetch(_exit_body(nxt), nxt), report_path=rp, off_path=op)
+    got = book_status.options_section(tmp_path)
+    assert {(o["side"], o["status"]) for o in got["orders"]} == {("BUY", "priced"), ("SELL", "priced")}
+    assert [e["status"] for e in got["events"]] == ["closed"] and got["comparison"]["events_closed"] == 1
+    assert "filled" not in rp.read_text()
 
 
 def test_report_open_state_and_positions(tmp_path):
@@ -366,7 +449,7 @@ def test_hostile_chain_never_raises_recorded_as_reason(tmp_path):
 def test_step_catches_an_unexpected_error(tmp_path):
     b, rp, op = _setup(tmp_path)
 
-    def boom(_from, _to):
+    def boom(_from, _to, strike=None):
         raise ValueError("vendor went sideways")
     line = tc.step(ENTRY, book=b, fetch=boom, report_path=rp, off_path=op)
     assert "step error" in line

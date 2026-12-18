@@ -76,7 +76,9 @@ def spec_rows() -> list[list[str]]:
                 "regulatory fees not included; not verified at a trade)."],
         ["not closed", f"If the exit session passes with no usable bid, the position stays open and retries each "
                        f"following session; from {s.forced_exit_days_before_exp} days before expiration the width rule "
-                       "is dropped (bid>0 only); on the expiration day's last minute it is booked at max(bid,0)."],
+                       "is dropped (bid>0 only); on the expiration day's last minute, or any later session, it is booked at "
+                       "max(bid,0) (0 when the contract has no quote: the lower bound). A new entry is not "
+                       "opened while an earlier contract is still held."],
         ["comparison", "Each event reports, from the SAME two snapshots: the option (ask in, bid out, fees), the same "
                        "notional of SPY shares (no fee), and no trade (0). Return on premium is leverage, not "
                        "selection."],
@@ -231,7 +233,7 @@ def size_contracts(capital: float, underlying_ask: float) -> int:
 # step: the once-a-minute action. Idempotent; never raises on hostile chain bytes.
 # --------------------------------------------------------------------------------------------------------------------
 
-Fetch = Callable[[date, date], ch.Fetched]
+Fetch = Callable[..., ch.Fetched]      # fetch(from_date, to_date, strike=None)
 
 
 def _iso(t: datetime | None) -> str | None:
@@ -297,15 +299,19 @@ def _step_body(now: datetime, book: bk.Book, fetch: Fetch, off_path, cal: Any, e
     open_pos = book.open_position()
     entry_due = False
     entry_event = None
-    if role == "entry" and open_pos is None:
-        entry_event = event_key(exit_month_of_entry(day))
-        if book.execution(f"{entry_event}:entry") is None:
-            entry_due = True
+    if role == "entry":
+        key = event_key(exit_month_of_entry(day))
+        if open_pos is None:
+            entry_event = key
+            entry_due = book.execution(f"{key}:entry") is None
+        elif open_pos["event"] != key and book.event(key) is None:
+            _skip_entry(now, book, day, key, cal)        # an earlier position is still open: stored, never silent
 
     if not entry_due and open_pos is None:
         return f"{day}: nothing to do (no entry due, no open position)"
 
-    fetched = fetch(*_chain_dates(day, role, open_pos, cal))
+    held_strike = open_pos["strike"] if open_pos is not None else None
+    fetched = fetch(*_chain_dates(day, role, open_pos, cal), strike=held_strike)
     msgs: list[str] = []
     if entry_due and entry_event is not None:
         msgs.append(_try_entry(now, book, fetched, day, entry_event, cal))
@@ -313,6 +319,19 @@ def _step_body(now: datetime, book: bk.Book, fetch: Fetch, off_path, cal: Any, e
     if open_pos is not None:
         msgs.append(_manage(now, book, fetched, day, open_pos, close, cal))
     return f"{day}: " + "; ".join(m for m in msgs if m)
+
+
+def _skip_entry(now: datetime, book: bk.Book, day: date, event: str, cal: Any) -> None:
+    """An entry session that arrives while the previous event's contract is still held (its exit never found a usable
+    bid): the new event is stored as not opened with that reason (2026-12-18 review). One position at a time."""
+    ey, em = _parse_exit_month(event)
+    exit_session = exit_session_for_month(ey, em, cal)
+    reason = "the previous event's contract is still held"
+    book.record_order(f"{event}:entry", {"event": event, "side": "buy", "status": "not_opened", "reason": reason,
+                                         "decided_at": _iso(now), "updated_at": _iso(datetime.now(timezone.utc))})
+    book.upsert_event(event, {"entry_session": day.isoformat(),
+                              "exit_session": exit_session.isoformat() if exit_session else day.isoformat(),
+                              "status": "not_opened", "reason": reason})
 
 
 def _order_base(now: datetime, fetched: ch.Fetched, u: ch.Underlying | None) -> dict:
@@ -427,11 +446,17 @@ def _manage(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, pos: d
     else:
         why = "the held contract is not in the chain"
 
-    if day == expiration and last_minute:
+    # Expiration: the last snapshot minute of the expiration day, or any later session (2026-12-18 review: a position
+    # that passed its expiration with no usable quote would otherwise stay "held" for ever and block every later
+    # entry). Booked at max(bid, 0); with no quote for the contract that is 0, the lower bound of a long option,
+    # and the note says so. Intrinsic value is shown as information only when the underlying quote is there.
+    if day > expiration or (day == expiration and last_minute):
         bid = opt.bid if (opt is not None and opt.bid > 0) else 0.0
         u = chain.underlying if chain else None
         intrinsic = round(max((u.mid if u else 0.0) - pos["strike"], 0.0) * pos["qty"] * 100, 2) if u else None
-        return _book_exit(now, book, fetched, pos, max(bid, 0.0), opt, note="expired in the book", intrinsic=intrinsic)
+        note = "expired in the book" if opt is not None else \
+            "expired in the book with no quote for the contract: booked at 0, the lower bound"
+        return _book_exit(now, book, fetched, pos, max(bid, 0.0), opt, note=note, intrinsic=intrinsic)
 
     book.set_position_status(event, "not_closed")
     u = chain.underlying if chain else None

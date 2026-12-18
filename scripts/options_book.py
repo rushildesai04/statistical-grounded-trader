@@ -36,7 +36,7 @@ def _make_fetch(clock):
     store = FileSecrets(root) if root is not None else None
     http = ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,)) if store is not None else None
 
-    def fetch(from_date, to_date) -> ch.Fetched:
+    def fetch(from_date, to_date, strike=None) -> ch.Fetched:
         request_at = clock()
         if store is None:
             return ch.Fetched(None, "no broker link store on this machine (SGT_SECRET_STORE_DIR is not set)",
@@ -46,7 +46,7 @@ def _make_fetch(clock):
         token, why = schwab._token(store, None, now=request_at)
         if token is None:
             return ch.Fetched(None, f"Schwab link not usable: {why}", request_at, clock())
-        return ch.fetch_chain(http, token, tc.SPEC.underlying, from_date, to_date, clock=clock)
+        return ch.fetch_chain(http, token, tc.SPEC.underlying, from_date, to_date, clock=clock, strike=strike)
 
     def close() -> None:
         if http is not None:

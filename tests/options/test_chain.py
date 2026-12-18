@@ -126,7 +126,7 @@ def test_fetch_retries_once_then_reports(monkeypatch):
     f = ch.fetch_chain(Http(), "tok", "SPY", date(2027, 1, 13), date(2027, 1, 27),
                        clock=lambda: datetime(2027, 1, 6, 20, 55, tzinfo=timezone.utc), sleep=sleeps.append)
     assert calls["n"] == 2 and sleeps == [1.0]
-    assert f.chain is None and "HTTP 500" in f.reason
+    assert f.chain is None and "status 500" in f.reason and "http" not in f.reason.lower()
 
 
 def test_fetch_success_parses(monkeypatch):

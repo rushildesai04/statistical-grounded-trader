@@ -14,6 +14,10 @@ from sgt.options import book as bk
 from sgt.options import tom_call as tc
 
 # Included verbatim (owner brief #68): the book is simulated and a quote is never a fill.
+# The ledger keeps "open"/"closed" for a leg that acted; the site's order row says "priced" (2026-12-18 review: the
+# site reader accepts only these words, and a simulated leg is a quote taken as a price, never a fill).
+_ORDER_STATUS = {"open": "priced", "closed": "priced", "not_opened": "not_opened", "not_closed": "not_closed"}
+
 LIMITATIONS = [
     "simulated: priced at quotes, no order sent, no fill observed",
     "one contract at the displayed ask / bid is assumed available; displayed size units are not verified",
@@ -83,8 +87,9 @@ def build_report(book: bk.Book, now: datetime, cal: Any = None, *, extra_errors:
         "strategy": {"key": tc.SPEC.key, "name": tc.SPEC.name, "underlying": tc.SPEC.underlying, "spec": tc.spec_rows()},
         "capital": tc.SPEC.capital, "cash": cash, "value": value, "state": state, "next": nxt,
         "positions": pos_out,
-        "orders": [{"id": o["id"], "event": o["event"], "contract": o["contract"], "side": o["side"], "qty": o["qty"],
-                    "status": o["status"], "reason": o["reason"], "decided_at": o["decided_at"], "quote_at": o["quote_at"],
+        "orders": [{"id": o["id"], "event": o["event"], "contract": o["contract"],
+                    "side": str(o["side"] or "").upper(), "qty": o["qty"],
+                    "status": _ORDER_STATUS.get(o["status"]), "reason": o["reason"], "decided_at": o["decided_at"], "quote_at": o["quote_at"],
                     "price": o["price"], "fee": o["fee"], "underlying_bid": o["underlying_bid"],
                     "underlying_ask": o["underlying_ask"]} for o in orders],
         "events": [{"event": e["event"], "entry_session": e["entry_session"], "exit_session": e["exit_session"],
