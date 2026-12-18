@@ -85,6 +85,8 @@ did (-2.6% to -6.2%).
 design it is market exposure on chosen days. One window says nothing about whether the days were well chosen; the
 registered test (321 windows, 2000 to 2026: +0.258% a window after 2 bp, lower bound +0.011%, both halves positive;
 `prereg_anomalies_2026-10-31.md`) is the evidence, and the registration itself calls it "probably real, small".
+Its amendment F1 adds that it "is not a reason to trade by itself" and reads the forward record at 24 windows (late
+2028). Of the 321 test windows 139 lost; the worst lost 7.9%.
 
 **Megacap long stock picks.** Long only, +0.20% since 11-16 while SPY lost 4.67% and holding the 21 names lost about
 2.9% (weighted from the two ledgers' hold columns). That is not market exposure, and it is not yet
