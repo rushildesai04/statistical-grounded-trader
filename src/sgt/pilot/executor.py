@@ -183,7 +183,7 @@ class Pilot:
             own: dict[str, int] = {}
             for p in ledger.positions(self.db):
                 own[p.symbol] = own.get(p.symbol, 0) + p.qty
-            problems = [f"{s}: pilot {q:+d}, Schwab {broker.get(s, 0):+d}" for s, q in sorted(own.items())
+            problems = [f"{s}: pilot {q:+d}, {self.venue_name} {broker.get(s, 0):+d}" for s, q in sorted(own.items())
                         if (q > 0 and broker.get(s, 0) < q) or (q < 0 and broker.get(s, 0) > q)]
             if not problems:
                 return []

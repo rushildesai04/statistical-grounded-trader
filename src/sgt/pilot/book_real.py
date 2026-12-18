@@ -31,6 +31,11 @@ THROUGH = 0.002
 MIN_TRADE = 50.0                          # dollars: smaller differences are not worth an order
 DRIFT = 0.05                              # 60/40 rebalances when a weight is 5 points off
 WEIGHTS_6040 = {"SPY": 0.6, "IEF": 0.4}
+# 2026-12-18 (owner brief #68, the activation request's loss limit): dollars a strategy may lose on ACTUAL fills
+# (ledger.realized, closed results only) before it opens nothing new. Exits always continue. Proposed in
+# docs/findings/activation_request_2026-12-18.md: 10% of the turn-of-month sub-cap. 60/40 has no figure: it is not
+# part of that request.
+LOSS_STOP = {"tom": 200.0}
 
 Marks = Callable[[list[str]], dict[str, float]]
 
@@ -151,6 +156,18 @@ async def _strategy(pilot: Pilot, db: OpsStore, send, strategy: str, fn, marks: 
         return []
     buys = {s: q for s, q in diff.items() if q > 0}
     sells = {s: q for s, q in diff.items() if q < 0}
+    limit = LOSS_STOP.get(strategy)
+    if buys and limit is not None:
+        lost = -ledger.realized(db, strategy)
+        if lost >= limit:                                  # entries stop; the sells below still go out
+            from sgt.pilot import runtime                  # lazy: runtime pulls the text helper
+            name = {"6040": "60/40", "tom": "turn-of-month SPY"}[strategy]
+            runtime._once(db, f"pilot_loss_stop:{strategy}", send,
+                          f"[SGT] 🛑 {bold('REAL ' + name + ' stopped')}: it has lost ${lost:,.0f} on real fills, at "
+                          f"its ${limit:,.0f} limit. No new real entries for it. Exits continue.")
+            buys = {}
+            if not sells:
+                return [f"{strategy}: loss limit reached, no entry"]
     period = session.isoformat()
     auto = auto_approve and _is_paper_venue(pilot)         # structurally impossible for the Schwab pilot
     req = approvals.latest(db, f"pilot:{strategy}", period)

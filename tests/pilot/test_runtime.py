@@ -72,3 +72,22 @@ async def test_login_reminder_once_per_day(h, monkeypatch):
     await handle.login_check(T0)
     await handle.login_check(T0 + timedelta(hours=1))
     assert len(texts) == 1 and "within 20 h" in unicodedata.normalize("NFKC", texts[0])
+
+
+def test_the_real_pilot_runs_both_book_strategies_unless_a_list_selects(monkeypatch):
+    from sgt.pilot import runtime
+    monkeypatch.delenv(runtime.STRATEGIES_ENV, raising=False)
+    assert runtime.book_strategies() == ("6040", "tom")
+    monkeypatch.setenv(runtime.STRATEGIES_ENV, " ")
+    assert runtime.book_strategies() == ("6040", "tom")
+    monkeypatch.setenv(runtime.STRATEGIES_ENV, "tom")
+    assert runtime.book_strategies() == ("tom",)
+    monkeypatch.setenv(runtime.STRATEGIES_ENV, "tom, 6040,tom")
+    assert runtime.book_strategies() == ("tom", "6040")
+
+
+def test_an_unknown_strategy_name_selects_nothing(monkeypatch):
+    from sgt.pilot import runtime
+    for bad in ("tomm", "tom,fade", ",", "TOM"):
+        monkeypatch.setenv(runtime.STRATEGIES_ENV, bad)
+        assert runtime.book_strategies() == (), bad

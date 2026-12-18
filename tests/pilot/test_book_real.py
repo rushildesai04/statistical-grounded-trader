@@ -178,3 +178,58 @@ def test_approved_quantities_bound_what_is_sent():
     with pytest.raises(ValueError):
         book_real._shares(4_000, {"SPY": 1.0}, {})
     assert date(2026, 11, 27).isoformat() == "2026-11-27"
+
+
+async def test_the_loss_limit_stops_real_entries_once_and_lets_exits_go(env):
+    """2026-12-18 (owner brief #68): a real strategy that has lost its limit on actual fills opens nothing new; the
+    owner is told once; a position it still holds is still sold."""
+    ledger.init(env.db)
+    env.db.set_flag("pilot_6040_month", "2026-11")
+    with env.db.tx() as c:                                                   # 60/40 held and in line: only TOM acts
+        c.execute("INSERT INTO pilot_positions VALUES ('6040','SPY',3,600,?), ('6040','IEF',16,95,?)",
+                  (iso(ASK), iso(ASK)))
+        for cid, side, px in (("pilot:tom:20261001:SPY0", "BUY", 700.0), ("pilot:tom:20261006:SPY0", "SELL", 630.0)):
+            c.execute("INSERT INTO pilot_orders(client_order_id, strategy, symbol, side, qty, limit_price, order_type, "
+                      "opening, status, filled_qty, avg_price, created_at, updated_at) VALUES (?, 'tom', 'SPY', ?, 3, "
+                      "?, 'limit', ?, 'filled', 3, ?, ?, ?)", (cid, side, px, int(side == "BUY"), px, iso(ASK), iso(ASK)))
+    env.b.positions = {"SPY": 3, "IEF": 16}
+    assert ledger.realized(env.db, "tom") == -210.0
+    _schedule_tom(env.db)
+    assert await env.run(ASK) == ["tom: loss limit reached, no entry"]
+    assert await env.run(EXEC) == ["tom: loss limit reached, no entry"]
+    stops = [t for t in env.texts if "stopped" in unicodedata.normalize("NFKC", t)]
+    assert len(stops) == 1 and "$210" in stops[0] and "$200" in stops[0] and "Exits continue" in stops[0]
+    assert env.b.sent == [] and approvals.latest(env.db, "pilot:tom", "2026-11-09") is None
+    # a position it still holds is closed all the same
+    with env.db.tx() as c:
+        c.execute("INSERT INTO pilot_positions VALUES ('tom','SPY',2,600,?)", (iso(ASK),))
+        c.execute("UPDATE book_orders SET target=0.0 WHERE strategy='tom'")
+    env.b.positions = {"SPY": 5, "IEF": 16}
+    await env.run(EXEC)
+    assert [(i.symbol, i.qty, i.side.value) for i in env.b.sent] == [("SPY", 2, "sell")]
+
+
+async def test_a_loss_below_the_limit_changes_nothing(env):
+    ledger.init(env.db)
+    env.db.set_flag("pilot_6040_month", "2026-11")
+    with env.db.tx() as c:
+        c.execute("INSERT INTO pilot_positions VALUES ('6040','SPY',3,600,?), ('6040','IEF',16,95,?)",
+                  (iso(ASK), iso(ASK)))
+        for cid, side, px in (("pilot:tom:20261001:SPY0", "BUY", 700.0), ("pilot:tom:20261006:SPY0", "SELL", 634.0)):
+            c.execute("INSERT INTO pilot_orders(client_order_id, strategy, symbol, side, qty, limit_price, order_type, "
+                      "opening, status, filled_qty, avg_price, created_at, updated_at) VALUES (?, 'tom', 'SPY', ?, 3, "
+                      "?, 'limit', ?, 'filled', 3, ?, ?, ?)", (cid, side, px, int(side == "BUY"), px, iso(ASK), iso(ASK)))
+    env.b.positions = {"SPY": 3, "IEF": 16}
+    assert ledger.realized(env.db, "tom") == -198.0
+    _schedule_tom(env.db)
+    assert await env.run(ASK) == ["tom: asked"]
+
+
+async def test_only_the_selected_strategies_run_on_the_real_path(env):
+    _schedule_tom(env.db)
+    env.now = ASK
+    out = await book_real.run(env.pilot, env.db, env.texts.append, lambda syms: dict(MARKS), now=ASK,
+                              strategies=("tom",))
+    assert out == ["tom: asked"] and approvals.latest(env.db, "pilot:6040", "2026-11-09") is None
+    assert await book_real.run(env.pilot, env.db, env.texts.append, lambda syms: dict(MARKS), now=ASK,
+                               strategies=()) == []

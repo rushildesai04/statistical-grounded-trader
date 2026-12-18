@@ -1338,7 +1338,8 @@ def cmd_pilot(db: OpsStore) -> int:
             if pilot is None:
                 return ["schwab not connected"]
             await handle.login_check()
-            return await book_real.run(pilot, db, sms.send, pilot_runtime.iex_marks)
+            return await book_real.run(pilot, db, sms.send, pilot_runtime.iex_marks,
+                                       strategies=pilot_runtime.book_strategies())
         finally:
             await handle.close()
             sms.close()

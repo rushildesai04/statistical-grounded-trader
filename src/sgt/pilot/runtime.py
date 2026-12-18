@@ -17,12 +17,29 @@ from sgt.pilot.executor import Pilot
 log = logging.getLogger(__name__)
 
 ENV = "SGT_PILOT_SCHWAB"
+STRATEGIES_ENV = "SGT_PILOT_STRATEGIES"
+BOOK_STRATEGIES = ("6040", "tom")
 RETRY = timedelta(minutes=10)
 LOGIN_WARN = timedelta(hours=36)
 
 
 def enabled() -> bool:
     return os.environ.get(ENV) == "1"
+
+
+def book_strategies() -> tuple[str, ...]:
+    """Which book strategies the real pilot runs (2026-12-18, owner brief #68: the first activation is turn-of-month
+    alone). ``SGT_PILOT_STRATEGIES`` unset or empty = both, as since 2026-11-05; a comma list selects. A name that is
+    not a known strategy selects NOTHING (fail closed: a typo must not fall back to running everything). A strategy
+    taken out of the list while it holds shares is no longer managed here: flatten it first."""
+    raw = (os.environ.get(STRATEGIES_ENV) or "").strip()
+    if not raw:
+        return BOOK_STRATEGIES
+    names = tuple(dict.fromkeys(s.strip() for s in raw.split(",") if s.strip()))
+    if not names or any(n not in BOOK_STRATEGIES for n in names):
+        log.error("%s names an unknown strategy; the real pilot runs none", STRATEGIES_ENV)
+        return ()
+    return names
 
 
 def _once(db: OpsStore, key: str, send, text: str) -> None:
