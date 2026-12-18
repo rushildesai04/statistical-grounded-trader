@@ -406,7 +406,8 @@ function renderHeadline() {
 
 function renderHeadlineExtra(keys) {       // cumulative since each headline book's start, and the books never added
   const ex = DATA.headline_extra || {}, cum = ex.cumulative || {};
-  const parts = keys.filter(k => num(cum[k])).map(k => bookName(k) + " " + usd(cum[k], true));
+  const order = (DATA.books || []).map(b => b.key).filter(k => num(cum[k]));
+  const parts = order.concat(Object.keys(cum).filter(k => num(cum[k]) && !order.includes(k))).map(k => bookName(k) + " " + usd(cum[k], true));
   $("hl-cumulative").textContent = parts.length ? "Cumulative since each book's first session: " + parts.join(" · ") + ". Each is one book's own simulated dollars; they are shown together, not pooled." : "";
   const na = (ex.not_added || []).filter(b => num(b.day) || num(b.total));
   $("hl-notadded-wrap").hidden = !na.length;
@@ -556,6 +557,8 @@ function renderOptions(box) {
     moneyTable(box, [["Order", "id", null, 0], ["Event", "event", null, 0], ["Contract", "contract", null, 0], ["Side", "side", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Price", "price", x => px(x), 1], ["Fee", "fee", x => usd(x), 1], ["Decided", "decided_at", x => x ? stamp(x) + " ET" : "–", 0], ["Quote", "quote_at", x => x ? stamp(x) + " ET" : "–", 0], ["Reason", "reason", null, 0]], o.orders); }
   if ((o.events || []).length) { box.append(el("h3", null, "Events: the option vs. the underlying"));
     moneyTable(box, [["Event", "event", null, 0], ["Entry", "entry_session", null, 0], ["Exit", "exit_session", null, 0], ["Contract", "contract", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Premium", "premium_paid", x => usd(x), 1], ["Fees", "fees", x => usd(x), 1], ["Option P&L", "option_pnl", x => usd(x, true), 1], ["Stock P&L", "stock_pnl", x => usd(x, true), 1]], o.events); }
+  if ((o.marks || []).length) { box.append(el("h3", null, "Daily marks (per contract, at the bid)"));
+    moneyTable(box, [["Session", "session", null, 0], ["Day", "day", null, 0], ["Bid", "value", x => px(x), 1], ["Quote time", "quote_at", x => x ? stamp(x) + " ET" : "–", 0], ["Stale", "stale", x => x ? "carried (no usable quote)" : "fresh", 0]], o.marks); }
   if (o.comparison) box.append(el("p", "note", "Option vs. stock, " + (num(o.comparison.events_closed) ? o.comparison.events_closed : "0") + " closed: option " + usd(o.comparison.option_net, true) + ", stock " + usd(o.comparison.stock_net, true) + (o.comparison.note ? " — " + o.comparison.note : "")));
   limitationsErrors(box, o);
 }
