@@ -1701,6 +1701,46 @@ Running from 16:13 ET: v167 = `7746381`.
   switched. D1 and D2 of the forward split stay on their defaults.
 - **Counts.** Registered short review 25 of 25 for the early look (read), 25 of 50 for the review.
 
+### 2026-12-17 (Thu): three shorts, three losses at the timer, in all three records; four alerts not entered, each cause read from its own source
+
+Audit: `findings/day_audit_2026-12-17.md`. Early exposure recorded: `findings/fade_challengers_early_exposure_2026-12-17.md`.
+
+- **Results (never mixed).** OCC, MLGO, BNKK, each closed by the 60-minute timer. LIVE estimate gross -6.51%,
+  -6.48%, -5.60%. SETTLED net -7.65%, -5.43%, -5.59%. EXECUTION MODEL net -7.83%, -6.46%, -6.90%, all labelled
+  MODELED (flags: `thin` on OCC and MLGO, `borrow_conflict` on MLGO and BNKK; the label establishes no borrow,
+  depth or fill). No record turns a loss into a gain.
+- **Why the records differ.** The settled replay sells at the entry bar's open; on MLGO and BNKK the bid a second
+  after the decision was already 1.2% to 1.4% lower, which is 2.0 to 2.3 points gross between settled and modeled.
+  The live exit marks were prints 11, 36 and 79 seconds old. The registered review reads the modeled record.
+- **Classification.** Strategy losses at the timer: rule followed, stop never reached (BNKK's minute high came
+  within 1.3% of it), no eligibility, arithmetic, stop-detection or entry-print defect. No shared cause assumed,
+  no rule drawn from one day.
+- **A cited test must fit the trade's timestamps.** The 11-20 channel-news test is written against the alert that
+  is shorted and the START of the entry bar: MLGO (NEWS alert 23 s after its alert, 36 s before the bar) is in its
+  `pre` cell, which made +3.27% held-out (n 36) in a test that failed as a gate; OCC (NEWS alert 80 minutes before
+  its alert, before the open) is not covered by it. OCC and BNKK are instead in the warm group of the 11-17
+  pre-market test (any channel alert before 09:30; failed, p 0.24). What is left is one narrow gap, the TYPE of the
+  pre-market alert (a headline NEWS alert) inside the warm group: recorded, not evaluated, no gate.
+- **What was known at a decision comes from records made then.** OCC's per-alert source record (9 s before the
+  entry) shows the news feed serving 0 items and the filing lookup 0 filings; lookups repeated at 12:57 and 12:59
+  are later checks and are labelled so. The channel's own headline shows the company's results were public at
+  08:30: a blank feed is a fact about the feed.
+- **Exits: three kinds of evidence.** Observed movement in a minute bar is not a rule and not a price at size.
+  The only signals running were the stop and the timer. Quotes were read only at the entry and exit decisions
+  (MLGO's cover of 552 shares met 400 at the best offer). No exit or hold-length claim is made.
+- **Early exposure, recorded.** The audit first computed fixed-time closes for OCC and MLGO; the 30-minute ones
+  approximate the H30 challenger and were favorable to it. The figures were removed, the exposure is on record in
+  its own note, and that note goes with the 300 reading. Criteria and endpoint unchanged; day audits no longer
+  print fixed-time closes or bars after the exit.
+- **Not entered.** MYWN: a ticker the channel corrected to MWYN 2 min 39 s later (its edit; the research drops
+  edited alerts). EUDA and WIMI: exchange volatility pauses over the entry window (halt feed). VBIO: the feed gap
+  (220 official trades in the 9 seconds before its pause, none on the one-exchange feed). A gap in trades shows
+  missing observations; the cause is stated only from its own source.
+- **Shipped.** Amendment `scoreboard-rec-checks-v1` deployed and verified by hash (release v168, 8 of 8 files);
+  the forward record's `decisions` key and the scoreboard's `checks` section ran in production the same night
+  with nothing computed (242 of 300).
+- **Counts.** Registered short review 28 of 50, collecting. Forward record 242 of 300.
+
 ## 6. How the system gets smarter
 - Every idea becomes a pre-registered rule, tested once on train with a champion guard; held-out is secondary.
 - Ideas that pass dev, and ideas that can only be tested forward, run as **shadow challengers** on every live alert
