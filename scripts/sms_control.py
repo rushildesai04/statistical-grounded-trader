@@ -774,7 +774,7 @@ def cmd_megacap_long(db: OpsStore, now: datetime | None = None) -> int:
         if f is None or (fill is not None and f != fill):
             print(f"megacap_long: no live decision for today in {folder} (book trades only when both sets are live)"
                   + (f": {bad}" if bad else ""))
-            flat_without_decision(db, LONG_BOOK, "megacap long calls", now_et)   # no fresh call: nothing is held on
+            flat_without_decision(db, LONG_BOOK, "megacap long stock picks", now_et)   # no fresh call: nothing is held on
             return 1 if bad else 0
         fill = f
         positions.update({s: (1 if int(v["position"]) > 0 else 0) for s, v in dec["positions"].items()})
@@ -788,7 +788,7 @@ def cmd_megacap_long(db: OpsStore, now: datetime | None = None) -> int:
 
     lo = longonly.ledger(Path("reports"))
     stopped = bool(lo.get("stop"))
-    label = f"megacap long calls {fill:%m-%d}"
+    label = f"megacap long stock picks {fill:%m-%d}"
     if stopped:
         targets = {s: 0.0 for s in positions}
         label += f" STOPPED (ledger {lo['total']:+.1%}, below the {longonly.STOP:.0%} stop rule): flat"
@@ -969,7 +969,7 @@ def cmd_megacap_ext(db: OpsStore, now: datetime | None = None) -> int:
 # they are retried inside the live slot, and what is left failing at the end is escalated, never marked done.
 BOOK_STEPS = (("megacap", "megacap", lambda db, now: cmd_megacap(db, now=now)),
               ("megacap_ext", "megacap 15", lambda db, now: cmd_megacap_ext(db, now=now)),
-              (LONG_BOOK, "megacap long calls", lambda db, now: cmd_megacap_long(db, now=now)))
+              (LONG_BOOK, "megacap long stock picks", lambda db, now: cmd_megacap_long(db, now=now)))
 RETRY_EVERY = 15.0                       # seconds between passes over the steps that raised
 RETRY_MARGIN = timedelta(seconds=25)     # the last retry starts at least this long before the close
 MAX_PASSES = 45                          # more than the ten-minute slot holds at RETRY_EVERY: the loop always ends
@@ -1338,7 +1338,8 @@ def cmd_pilot(db: OpsStore) -> int:
             if pilot is None:
                 return ["schwab not connected"]
             await handle.login_check()
-            return await book_real.run(pilot, db, sms.send, pilot_runtime.iex_marks)
+            return await book_real.run(pilot, db, sms.send, pilot_runtime.iex_marks,
+                                       strategies=pilot_runtime.book_strategies())
         finally:
             await handle.close()
             sms.close()

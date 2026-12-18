@@ -175,3 +175,23 @@ def test_calendar_knows_the_pilot_half_days():
         b = cal.bounds(d)
         assert b.early_close and b.rth_close == datetime(d.year, d.month, d.day, 18, 0, tzinfo=timezone.utc)
     assert not cal.bounds(date(2026, 11, 30)).early_close
+
+
+def test_realized_counts_closed_results_only(db):
+    """2026-12-18: the figure the real loss limit reads. An open position adds nothing; a closed round trip adds its
+    dollars; another strategy's fills are not counted."""
+    assert ledger.realized(db, "tom") == 0.0
+    _res(db, "t1", strategy="tom", qty=2, px=500.0)
+    ledger.working(db, "t1", "b1")
+    ledger.fill(db, "t1", 2, 500.0)
+    assert ledger.realized(db, "tom") == 0.0                   # held at cost: nothing realized yet
+    ledger.reserve(db, client_order_id="t2", strategy="tom", symbol="SPY", side="SELL", qty=1, limit_price=480.0,
+                   marks=MARKS)
+    ledger.working(db, "t2", "b2")
+    ledger.fill(db, "t2", 1, 480.0)
+    assert ledger.realized(db, "tom") == -20.0                 # one share closed 20 lower; the other still at cost
+    ledger.reserve(db, client_order_id="t3", strategy="tom", symbol="SPY", side="SELL", qty=1, limit_price=510.0,
+                   marks=MARKS)
+    ledger.working(db, "t3", "b3")
+    ledger.fill(db, "t3", 1, 510.0)
+    assert ledger.realized(db, "tom") == -10.0 and ledger.realized(db, "6040") == 0.0

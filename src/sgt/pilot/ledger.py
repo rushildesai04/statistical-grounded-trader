@@ -217,6 +217,19 @@ def positions(db: OpsStore, strategy: str | None = None) -> list[Position]:
     return [Position(r["strategy"], r["symbol"], r["qty"], r["cost"]) for r in rows]
 
 
+def realized(db: OpsStore, strategy: str) -> float:
+    """Dollars one strategy has made or lost on ACTUAL fills, before fees: cash from its sells less cash paid for its
+    buys, with the shares it still holds counted at their cost, so an open position adds nothing and only closed
+    results move the figure (2026-12-18, owner brief #68: the loss limit of a real strategy reads this). A read
+    block: it takes no write lock on the store the trading loop writes."""
+    with db.read() as c:
+        rows = c.execute("SELECT side, filled_qty, avg_price FROM pilot_orders WHERE strategy=? AND filled_qty>0 "
+                         "AND avg_price IS NOT NULL", (strategy,)).fetchall()
+        held = c.execute("SELECT qty, cost FROM pilot_positions WHERE strategy=? AND qty!=0", (strategy,)).fetchall()
+    cash = sum(-SIDES[r["side"]][0] * r["filled_qty"] * r["avg_price"] for r in rows if r["side"] in SIDES)
+    return float(cash + sum(p["qty"] * p["cost"] for p in held))
+
+
 def open_orders(db: OpsStore) -> list[sqlite3.Row]:
     with db.tx() as c:
         return c.execute("SELECT * FROM pilot_orders WHERE status IN ('reserved','working') ORDER BY created_at"

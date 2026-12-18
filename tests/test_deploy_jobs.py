@@ -12,7 +12,10 @@ import ops_notify  # noqa: E402
 
 # Jobs that never page by design (entrypoint.sh comments): the per-minute SMS poll (poll.log), and the options data
 # recorder's three steps, whose failures are listed by the nightly report from reports/options_recorder/run.log.
-SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial"}
+SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial",
+          # 2026-12-18: the simulated options book and the broker-paper rehearsal hold no real money: logged, listed
+          # by the nightly report, never texted
+          "optionsbook", "optionsbookreport", "pilotpaperstate"}
 
 
 def cron_jobs() -> set[str]:
@@ -179,6 +182,89 @@ def test_the_options_recorder_is_scheduled_around_the_1550_job_and_never_texts(t
     from sgt.ops import digest
     fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
     assert len(fails) == 1 and fails[0].startswith("options recorder ")     # the nightly report names it
+
+
+def test_the_options_book_and_the_paper_rehearsal_are_scheduled_before_the_close_and_never_text(tmp_path):
+    """Owner brief 2026-12-18. The options book steps once a minute in the last five minutes of a session (and of a
+    half day); both it and the rehearsal write their file for the Books page after the close. A failed step is logged
+    and named by the nightly report; nothing is texted."""
+    import os
+    import subprocess
+
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    for line in ("55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
+                 "55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook",
+                 "12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport",
+                 "8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate"):
+        assert line in cron, line
+    assert "pilotpapercheck" not in cron_jobs()              # the lifecycle check sends paper orders: by hand only
+    # the pass that HOLDS a position is not scheduled on the paper account the 60/40 paper record shares (2026-12-18)
+    assert "pilotpaper" not in cron_jobs()
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *"options_book.py step"*) exit 4 ;; esac\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    for job in ("optionsbook", "optionsbookreport", "pilotpaper", "pilotpaperstate", "pilotpapercheck"):
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", job], env=env, capture_output=True,
+                           text=True, timeout=30)
+        assert r.returncode == 0, r.stderr                                  # a failed step never fails or pages
+    assert calls.read_text().splitlines() == ["/app/scripts/options_book.py step", "/app/scripts/options_book.py report",
+                                              "/app/scripts/pilot_paper.py run", "/app/scripts/pilot_paper.py state",
+                                              "/app/scripts/pilot_paper.py check"]                # no ops_notify call
+    book_log = (home / "reports/options_book/run.log").read_text()
+    assert book_log.count("=== ") == 2 and book_log.count("!!! exit 4") == 1
+    assert (home / "reports/pilot_paper/run.log").read_text().count("=== ") == 3
+    from datetime import datetime
+
+    from sgt.ops import digest
+    fails = digest.job_failures(datetime.now(), digest.every_log(home / "reports", named={}))
+    assert len(fails) == 1 and fails[0].startswith("options book ")         # the nightly report names it
+
+
+def test_the_options_step_does_not_start_the_interpreter_on_a_session_it_cannot_act(tmp_path):
+    """2026-12-18: ten interpreter starts a day in the last minutes before the close, on a throttled processor, for a
+    book that acts about twice a month. The book leaves a note naming its next acting session; the job skips the step
+    only when that is a date after today. Anything else (no note, "daily", today, a past date, garbage) runs it."""
+    import os
+    import subprocess
+    from datetime import date, timedelta
+
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    (home / "reports/options_book").mkdir(parents=True), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    calls.write_text("")
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\nexit 0\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+    note = home / "reports/options_book/step_on"
+    today = date.today()
+    cases = [(None, 1), ("daily\n", 1), (today.isoformat() + "\n", 1), ((today - timedelta(days=40)).isoformat(), 1),
+             ("not a date\n", 1), ("", 1), ((today + timedelta(days=2)).isoformat() + "\n", 0),
+             ((today + timedelta(days=400)).isoformat(), 0)]
+    for text, want in cases:
+        note.unlink(missing_ok=True)
+        if text is not None:
+            note.write_text(text)
+        calls.write_text("")
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", "optionsbook"], env=env,
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        assert len(calls.read_text().splitlines()) == want, (text, calls.read_text())
+
+
+def test_the_new_job_commands_are_ones_their_scripts_accept():
+    """2026-12-03 rule (a job's command must be one its script accepts), for the two scripts of 2026-12-18."""
+    import importlib.util
+
+    for script, steps in (("options_book.py", ("step", "report")), ("pilot_paper.py", ("run", "state", "check"))):
+        text = (ROOT / "scripts" / script).read_text()
+        for step in steps:
+            assert f'"{step}"' in text, f"{script} does not name the command {step!r}"
+        assert importlib.util.spec_from_file_location("x", ROOT / "scripts" / script) is not None
 
 
 # --- 2026-12-03: a job's command must be one its script accepts ---------------------------------------------------------

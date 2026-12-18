@@ -166,6 +166,50 @@ def test_the_page_shows_what_this_server_holds_of_each_broker_and_a_link_that_ne
         assert must in t, must
 
 
+def test_the_rendered_page_carries_the_six_overview_sections_in_order_and_the_file_sections(tmp_path):
+    """Owner brief 2026-12-18 (W2): the page is the overview of the whole system. The six sections appear in the
+    fixed order, the options and broker-paper files are read when present, and the rename leaves no "long calls"."""
+    import json as _json
+    from datetime import datetime, timezone
+
+    from sgt.ops import book_status, positions
+    from sgt.ops.store import OpsStore
+
+    # the production layout: the ops database is reports/ops/ops.db and the page derives its root (the reports
+    # folder) from it; no root is handed in, so a reader that looks anywhere else finds nothing and this test fails
+    db = OpsStore(tmp_path / "reports" / "ops" / "ops.db")
+    now = datetime(2026, 11, 20, 3, 0, tzinfo=timezone.utc)
+    (tmp_path / "reports" / "options_book").mkdir(parents=True)
+    (tmp_path / "reports" / "options_book" / "book.json").write_text(_json.dumps({
+        "rule": "buy one call at entry", "strategy": {"key": "k", "name": "Turn-of-month call", "underlying": "SPY",
+                                                      "spec": [["entry", "T-2"]]},
+        "state": "flat", "positions": [], "orders": [], "events": [], "marks": [], "limitations": [], "errors": []}))
+    (tmp_path / "reports" / "pilot_paper").mkdir(parents=True)
+    (tmp_path / "reports" / "pilot_paper" / "state.json").write_text(_json.dumps({
+        "venue": "alpaca-paper", "strategy": "fade", "cap": 4000.0, "positions": [], "orders": [],
+        "reconcile": None, "check": None, "kill": False, "limitations": [], "errors": []}))
+    data = positions.build(db, now, setup=[])
+    assert data["options"]["present"] and data["pilot_paper"]["present"]
+    html = books_page.render(data)
+    titles = [g["title"] for g in book_status.GROUPS]
+    idx = [html.find(t) for t in titles]
+    assert all(i >= 0 for i in idx) and idx == sorted(idx)          # all present and in the fixed order
+    assert book_status.OPTIONS_LABEL in html and book_status.PILOT_PAPER_LABEL in html
+    assert "Turn-of-month call" in html and "alpaca-paper" in html
+    assert "long calls" not in html and html.startswith("<!doctype html>")
+
+
+def test_the_books_template_renders_the_overview_groups_and_the_file_sections_as_text():
+    t = (Path(books_page.__file__).parent / "templates" / "books.html").read_text()
+    for must in ("renderBooks()", "renderLiveBroker", "renderPilotPaper", "renderOptions", "DATA.groups",
+                 "DATA.live_broker", "DATA.pilot_paper", "DATA.options", "DATA.headline_extra", "splitLine",
+                 "renderHeadlineExtra", 'id="hl-notadded"', "Not added to the headline"):
+        assert must in t, must
+    # the new sections write text only, never raw HTML (the whole page already forbids these sinks)
+    for sink in ("innerHTML", "insertAdjacentHTML", "document.write", "outerHTML"):
+        assert sink not in t, sink
+
+
 def test_no_table_on_the_books_page_is_forced_wider_than_its_card_and_narrow_navigation_wraps():
     """Seen on the deployed pages in a real browser, 2026-12-05 19:05 ET: a minimum width on two columns cut the
     capital table's last columns off at 1440 px; a long status was cut at 390 px; five navigation items on one row

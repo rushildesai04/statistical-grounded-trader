@@ -1,0 +1,203 @@
+{
+ "status": "SUCCESS",
+ "isDelayed": false,
+ "underlying": {
+  "bid": 719.95,
+  "ask": 720.05,
+  "bidSize": 10,
+  "askSize": 12,
+  "last": 720.0,
+  "mark": 720.0,
+  "delayed": false,
+  "quoteTime": 1799268901000,
+  "tradeTime": 1799268901000
+ },
+ "callExpDateMap": {
+  "2027-01-08:2": {
+   "700.0": [
+    {
+     "symbol": "SPY   270108C00700000",
+     "bid": 12.0,
+     "ask": 12.4,
+     "bidSize": 25,
+     "askSize": 30,
+     "last": 12.2,
+     "mark": 12.2,
+     "totalVolume": 120,
+     "openInterest": 800,
+     "delta": 0.52,
+     "volatility": 18.5,
+     "daysToExpiration": 2,
+     "multiplier": 100.0,
+     "nonStandard": false,
+     "expirationType": "S",
+     "exerciseType": "A",
+     "settlementType": "P",
+     "inTheMoney": false,
+     "mini": false,
+     "optionRoot": "SPY",
+     "optionDeliverablesList": [
+      {
+       "symbol": "SPY",
+       "assetType": "EQUITY",
+       "deliverableUnits": 100.0
+      }
+     ],
+     "quoteTimeInLong": 1799268901000,
+     "tradeTimeInLong": 1799268901000,
+     "expirationDate": "2027-01-08T00:00:00.000+00:00",
+     "lastTradingDay": 1799268901000,
+     "exchangeName": "OPR"
+    }
+   ]
+  },
+  "2027-01-15:9": {
+   "700.0": [
+    {
+     "symbol": "SPY   270115C00700000",
+     "bid": 15.0,
+     "ask": 15.4,
+     "bidSize": 25,
+     "askSize": 30,
+     "last": 15.2,
+     "mark": 15.2,
+     "totalVolume": 120,
+     "openInterest": 800,
+     "delta": 0.52,
+     "volatility": 18.5,
+     "daysToExpiration": 9,
+     "multiplier": 100.0,
+     "nonStandard": false,
+     "expirationType": "S",
+     "exerciseType": "A",
+     "settlementType": "P",
+     "inTheMoney": false,
+     "mini": false,
+     "optionRoot": "SPY",
+     "optionDeliverablesList": [
+      {
+       "symbol": "SPY",
+       "assetType": "EQUITY",
+       "deliverableUnits": 100.0
+      }
+     ],
+     "quoteTimeInLong": 1799268901000,
+     "tradeTimeInLong": 1799268901000,
+     "expirationDate": "2027-01-15T00:00:00.000+00:00",
+     "lastTradingDay": 1799268901000,
+     "exchangeName": "OPR"
+    }
+   ],
+   "705.0": [
+    {
+     "symbol": "SPY   270115C00705000",
+     "bid": 12.0,
+     "ask": 12.4,
+     "bidSize": 25,
+     "askSize": 30,
+     "last": 12.2,
+     "mark": 12.2,
+     "totalVolume": 120,
+     "openInterest": 800,
+     "delta": 0.52,
+     "volatility": 18.5,
+     "daysToExpiration": 9,
+     "multiplier": 100.0,
+     "nonStandard": false,
+     "expirationType": "S",
+     "exerciseType": "A",
+     "settlementType": "P",
+     "inTheMoney": false,
+     "mini": false,
+     "optionRoot": "SPY",
+     "optionDeliverablesList": [
+      {
+       "symbol": "SPY",
+       "assetType": "EQUITY",
+       "deliverableUnits": 100.0
+      }
+     ],
+     "quoteTimeInLong": 1799268901000,
+     "tradeTimeInLong": 1799268901000,
+     "expirationDate": "2027-01-15T00:00:00.000+00:00",
+     "lastTradingDay": 1799268901000,
+     "exchangeName": "OPR"
+    }
+   ],
+   "710.0": [
+    {
+     "symbol": "SPY   270115C00710000",
+     "bid": 9.0,
+     "ask": 9.4,
+     "bidSize": 25,
+     "askSize": 30,
+     "last": 9.2,
+     "mark": 9.2,
+     "totalVolume": 120,
+     "openInterest": 800,
+     "delta": 0.52,
+     "volatility": 18.5,
+     "daysToExpiration": 9,
+     "multiplier": 100.0,
+     "nonStandard": false,
+     "expirationType": "S",
+     "exerciseType": "A",
+     "settlementType": "P",
+     "inTheMoney": false,
+     "mini": false,
+     "optionRoot": "SPY",
+     "optionDeliverablesList": [
+      {
+       "symbol": "SPY",
+       "assetType": "EQUITY",
+       "deliverableUnits": 100.0
+      }
+     ],
+     "quoteTimeInLong": 1799268901000,
+     "tradeTimeInLong": 1799268901000,
+     "expirationDate": "2027-01-15T00:00:00.000+00:00",
+     "lastTradingDay": 1799268901000,
+     "exchangeName": "OPR"
+    }
+   ]
+  },
+  "2027-01-22:16": {
+   "705.0": [
+    {
+     "symbol": "SPY   270122C00705000",
+     "bid": 12.0,
+     "ask": 12.4,
+     "bidSize": 25,
+     "askSize": 30,
+     "last": 12.2,
+     "mark": 12.2,
+     "totalVolume": 120,
+     "openInterest": 800,
+     "delta": 0.52,
+     "volatility": 18.5,
+     "daysToExpiration": 16,
+     "multiplier": 100.0,
+     "nonStandard": false,
+     "expirationType": "S",
+     "exerciseType": "A",
+     "settlementType": "P",
+     "inTheMoney": false,
+     "mini": false,
+     "optionRoot": "SPY",
+     "optionDeliverablesList": [
+      {
+       "symbol": "SPY",
+       "assetType": "EQUITY",
+       "deliverableUnits": 100.0
+      }
+     ],
+     "quoteTimeInLong": 1799268901000,
+     "tradeTimeInLong": 1799268901000,
+     "expirationDate": "2027-01-22T00:00:00.000+00:00",
+     "lastTradingDay": 1799268901000,
+     "exchangeName": "OPR"
+    }
+   ]
+  }
+ }
+}

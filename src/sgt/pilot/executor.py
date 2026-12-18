@@ -56,8 +56,11 @@ def _adapter_lookup(cid: str) -> tuple[str, str | None, dict[str, Any]] | None:
 
 class Pilot:
     def __init__(self, db: OpsStore, broker: Broker, *, clock: Callable[[], datetime] = utcnow,
-                 adapter_lookup: Callable[[str], Any] = _adapter_lookup) -> None:
+                 adapter_lookup: Callable[[str], Any] = _adapter_lookup, venue_name: str = "Schwab") -> None:
+        # 2026-12-18, owner brief #68: venue_name names the broker in owner-facing lines (default "Schwab" keeps the
+        # real-money texts byte-for-byte); the paper rehearsal passes "alpaca paper".
         self.db, self.broker, self.clock, self._lookup = db, broker, clock, adapter_lookup
+        self.venue_name = venue_name
         ledger.init(db)
 
     # ------------------------------------------------------------------ orders
@@ -161,7 +164,7 @@ class Pilot:
             elif prior is None:
                 return None                                    # another process is sending it right now
             else:
-                return f"{row['symbol']} order {cid}: outcome unknown at Schwab; its budget stays held"
+                return f"{row['symbol']} order {cid}: outcome unknown at {self.venue_name}; its budget stays held"
         snap = (snaps or {}).get(bid)
         ack, cum, avg = snap if snap is not None else await self.broker.order_snapshot(bid, cid)
         if cum and avg:
@@ -180,7 +183,7 @@ class Pilot:
             own: dict[str, int] = {}
             for p in ledger.positions(self.db):
                 own[p.symbol] = own.get(p.symbol, 0) + p.qty
-            problems = [f"{s}: pilot {q:+d}, Schwab {broker.get(s, 0):+d}" for s, q in sorted(own.items())
+            problems = [f"{s}: pilot {q:+d}, {self.venue_name} {broker.get(s, 0):+d}" for s, q in sorted(own.items())
                         if (q > 0 and broker.get(s, 0) < q) or (q < 0 and broker.get(s, 0) > q)]
             if not problems:
                 return []
@@ -201,7 +204,7 @@ class Pilot:
         for i, p in enumerate(ledger.positions(self.db)):
             mark = marks.get(p.symbol)
             if mark is None or not math.isfinite(mark) or mark <= 0:
-                out.append(f"{p.symbol}: no price, NOT closed; close it in the Schwab app")
+                out.append(f"{p.symbol}: no price, NOT closed; close it in the {self.venue_name} app")
                 continue
             side = "SELL" if p.qty > 0 else "BUY_TO_COVER"
             px = tick(mark * (1 - through) if p.qty > 0 else mark * (1 + through), up=p.qty < 0)
@@ -211,6 +214,6 @@ class Pilot:
                 out.append(f"{p.symbol}: {side} {abs(p.qty)} @ {px} sent")
             except Exception as e:  # noqa: BLE001 - one failed close must not stop the others; detail logged only
                 log.exception("flatten %s failed", p.symbol)        # review L4: broker bodies never go into texts
-                out.append(f"{p.symbol}: close FAILED ({type(e).__name__}); close it in the Schwab app")
+                out.append(f"{p.symbol}: close FAILED ({type(e).__name__}); close it in the {self.venue_name} app")
         self.db.audit("pilot_flatten", lines=out)
         return out

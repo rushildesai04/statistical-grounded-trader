@@ -199,8 +199,14 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   <section class="deck" id="deck" aria-label="Right now"></section>
 
   <section class="sec" id="headline" hidden aria-label="Report headline by session">
-    <div class="sec-head"><h2>Report headline, by session</h2><span class="small">the books the nightly report adds up, each on its own</span></div>
+    <div class="sec-head"><h2>Report headline, by session</h2><span class="small" id="hl-label">the books the nightly report adds up, each on its own</span></div>
     <div class="scroll"><table class="hl" id="hl-table"></table></div>
+    <p class="note" id="hl-cumulative"></p>
+    <div id="hl-notadded-wrap" hidden><h3>Not added to the headline (measurement and yardsticks)</h3>
+      <div class="scroll"><table class="data cards" id="hl-notadded">
+        <thead><tr><th>Book</th><th>Group</th><th class="r">That day</th><th class="r">Since its start</th></tr></thead>
+        <tbody id="hl-notadded-rows"></tbody></table></div>
+      <p class="note">These books are measured, never added to the headline total and never to each other.</p></div>
     <p class="note" id="hl-note"></p>
   </section>
 
@@ -383,6 +389,7 @@ function renderHeadline() {
   if (!rows.length || !keys.length) { sec.hidden = true; return; }
   sec.hidden = false;
   const t = $("hl-table"); t.replaceChildren();
+  $("hl-label").textContent = ((DATA.capital || {}).headline_label || "the books the nightly report adds up, each on its own");
   const head = el("tr"); head.append(el("th", null, "Session"), el("th", "tot", "Headline")); keys.forEach(k => head.append(el("th", null, bookName(k))));
   const th = el("thead"); th.append(head); t.append(th);
   const max = Math.max(1, ...rows.flatMap(r => Object.values(r.parts).map(Math.abs)));
@@ -393,7 +400,23 @@ function renderHeadline() {
       if (num(v) && v !== 0) { const b = el("span", "bar"); b.style.width = Math.max(4, Math.round(Math.abs(v) / max * 100)) + "%"; c.append(b); } tr.append(c); });
     body.append(tr); });
   t.append(body);
+  renderHeadlineExtra(keys);
   $("hl-note").textContent = "From the ledgers, per session. A dot = no figure booked for that book on that session (flat, or not marked). The headline column is the sum of the dollars in its row, nothing else: experiments and yardsticks are never in it. Under each figure: that book's dollars as a share of that book's own simulated capital. The turn-of-month book holds SPY at its full paper weight (100% of its simulated $100,000; the pilot design's $2,000 is not applied) for about four sessions a month, which is why its figures are larger than the other books'. An alert trade settled late is counted on its own session. " + ((DATA.capital || {}).note || "");
+}
+
+function renderHeadlineExtra(keys) {       // cumulative since each headline book's start, and the books never added
+  const ex = DATA.headline_extra || {}, cum = ex.cumulative || {};
+  const parts = keys.filter(k => num(cum[k])).map(k => bookName(k) + " " + usd(cum[k], true));
+  $("hl-cumulative").textContent = parts.length ? "Cumulative since each book's first session: " + parts.join(" · ") + ". Each is one book's own simulated dollars; they are shown together, not pooled." : "";
+  const na = (ex.not_added || []).filter(b => num(b.day) || num(b.total));
+  $("hl-notadded-wrap").hidden = !na.length;
+  const rows = $("hl-notadded-rows"); rows.replaceChildren();
+  na.forEach(b => { const tr = el("tr");
+    td(tr, "Book", b.name || b.key, "bk");
+    td(tr, "Group", b.group === "yardsticks" ? "yardstick" : "research");
+    td(tr, "That day", num(b.day) ? usd(b.day, true) : "–", "r " + cls(b.day));
+    td(tr, "Since its start", num(b.total) ? usd(b.total, true) : "–", "r " + cls(b.total));
+    rows.append(tr); });
 }
 
 function useText(u) {                     // how much of its capital a book uses, from its own records
@@ -423,42 +446,123 @@ function renderCapital() {
     + pilots.map(b => b.name + ": " + b.pilot.note).join(" ");
 }
 
+function priceTime(b) { return b.mark_at ? stamp(b.mark_at) + " ET" : (b.last_mark ? "to the " + b.last_mark + " close" : "–"); }
+function splitLine(b) {
+  if (!b.split) return "realized / unrealized: not split for this book kind";
+  return "realized " + usd(b.realized, true) + " · unrealized " + usd(b.unrealized, true) + " · priced " + priceTime(b);
+}
+
+function bookCard(b) {
+  const card = el("button", "book"); card.type = "button";
+  card.setAttribute("aria-pressed", String(state.book === b.key));
+  const row = el("div", "brow"); row.append(el("span", "bname", b.name));
+  if (b.error) { row.append(badge("unreadable", "bad")); card.append(row, el("span", "small", b.error)); return card; }
+  row.append(badge(b.state || "", b.state === "on" ? "on" : "plain"));
+  if (b.registry && num(b.rank)) row.append(badge("rank " + b.rank, "head plain", "its rank among the simulated strategies"));
+  const open = DATA.episodes.filter(e => e.book === b.key && e.status === "open").length;
+  card.append(row);
+  const r2 = el("div", "brow"); r2.append(el("span", "num " + cls(b.total), usd(b.total, true)), el("span", "small", (num(b.ret) ? (b.ret > 0 ? "+" : "") + pct(b.ret, 2) + " on " + usd(b.capital) + " simulated" : "") + " · since " + (b.since || "–") + " · value " + usd(b.value)));
+  card.append(r2, spark(b.series, b.total));
+  card.append(el("span", "small", "own simulated " + usd(b.capital)));
+  card.append(el("span", "small", splitLine(b)));
+  card.append(el("span", "small", (open ? plural(open, "open position") : "flat") + " · " + (b.kind === "alert" ? "last settled " : "last mark ") + (b.last_mark || "–")
+    + (num(b.day) ? " (" + usd(b.day, true) + " that day)" : "")));
+  card.append(el("span", "small", b.instrument));
+  if (b.pilot) card.append(el("span", "small", "allocated " + usd(b.capital) + " simulated; pilot design " + usd(b.pilot.usd) + " (not applied)"));
+  if (b.registry) {
+    card.append(el("span", "small", "status: " + b.registry.status));
+    if (b.registry.evidence && b.registry.evidence !== "-") card.append(el("span", "small", "evidence: " + b.registry.evidence));
+    if (b.registry.next) card.append(el("span", "small", "next: " + b.registry.next));
+    (b.registry.limits || []).forEach(l => card.append(el("span", "small", "limitation: " + l)));
+  }
+  const fl = el("div", "flags");
+  if (b.stale) fl.append(badge("stale", "flag", b.stale));
+  if (b.unbacked) fl.append(badge("not backed", "flag", b.unbacked));
+  if (b.pending) fl.append(badge(b.pending + " not settled", "est", "Entered, waiting for the nightly settle: live estimate"));
+  if (fl.children.length) card.append(fl);
+  if (b.stale) card.append(el("span", "small", "stale: " + b.stale));
+  if (b.unbacked) card.append(el("span", "small", "not backed: " + b.unbacked));
+  card.append(el("span", "small", "select this book to open its complete trade and position history below"));
+  card.addEventListener("click", () => { const now = state.book === b.key ? "" : b.key; setBook(now); if (now) jump("history"); });
+  return card;
+}
+
+function groupHead(box, gp) { const g = el("div", "group"); g.append(el("b", null, gp.title), document.createTextNode(" · " + (gp.desc || ""))); box.append(g); }
+
 function renderBooks() {
   const box = $("books"); box.replaceChildren();
-  const order = ["Trading books", "Experiments and measurements", "Yardsticks"];
-  const why = { "Trading books": "in the report's headline", "Experiments and measurements": "measured, never added to the trading books", "Yardsticks": "benchmarks, never added to the trading books" };
-  const cats = [...new Set([...order, ...DATA.books.map(b => b.category)])];
-  cats.forEach(cat => {
-    const list = DATA.books.filter(b => b.category === cat);
-    if (!list.length) return;
-    const g = el("div", "group"); g.append(el("b", null, cat), document.createTextNode(why[cat] || "")); box.append(g);
-    const grid = el("div", "books");
-    list.forEach(b => {
-      const card = el("button", "book"); card.type = "button";
-      card.setAttribute("aria-pressed", String(state.book === b.key));
-      const row = el("div", "brow"); row.append(el("span", "bname", b.name));
-      if (b.error) { row.append(badge("unreadable", "bad")); card.append(row, el("span", "small", b.error)); grid.append(card); return; }
-      row.append(badge(b.state || "", b.state === "on" ? "on" : "plain"));
-      const open = DATA.episodes.filter(e => e.book === b.key && e.status === "open").length;
-      card.append(row);
-      const r2 = el("div", "brow"); r2.append(el("span", "num " + cls(b.total), usd(b.total, true)), el("span", "small", (num(b.ret) ? (b.ret > 0 ? "+" : "") + pct(b.ret, 2) + " on " + usd(b.capital) + " simulated" : "") + " · since " + (b.since || "–") + " · value " + usd(b.value)));
-      card.append(r2, spark(b.series, b.total));
-      card.append(el("span", "small", (open ? plural(open, "open position") : "flat") + " · " + (b.kind === "alert" ? "last settled " : "last mark ") + (b.last_mark || "–")
-        + (num(b.day) ? " (" + usd(b.day, true) + " that day)" : "")));
-      card.append(el("span", "small", b.instrument));
-      if (b.pilot) card.append(el("span", "small", "allocated " + usd(b.capital) + " simulated; pilot design " + usd(b.pilot.usd) + " (not applied)"));
-      const fl = el("div", "flags");
-      if (b.stale) fl.append(badge("stale", "flag", b.stale));
-      if (b.unbacked) fl.append(badge("not backed", "flag", b.unbacked));
-      if (b.pending) fl.append(badge(b.pending + " not settled", "est", "Entered, waiting for the nightly settle: live estimate"));
-      if (fl.children.length) card.append(fl);
-      if (b.stale) card.append(el("span", "small", "stale: " + b.stale));
-      if (b.unbacked) card.append(el("span", "small", "not backed: " + b.unbacked));
-      card.addEventListener("click", () => { setBook(state.book === b.key ? "" : b.key); });
-      grid.append(card);
-    });
-    box.append(grid);
+  const cardGroups = { simulated: 1, research: 1, yardsticks: 1 };
+  (DATA.groups || []).forEach(gp => {
+    groupHead(box, gp);
+    if (gp.id === "live_broker") return renderLiveBroker(box);
+    if (gp.id === "pilot_paper") return renderPilotPaper(box);
+    if (gp.id === "options") return renderOptions(box);
+    const list = DATA.books.filter(b => b.group === gp.id);
+    if (!list.length) { box.append(el("p", "note", "No book in this group yet.")); return; }
+    const grid = el("div", "books"); list.forEach(b => grid.append(bookCard(b))); box.append(grid);
   });
+  const orphans = DATA.books.filter(b => !cardGroups[b.group]);           // never silently drop a book
+  if (orphans.length) { const g = el("div", "group"); g.append(el("b", null, "Other books")); box.append(g); const grid = el("div", "books"); orphans.forEach(b => grid.append(bookCard(b))); box.append(grid); }
+}
+
+function moneyTable(box, cols, rows) {     // cols: [[label, key, fmt, rightAlign], ...]; fmt(value) -> text
+  const scroll = el("div", "scroll"), t = el("table", "data cards"), thead = el("thead"), hr = el("tr");
+  cols.forEach(c => hr.append(el("th", c[3] ? "r" : null, c[0]))); thead.append(hr); t.append(thead);
+  const tb = el("tbody");
+  rows.forEach(r => { const tr = el("tr"); cols.forEach(c => td(tr, c[0], c[2] ? c[2](r[c[1]], r) : (r[c[1]] == null ? "–" : String(r[c[1]])), c[3] ? "r" : null)); tb.append(tr); });
+  t.append(tb); scroll.append(t); box.append(scroll);
+}
+
+function renderLiveBroker(box) {
+  const lb = DATA.live_broker || {};
+  const p = el("p", "callout");
+  p.textContent = lb.error ? lb.error : lb.none ? lb.message : (lb.note || "Real orders placed by this system; its own positions only.");
+  box.append(p);
+  const conn = (DATA.links || []).slice(1);
+  if (conn.length) box.append(el("p", "note", "Broker connections (read-only link state; full detail and sign-in status are in the Setup section below): " + conn.map(r => r.title + " — " + (r.words || "–")).join("; ") + "."));
+  if (lb.positions && lb.positions.length) moneyTable(box, [["Strategy", "strategy", null, 0], ["Symbol", "symbol", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1]], lb.positions);
+}
+
+function renderPilotPaper(box) {
+  const s = DATA.pilot_paper || {};
+  if (!s.present) { box.append(el("p", "note", s.error ? "This section could not be read." : (s.missing || "not running yet"))); return; }
+  box.append(el("p", "callout", s.label));
+  const meta = [s.venue ? "venue " + s.venue : "", s.strategy ? "strategy " + s.strategy : "", num(s.cap) ? "cap " + usd(s.cap) : "", s.kill ? "KILL SWITCH ON" : "", s.generated_at ? "as of " + stamp(s.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
+  if (meta) box.append(el("p", "note", meta));
+  if (s.rule) box.append(el("p", "note", s.rule));
+  if ((s.positions || []).length) { box.append(el("h3", null, "Paper positions"));
+    moneyTable(box, [["Symbol", "symbol", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Cost", "cost", x => px(x), 1], ["Mark", "mark", x => px(x), 1], ["Value", "value", x => usd(x), 1]], s.positions); }
+  if ((s.orders || []).length) { box.append(el("h3", null, "Paper orders (order handling, not real fills)"));
+    moneyTable(box, [["Order", "client_order_id", null, 0], ["Symbol", "symbol", null, 0], ["Side", "side", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Limit", "limit_price", x => px(x), 1], ["Status", "status", null, 0], ["Filled", "filled_qty", x => num(x) ? String(x) : "–", 1], ["Avg", "avg_price", x => px(x), 1], ["Reason", "reason", null, 0]], s.orders); }
+  if (s.reconcile) box.append(el("p", "note", "Reconcile " + (s.reconcile.at ? "at " + stamp(s.reconcile.at) + " ET: " : ": ") + (s.reconcile.ok ? "ok" : "problems") + ((s.reconcile.problems || []).length ? " — " + s.reconcile.problems.join("; ") : "")));
+  if (s.check) box.append(el("p", "note", "Checks: " + (num(s.check.passed) ? s.check.passed : "?") + " of " + (num(s.check.total) ? s.check.total : "?") + " passed" + (s.check.at ? " at " + stamp(s.check.at) + " ET" : "") + ((s.check.cases || []).length ? " — " + s.check.cases.map(c => c.name + ": " + (c.ok ? "ok" : "fail")).join("; ") : "")));
+  limitationsErrors(box, s);
+}
+
+function renderOptions(box) {
+  const o = DATA.options || {};
+  if (!o.present) { box.append(el("p", "note", o.error ? "This section could not be read." : (o.missing || "no options book file yet"))); return; }
+  box.append(el("p", "callout", o.label));
+  const st = o.strategy || {};
+  if (st.name || st.underlying) box.append(el("p", "note", (st.name || "") + (st.underlying ? " · underlying " + st.underlying : "")));
+  const money = [num(o.capital) ? "capital " + usd(o.capital) : "", num(o.cash) ? "cash " + usd(o.cash) : "", num(o.value) ? "value " + usd(o.value) : "", o.state ? "state " + o.state : "", num(o.realized) ? "realized " + usd(o.realized, true) : "", num(o.unrealized) ? "unrealized " + usd(o.unrealized, true) : "", num(o.fees) ? "fees " + usd(o.fees) : "", o.generated_at ? "as of " + stamp(o.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
+  if (money) box.append(el("p", "note", money));
+  if (o.rule) box.append(el("p", "note", o.rule));
+  if ((st.spec || []).length) { box.append(el("h3", null, "Strategy rules")); const ul = el("ul", "plain"); st.spec.forEach(row => ul.append(el("li", null, row[0] + ": " + row[1]))); box.append(ul); }
+  if (o.next) box.append(el("p", "note", "Next event: enter " + (o.next.entry_session || "–") + ", exit " + (o.next.exit_session || "–") + (o.next.note ? " — " + o.next.note : "")));
+  if ((o.positions || []).length) { box.append(el("h3", null, "Option contracts held"));
+    moneyTable(box, [["Contract", "contract", null, 0], ["Type", "type", null, 0], ["Strike", "strike", x => px(x), 1], ["Expiry", "expiration", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Entry", "entry_price", x => px(x), 1], ["Entry time", "entry_at", x => x ? stamp(x) + " ET" : "–", 0], ["Bid", "mark_bid", x => px(x), 1], ["Mid", "mark_mid", x => px(x), 1], ["Quote time", "mark_at", x => x ? stamp(x) + " ET" : "–", 0], ["Unrealized", "unrealized", x => usd(x, true), 1], ["DTE", "days_to_expiration", x => num(x) ? String(x) : "–", 1], ["Stale", "stale", x => x ? "stale" : "fresh", 0]], o.positions); }
+  if ((o.orders || []).length) { box.append(el("h3", null, "Orders and executions (simulated; no order sent)"));
+    moneyTable(box, [["Order", "id", null, 0], ["Event", "event", null, 0], ["Contract", "contract", null, 0], ["Side", "side", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Price", "price", x => px(x), 1], ["Fee", "fee", x => usd(x), 1], ["Decided", "decided_at", x => x ? stamp(x) + " ET" : "–", 0], ["Quote", "quote_at", x => x ? stamp(x) + " ET" : "–", 0], ["Reason", "reason", null, 0]], o.orders); }
+  if ((o.events || []).length) { box.append(el("h3", null, "Events: the option vs. the underlying"));
+    moneyTable(box, [["Event", "event", null, 0], ["Entry", "entry_session", null, 0], ["Exit", "exit_session", null, 0], ["Contract", "contract", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Premium", "premium_paid", x => usd(x), 1], ["Fees", "fees", x => usd(x), 1], ["Option P&L", "option_pnl", x => usd(x, true), 1], ["Stock P&L", "stock_pnl", x => usd(x, true), 1]], o.events); }
+  if (o.comparison) box.append(el("p", "note", "Option vs. stock, " + (num(o.comparison.events_closed) ? o.comparison.events_closed : "0") + " closed: option " + usd(o.comparison.option_net, true) + ", stock " + usd(o.comparison.stock_net, true) + (o.comparison.note ? " — " + o.comparison.note : "")));
+  limitationsErrors(box, o);
+}
+
+function limitationsErrors(box, s) {
+  if ((s.limitations || []).length) { box.append(el("h3", null, "Material limitations")); const ul = el("ul", "plain"); s.limitations.forEach(l => ul.append(el("li", null, l))); box.append(ul); }
+  if ((s.errors || []).length) { box.append(el("h3", null, "Errors reported by this section")); const ul = el("ul", "plain"); s.errors.forEach(l => ul.append(el("li", null, l))); box.append(ul); }
 }
 
 function setBook(k) { state.book = k; state.page = 0; $("f-book").value = k; renderBooks(); renderPositions(); renderHistory(); }

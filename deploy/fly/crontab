@@ -143,3 +143,20 @@
 40 15 * * 1-5  /app/deploy/entrypoint.sh job optprepare
 55 15 * * 1-5  /app/deploy/entrypoint.sh job optcapture
 20 16 * * 1-5  /app/deploy/entrypoint.sh job optafter
+# Simulated options book (owner brief 2026-12-18): a SPY call over the turn-of-month window, priced on the Schwab
+# option chain (GET only, no order). One step a minute in the last five minutes of the session (15:55-15:59 ET; the
+# 12:55-12:59 runs are for exchange half days: the step checks the calendar and does nothing outside its minutes),
+# then the report file the Books page reads. On a session when the book can do nothing (no entry due, nothing held)
+# the job does not start the interpreter at all: the report leaves a one-line note, reports/options_book/step_on,
+# and the job reads it (the runner's processor is throttled and these are the busiest minutes of the day).
+55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsbook
+55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsbook
+12 16 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
+12 13 * * 1-5  /app/deploy/entrypoint.sh job optionsbookreport
+# Execution rehearsal at the broker paper venue (owner brief 2026-12-18): its state file for the site, once a day
+# (reads only). The rehearsal PASS (`job pilotpaper`: the turn-of-month pilot's own order code, paper orders) is NOT
+# scheduled: the one paper account also carries the monthly 60/40 paper record, whose rebalance (first five sessions
+# of a month) plans from the account's SPY and cash, and a pass would hold SPY there across those sessions. The
+# script refuses such an account. The pass needs a paper account of its own; the lifecycle check
+# (`job pilotpapercheck`, by hand, flat again within seconds) is what exercises the order path meanwhile.
+8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate

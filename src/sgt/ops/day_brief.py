@@ -48,7 +48,7 @@ NEED_CAPS = (170, 120, 80)              # characters of a line of no known shape
 LABEL = 70                              # characters of an unchanged line's name
 ALWAYS = re.compile(r"FAILED|(?i:not delivered)|PAUSED|NOT closed|: blocked|NO opening print|could not be read|DOWN\b|"
                     r"^pending |^approval #|unavailable|unreadable")
-BOOK_WORDS = {"fade": "Shorts on alerts", "longs": "Longs on alerts", TRADING: "Megacap long calls",
+BOOK_WORDS = {"fade": "Shorts on alerts", "longs": "Longs on alerts", TRADING: "Megacap long stock picks",
               TOM: "Turn-of-month SPY", "scanner": "Scanner", "books": "Other books"}
 _DIGITS = re.compile(r"\d+")
 _SPACE = re.compile(r"\s+")

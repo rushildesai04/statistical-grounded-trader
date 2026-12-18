@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -31,6 +31,11 @@ THROUGH = 0.002
 MIN_TRADE = 50.0                          # dollars: smaller differences are not worth an order
 DRIFT = 0.05                              # 60/40 rebalances when a weight is 5 points off
 WEIGHTS_6040 = {"SPY": 0.6, "IEF": 0.4}
+# 2026-12-18 (owner brief #68, the activation request's loss limit): dollars a strategy may lose on ACTUAL fills
+# (ledger.realized, closed results only) before it opens nothing new. Exits always continue. Proposed in
+# docs/findings/activation_request_2026-12-18.md: 10% of the turn-of-month sub-cap. 60/40 has no figure: it is not
+# part of that request.
+LOSS_STOP = {"tom": 200.0}
 
 Marks = Callable[[list[str]], dict[str, float]]
 
@@ -86,14 +91,31 @@ def _diff(held: dict[str, int], want: dict[str, int], marks: dict[str, float]) -
             or (want.get(s, 0) == 0 and held.get(s, 0))}
 
 
-def _summary(strategy: str, diff: dict[str, int], marks: dict[str, float]) -> str:
+def _summary(strategy: str, diff: dict[str, int], marks: dict[str, float], venue: str = "Schwab") -> str:
     name = {"6040": "60/40", "tom": "turn-of-month SPY"}[strategy]
     parts = [f"{'buy' if q > 0 else 'sell'} {abs(q)} {s} (~${abs(q) * marks[s]:,.0f})" for s, q in diff.items()]
-    return f"💵 {bold('REAL ' + name)} at Schwab, at today's close: " + ", ".join(parts)
+    return f"💵 {bold('REAL ' + name)} at {venue}, at today's close: " + ", ".join(parts)
 
 
-async def run(pilot: Pilot, db: OpsStore, send, marks_fn: Marks, now: datetime | None = None) -> list[str]:
+def _is_paper_venue(pilot: Pilot) -> bool:
+    """True only when the pilot's broker is the Alpaca PAPER venue. ``auto_approve`` is honoured ONLY here, so a
+    real-money (Schwab) pilot can never be auto-approved however this function is called (2026-12-18, brief #68)."""
+    from sgt.pilot.paper_venue import AlpacaPaperVenue
+    return isinstance(pilot.broker, AlpacaPaperVenue)
+
+
+async def run(pilot: Pilot, db: OpsStore, send, marks_fn: Marks, now: datetime | None = None, *,
+              targets_db: OpsStore | None = None, strategies: Sequence[str] | None = None,
+              auto_approve: bool = False, venue: str = "Schwab") -> list[str]:
+    """One pass of the real-money book. Defaults reproduce the Schwab path exactly.
+
+    2026-12-18 (brief #68 W4, paper rehearsal): ``targets_db`` is where the strategy TARGET is read (the ops db
+    where the simulated book and ``book_orders`` live); it defaults to ``db``, so by default the ledger store and the
+    targets store are one and the same as before. ``strategies`` runs a subset (rehearsal = ``("tom",)`` only).
+    ``auto_approve`` skips the owner approval WITHOUT any text, but only for the Alpaca paper venue (see
+    ``_is_paper_venue``). ``venue`` names the broker in owner-facing lines."""
     now = now or utcnow()
+    targets_db = targets_db if targets_db is not None else db
     session = now.astimezone(approvals.ET).date()
     cal = default_calendar()
     try:
@@ -104,21 +126,26 @@ async def run(pilot: Pilot, db: OpsStore, send, marks_fn: Marks, now: datetime |
         return []
     notes = await pilot.reconcile()
     if notes:
-        send(f"[SGT] 🚨 {bold('REAL positions differ from Schwab')}: " + "; ".join(notes)
+        send(f"[SGT] 🚨 {bold('REAL positions differ from ' + venue)}: " + "; ".join(notes)
              + ". New real entries stopped. Check the app, then RESUME.")
     marks = marks_fn(sorted({"SPY", "IEF"} | {p.symbol for p in ledger.positions(db)}))   # total cap values all
     out: list[str] = []
     for strategy, fn in TARGETS.items():
+        if strategies is not None and strategy not in strategies:
+            continue
         try:
-            out += await _strategy(pilot, db, send, strategy, fn, marks, session, now, close)
+            out += await _strategy(pilot, db, send, strategy, fn, marks, session, now, close,
+                                   targets_db=targets_db, auto_approve=auto_approve, venue=venue)
         except Exception:  # noqa: BLE001 - one strategy must not block the other; next run retries
             log.exception("pilot %s failed", strategy)
     return out
 
 
 async def _strategy(pilot: Pilot, db: OpsStore, send, strategy: str, fn, marks: dict[str, float], session: date,
-                    now: datetime, close: datetime) -> list[str]:
-    want = fn(db, marks, session)
+                    now: datetime, close: datetime, *, targets_db: OpsStore | None = None,
+                    auto_approve: bool = False, venue: str = "Schwab") -> list[str]:
+    targets_db = targets_db if targets_db is not None else db
+    want = fn(targets_db, marks, session)                 # TARGET from the targets store; LEDGER stays on ``db``
     if want is None:
         return []
     held = _held(db, strategy)
@@ -129,20 +156,38 @@ async def _strategy(pilot: Pilot, db: OpsStore, send, strategy: str, fn, marks: 
         return []
     buys = {s: q for s, q in diff.items() if q > 0}
     sells = {s: q for s, q in diff.items() if q < 0}
+    limit = LOSS_STOP.get(strategy)
+    if buys and limit is not None:
+        lost = -ledger.realized(db, strategy)
+        if lost >= limit:                                  # entries stop; the sells below still go out
+            from sgt.pilot import runtime                  # lazy: runtime pulls the text helper
+            name = {"6040": "60/40", "tom": "turn-of-month SPY"}[strategy]
+            runtime._once(db, f"pilot_loss_stop:{strategy}", send,
+                          f"[SGT] 🛑 {bold('REAL ' + name + ' stopped')}: it has lost ${lost:,.0f} on real fills, at "
+                          f"its ${limit:,.0f} limit. No new real entries for it. Exits continue.")
+            buys = {}
+            if not sells:
+                return [f"{strategy}: loss limit reached, no entry"]
     period = session.isoformat()
+    auto = auto_approve and _is_paper_venue(pilot)         # structurally impossible for the Schwab pilot
     req = approvals.latest(db, f"pilot:{strategy}", period)
-    if buys and req is None:
+    if buys and req is None and not auto:
         approvals.request(db, send, strategy=f"pilot:{strategy}", kind="pilot", period=period,
-                          summary=_summary(strategy, diff, marks), payload={"strategy": strategy, "diff": diff},
-                          expires_at=close - CUTOFF, now=now)
+                          summary=_summary(strategy, diff, marks, venue),
+                          payload={"strategy": strategy, "diff": diff}, expires_at=close - CUTOFF, now=now)
         return [f"{strategy}: asked"]
     if now < close - EXEC_WINDOW:
         return []
     go: dict[str, int] = dict(sells)
-    if buys and req is not None and req["status"] == "approved" and approvals.claim(db, req["id"], now):
+    if auto:
+        if buys:
+            db.audit("pilot_paper_auto_approved", strategy=strategy, venue=venue,
+                     diff={s: q for s, q in buys.items()})
+            go.update(buys)
+    elif buys and req is not None and req["status"] == "approved" and approvals.claim(db, req["id"], now):
         approved = {s: int(q) for s, q in json.loads(req["payload"])["diff"].items() if int(q) > 0}
         go.update({s: min(q, approved.get(s, 0)) for s, q in buys.items() if approved.get(s, 0) > 0})
-        approvals.finish(db, req["id"], True, "sent to Schwab")
+        approvals.finish(db, req["id"], True, f"sent to {venue}")
     lines = []
     for sym, q in go.items():
         lines += await _send(pilot, strategy, period, sym, q, marks)

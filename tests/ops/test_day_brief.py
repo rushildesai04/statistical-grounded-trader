@@ -55,7 +55,7 @@ def book_row(db, strategy, ret, holdings, nav=100_000.0, session=DAY.isoformat()
 
 
 def facts(**over) -> dict:
-    base = {"total": 13.0, "groups": {"fade": 113.0, "longs": 0.0, "long calls": -100.0, "scanner": 0.0},
+    base = {"total": 13.0, "groups": {"fade": 113.0, "longs": 0.0, "long stock picks": -100.0, "scanner": 0.0},
             "aside": {"model tests": 391.0, "yardsticks": -2532.0}, "needs": [], "setup": None, "revised": [],
             "open_day": True, "closed_words": "", "broker": "Alpaca paper: $97,062 (-0.57% today) IEF 431, SPY 78"}
     return {**base, **over}
@@ -83,10 +83,10 @@ def test_a_busy_night_is_one_message_that_leads_with_the_result_and_what_kind_of
                         "account; the dollars are added up and are not one account's return.")
     # by trading book, each with its own dollars: the figures handed over by the full report, never re-added here
     assert "• Shorts on alerts: +$113, 4 trades: " in text and "JLHL -$" in text and "STAK +$" in text
-    assert "• Longs on alerts: no trades" in text and "• Megacap long calls: -$100" in text
+    assert "• Longs on alerts: no trades" in text and "• Megacap long stock picks: -$100" in text
     assert "Not in the total: model tests +$391, yardsticks -$2,532." in text
     # what is open: the trading book's position by name; measurement and yardstick books are counted, not listed
-    assert "Open now: megacap long calls: long RDDT 5%. The 2 measurement books hold positions too (site, Books page)." in text
+    assert "Open now: megacap long stock picks: long RDDT 5%. The 2 measurement books hold positions too (site, Books page)." in text
     # owner 2026-12-09: each line under what it asks (action required / restriction active / historical notice), in
     # whole sentences from the line's own parts: what it is, its consequence, the deadline
     i_act, i_res, i_not = (lines.index(f"{mark} {kind} (1):") for mark, kind in (
@@ -222,7 +222,7 @@ def test_the_midnight_text_is_the_days_final_figures_by_book(db):
     assert lines[0].startswith(f"[SGT] 🌙 {bold('Mon Dec 7')}, not final (1 trade not settled, estimated): ")
     assert lines[1] == "Paper result; separate simulated books, dollars added up (not one account's return)."
     assert "• Shorts on alerts: " in text and "5 trades (3 won)" in text and "LATE +$109 (estimate)" in text
-    assert "• Megacap long calls: -$100" in text and "Not in the total, measurement only: +$" in text
+    assert "• Megacap long stock picks: -$100" in text and "Not in the total, measurement only: +$" in text
     assert "Not in the total, yardsticks: -$" in text and lines[-1] == f"Full report: {LINK}report"
     assert units(text) <= 900 and parts(text) == [text]
     from sgt.ops import summary
@@ -295,13 +295,13 @@ def test_a_standing_line_is_reworded_only_from_its_own_parts_and_anything_else_i
 def test_the_compact_stand_in_is_the_head_of_the_full_report_in_one_part_with_every_needs_line(db):
     """Owner 2026-12-08: a failure of the short text must not bring the seven-part report back."""
     full = "\n".join([
-        f"[SGT] 📊 {bold('Mon 12-07')}: +$13 today (paper; separate trading books, summed)", "fade +$113, long calls -$100",
+        f"[SGT] 📊 {bold('Mon 12-07')}: +$13 today (paper; separate trading books, summed)", "fade +$113, long stock picks -$100",
         "not in the total: model tests +$391, yardsticks -$2,532", "", f"🚨 {bold('NEEDS YOU')}", f"• {ETF}", f"• {DRIFT}",
         "• jobs FAILED: digest (exit 1)", "", f"\U0001F4B5 {bold('TODAY')}"] + [f"detail line {i} " + "z" * 150 for i in range(60)])
     t = day_brief.night_basic(full, link=LINK)
     assert units(t) <= 1490 and "detail line" not in t and "TODAY" not in t
     lines = t.split("\n")
-    assert lines[0].startswith("[SGT] 📊") and "+$13 today" in lines[0] and lines[1] == "fade +$113, long calls -$100"
+    assert lines[0].startswith("[SGT] 📊") and "+$13 today" in lines[0] and lines[1] == "fade +$113, long stock picks -$100"
     assert "• jobs FAILED: digest (exit 1)" in lines                       # a failure line is never dropped
     assert "• ETF price check failing since at least 12-02 (4+ night(s)): cross-check halted on SHY." in lines
     assert lines[-2] == ("⚠️ Tonight's short report could not be built (fault logged). This is the head of the full "

@@ -449,7 +449,7 @@ def test_long_calls_ledger_line(tmp_path, monkeypatch):
         (tmp_path / sub).mkdir()
         (tmp_path / sub / "marks.csv").write_text(head + body)
     line = [x for x in digest.hold_lines(db) if " ledger, " in x]
-    assert line == [f"{bold('megacap long calls')} ledger, 1 sessions since 11-16: +0.7% (1 calls, 1 winners, avg +1.96%; "
+    assert line == [f"{bold('megacap long stock picks')} ledger, 1 sessions since 11-16: +0.7% (1 calls, 1 winners, avg +1.96%; "
                     "tested +0.23%, 54%); long and short -0.4%, holding +2.0%"]
     # 2026-11-24: the book's own value differs from the ledger (it was sized differently until the 11-20 close): labelled
     with db.tx() as c:
@@ -508,7 +508,7 @@ def test_a_flat_book_says_flat_not_no_close_yet(db):
     lines = lines[1:]
     assert lines[0] == f"⚪ {bold('megacap')} $0 today, {italic('flat')} since the 11-06 close, month +1.0%, $104,442: flat"
     assert lines[1].startswith(f"⏸️ {bold(digest.name('megacap_ext'))} {italic('no close yet')} (last 11-06)")
-    assert total == {"long calls": 0.0, "model tests": 0.0, "yardsticks": 0.0}                                # no dollars invented either way
+    assert total == {"long stock picks": 0.0, "model tests": 0.0, "yardsticks": 0.0}                                # no dollars invented either way
     with db.tx() as c:                                                         # an order due today, not marked yet
         c.execute("INSERT INTO book_orders(strategy, symbol, target, fill_session, source, status, created_at) "
                   "VALUES ('megacap','NVDA',0.2,?, 'auto','scheduled','x')", (DAY.isoformat(),))
@@ -532,7 +532,7 @@ def test_the_turn_of_month_book_stays_in_the_headline_and_is_named_in_it(db):
     head = text.split("\n\n")[0]
     long_usd = 100_400 - 100_400 / 1.004
     assert f"{bold(digest.usd(631.27 + long_usd))} today" in head                    # counted in the headline
-    assert "turn-of-month SPY +$631" in head and "long calls +$400" in head and "books +" not in head
+    assert "turn-of-month SPY +$631" in head and "long stock picks +$400" in head and "books +" not in head
 
 
 def test_headline_counts_trading_books_only(db):
@@ -543,18 +543,18 @@ def test_headline_counts_trading_books_only(db):
     nav_row(db, "etf:B_6040", DAY.isoformat(), 99_700, -0.003, {"SPY": .6, "IEF": .4})
     nav_row(db, "newbook", DAY.isoformat(), 100_100, 0.001, {"XYZ": .1})         # unknown book: counted, never hidden
     assert [digest.group(s) for s in ("megacap_long", "megacap", "megacap_ext", "megacap_overlay", "etf:F1_dual_momentum",
-                                      "newbook")] == ["long calls", "model tests", "model tests", "model tests",
+                                      "newbook")] == ["long stock picks", "model tests", "model tests", "model tests",
                                                       "yardsticks", "books"]
     lines, total = digest.model_books(db, DAY)
     long_usd, new_usd = 100_400 - 100_400 / 1.004, 100_100 - 100_100 / 1.001
-    assert total["long calls"] == pytest.approx(long_usd) and total["books"] == pytest.approx(new_usd)
+    assert total["long stock picks"] == pytest.approx(long_usd) and total["books"] == pytest.approx(new_usd)
     assert total["model tests"] == pytest.approx((99_270 - 99_270 / 0.9927) + (100_030 - 100_030 / 1.0003))
     assert lines.index(italic("measurement only, not in the total:")) == 2          # the two trading books come first
     assert lines.index(italic("yardsticks, not in the total:")) == 5
     text = digest.build(db, NOW, fills=[], problems=[], broker=None, research=[])
     head, split, aside = text.splitlines()[:3]
     assert f"{bold(digest.usd(long_usd + new_usd))} today" in head
-    assert "model tests" not in split and "yardsticks" not in split and f"long calls {digest.usd(long_usd)}" in split
+    assert "model tests" not in split and "yardsticks" not in split and f"long stock picks {digest.usd(long_usd)}" in split
     assert aside.startswith(f"{italic('not in the total:')} model tests -$") and "yardsticks -$300" in aside
 
 
