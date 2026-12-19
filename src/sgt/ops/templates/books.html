@@ -561,24 +561,39 @@ function renderPilotPaper(box) {
 
 function renderOptions(box) {
   const o = DATA.options || {};
-  if (!o.present) { box.append(el("p", "note", o.error ? "This section could not be read." : (o.missing || "no options book file yet"))); return; }
+  renderOptionsBlock(box, o, false);
+  const dr = o.drill;
+  if (dr) {
+    box.append(el("h3", null, "Machinery drill (not performance)"));
+    box.append(el("p", "note", "A synthetic entry/exit pair run against live quotes to exercise the lifecycle; it is not a strategy event and its numbers are not performance."));
+    renderOptionsBlock(box, dr, true);
+  }
+}
+
+function renderOptionsBlock(box, o, isDrill) {
+  if (!o || !o.present) { box.append(el("p", "note", (o && o.error) ? "This section could not be read." : ((o && o.missing) || (isDrill ? "no drill has run yet" : "no options book file yet")))); return; }
   box.append(el("p", "callout", o.label));
+  if (isDrill && o.kind_note) box.append(el("p", "note", o.kind_note));
   const st = o.strategy || {};
-  if (st.name || st.underlying) box.append(el("p", "note", (st.name || "") + (st.underlying ? " · underlying " + st.underlying : "")));
+  if (!isDrill && (st.name || st.underlying)) box.append(el("p", "note", (st.name || "") + (st.underlying ? " · underlying " + st.underlying : "")));
   const money = [num(o.capital) ? "capital " + usd(o.capital) : "", num(o.cash) ? "cash " + usd(o.cash) : "", num(o.value) ? "value " + usd(o.value) : "", o.state ? "state " + o.state : "", num(o.realized) ? "realized " + usd(o.realized, true) : "", num(o.unrealized) ? "unrealized " + usd(o.unrealized, true) : "", num(o.fees) ? "fees " + usd(o.fees) : "", o.generated_at ? "as of " + stamp(o.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
   if (money) box.append(el("p", "note", money));
-  if (o.rule) box.append(el("p", "note", o.rule));
-  if ((st.spec || []).length) { box.append(el("h3", null, "Strategy rules")); const ul = el("ul", "plain"); st.spec.forEach(row => ul.append(el("li", null, row[0] + ": " + row[1]))); box.append(ul); }
+  if (!isDrill && o.rule) box.append(el("p", "note", o.rule));
+  if (!isDrill && (st.spec || []).length) { box.append(el("h3", null, "Strategy rules")); const ul = el("ul", "plain"); st.spec.forEach(row => ul.append(el("li", null, row[0] + ": " + row[1]))); box.append(ul); }
   if (o.next) box.append(el("p", "note", "Next event: enter " + (o.next.entry_session || "–") + ", exit " + (o.next.exit_session || "–") + (o.next.note ? " — " + o.next.note : "")));
   if ((o.positions || []).length) { box.append(el("h3", null, "Option contracts held"));
-    moneyTable(box, [["Contract", "contract", null, 0], ["Type", "type", null, 0], ["Strike", "strike", x => px(x), 1], ["Expiry", "expiration", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Entry", "entry_price", x => px(x), 1], ["Entry time", "entry_at", x => x ? stamp(x) + " ET" : "–", 0], ["Bid", "mark_bid", x => px(x), 1], ["Mid", "mark_mid", x => px(x), 1], ["Quote time", "mark_at", x => x ? stamp(x) + " ET" : "–", 0], ["Unrealized", "unrealized", x => usd(x, true), 1], ["DTE", "days_to_expiration", x => num(x) ? String(x) : "–", 1], ["Stale", "stale", x => x ? "stale" : "fresh", 0]], o.positions); }
+    moneyTable(box, [["Contract", "contract", null, 0], ["Type", "type", null, 0], ["Strike", "strike", x => px(x), 1], ["Expiry", "expiration", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Entry", "entry_price", x => px(x), 1], ["Entry time", "entry_at", x => x ? stamp(x) + " ET" : "–", 0], ["Bid", "mark_bid", x => px(x), 1], ["Mid", "mark_mid", x => px(x), 1], ["Quote time", "mark_at", x => x ? stamp(x) + " ET" : "–", 0], ["Unrealized", "unrealized", x => usd(x, true), 1], ["Exposure", "underlying_exposure", x => usd(x), 1], ["Delta*", "broker_delta", x => num(x) ? x.toFixed(2) : "–", 1], ["DTE", "days_to_expiration", x => num(x) ? String(x) : "–", 1], ["Stale", "stale", x => x ? "stale" : "fresh", 0]], o.positions); }
   if ((o.orders || []).length) { box.append(el("h3", null, "Orders and executions (simulated; no order sent)"));
     moneyTable(box, [["Order", "id", null, 0], ["Event", "event", null, 0], ["Contract", "contract", null, 0], ["Side", "side", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Price", "price", x => px(x), 1], ["Fee", "fee", x => usd(x), 1], ["Decided", "decided_at", x => x ? stamp(x) + " ET" : "–", 0], ["Quote", "quote_at", x => x ? stamp(x) + " ET" : "–", 0], ["Reason", "reason", null, 0]], o.orders); }
-  if ((o.events || []).length) { box.append(el("h3", null, "Events: the option vs. the underlying"));
-    moneyTable(box, [["Event", "event", null, 0], ["Entry", "entry_session", null, 0], ["Exit", "exit_session", null, 0], ["Contract", "contract", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Status", "status", null, 0], ["Premium", "premium_paid", x => usd(x), 1], ["Fees", "fees", x => usd(x), 1], ["Option P&L", "option_pnl", x => usd(x, true), 1], ["Stock P&L", "stock_pnl", x => usd(x, true), 1]], o.events); }
+  if ((o.events || []).length) { box.append(el("h3", null, "Events: the option on two bases vs. the underlying"));
+    moneyTable(box, [["Event", "event", null, 0], ["Status", "status", null, 0], ["Contract", "contract", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Premium", "premium_paid", x => usd(x), 1], ["Fees", "fees", x => usd(x), 1], ["Entry spread", "entry_spread", x => usd(x), 1], ["Exit spread", "exit_spread", x => usd(x), 1], ["Option P&L", "option_pnl", x => usd(x, true), 1], ["Ret/premium", "return_on_premium", x => pct(x), 1], ["Ret/exposure", "return_on_exposure", x => pct(x), 1], ["Max loss (opt)", "option_max_loss", x => usd(x), 1], ["Stock P&L", "stock_pnl", x => usd(x, true), 1], ["Stock capital", "stock_capital", x => usd(x), 1], ["Delta*", "broker_delta", x => num(x) ? x.toFixed(2) : "–", 1]], o.events);
+    box.append(el("p", "note", "Return on premium = P&L / (premium + entry fee); return on exposure = P&L / (contracts × 100 × underlying ask at entry). Same-notional matches exposure, not the capital at risk (option max loss is premium + fees; stock capital is the full notional). Spread and fee are the explicit costs; regulatory fees are not included. *Delta is broker-reported and not verified."));
+  }
   if ((o.marks || []).length) { box.append(el("h3", null, "Daily marks (per contract, at the bid)"));
     moneyTable(box, [["Session", "session", null, 0], ["Day", "day", null, 0], ["Bid", "value", x => px(x), 1], ["Quote time", "quote_at", x => x ? stamp(x) + " ET" : "–", 0], ["Stale", "stale", x => x ? "carried (no usable quote)" : "fresh", 0]], o.marks); }
-  if (o.comparison) box.append(el("p", "note", "Option vs. stock, " + (num(o.comparison.events_closed) ? o.comparison.events_closed : "0") + " closed: option " + usd(o.comparison.option_net, true) + ", stock " + usd(o.comparison.stock_net, true) + (o.comparison.note ? " — " + o.comparison.note : "")));
+  if (o.comparison) { const c = o.comparison;
+    box.append(el("p", "note", "Option vs. stock, " + (num(c.events_closed) ? c.events_closed : "0") + " closed: option " + usd(c.option_net, true) + " (on premium " + pct(c.return_on_premium) + ", on exposure " + pct(c.return_on_exposure) + "), stock " + usd(c.stock_net, true) + ". Capital at risk: option " + usd(c.option_max_loss) + ", stock " + usd(c.stock_capital) + (c.note ? " — " + c.note : ""))); }
+  if ((o.checks || []).length) { box.append(el("h3", null, "Session monitoring (verified / problem / incomplete)")); const ul = el("ul", "plain"); o.checks.forEach(c => ul.append(el("li", null, (c.role || "") + " " + (c.session || "") + ": " + (c.state || "") + (c.detail ? " — " + c.detail : "")))); box.append(ul); }
   limitationsErrors(box, o);
 }
 

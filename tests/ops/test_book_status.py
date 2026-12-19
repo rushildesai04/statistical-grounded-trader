@@ -59,13 +59,17 @@ OPTIONS_BOOK = {
 
 
 def test_options_section_degrades_then_parses_a_good_file_strictly(tmp_path):
-    assert book_status.options_section(tmp_path) == {"present": False, "missing": "no options book file yet"}
+    assert book_status.options_section(tmp_path) == {
+        "present": False, "missing": "no options book file yet",
+        "drill": {"present": False, "missing": "no drill has run yet"}}
     d = tmp_path / "options_book"          # the root handed in IS the reports folder
     d.mkdir(parents=True)
     f = d / "book.json"
     for bad in ("{not json", json.dumps([1, 2]), json.dumps("x")):
         f.write_text(bad)
-        assert book_status.options_section(tmp_path) == {"present": False, "error": "could not be read"}, bad
+        got = book_status.options_section(tmp_path)
+        assert got["present"] is False and got["error"] == "could not be read", bad
+        assert got["drill"] == {"present": False, "missing": "no drill has run yet"}      # the drill is a sub-block
     f.write_text("x" * (book_status.MAX_BYTES + 1))
     assert book_status.options_section(tmp_path)["error"] == "could not be read"
     f.write_text(json.dumps(OPTIONS_BOOK))
@@ -75,7 +79,12 @@ def test_options_section_degrades_then_parses_a_good_file_strictly(tmp_path):
     p = got["positions"][0]
     assert (p["contract"], p["type"], p["strike"], p["qty"], p["mark_mid"], p["days_to_expiration"]) == \
         ("SPY 2027-01-16 C600", "CALL", 600.0, 3, 7.0, 17)
-    assert got["comparison"] == {"events_closed": 0, "option_net": 150.0, "stock_net": 90.0, "note": "option ahead so far"}
+    assert got["comparison"]["events_closed"] == 0 and got["comparison"]["option_net"] == 150.0
+    assert got["comparison"]["stock_net"] == 90.0 and got["comparison"]["note"] == "option ahead so far"
+    # the two-basis keys are present (None when the fixture omits them), never a crash
+    assert set(got["comparison"]) == {"events_closed", "option_net", "stock_net", "premium_capital",
+                                      "underlying_exposure", "return_on_premium", "return_on_exposure",
+                                      "option_max_loss", "stock_capital", "note"}
     assert got["limitations"] == ["quotes only, no order sent", "<script>not html</script>"]       # kept as plain text
     # a wrong type for a scalar field becomes None, never a crash
     f.write_text(json.dumps({**OPTIONS_BOOK, "capital": "lots", "state": "weird", "positions": "nope"}))
