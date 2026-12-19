@@ -355,10 +355,20 @@ def options_needs(day: date, now_et: datetime) -> list[str]:
         from sgt.options import recorder
 
         line = recorder.problem_line(day, now_et)
-        return [line] if line else []
+        out = [line] if line else []
     except Exception:  # noqa: BLE001 - said in the report; never a silent pass
         logging.getLogger(__name__).exception("options recorder mechanics check failed")
-        return ["options recorder: tonight's mechanics check could not run"]
+        out = ["options recorder: tonight's mechanics check could not run"]
+    # 2026-12-19 (owner brief #69): the simulated options book and its machinery drill. A session whose entry or exit
+    # left no record, or a report that was not rewritten after the close, is named here the same night.
+    try:
+        from sgt.options import monitor
+
+        out += monitor.needs_lines(day, now_et)
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("options book check failed")
+        out.append("options book: tonight's session check could not run")
+    return out
 
 
 def trial_needs(day: date) -> list[str]:

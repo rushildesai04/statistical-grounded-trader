@@ -59,6 +59,16 @@ STATUS_MAP = {
     "EXPIRED": OrderStatus.EXPIRED,
     "NEW": OrderStatus.PENDING,
     "PARTIALLY_FILLED": OrderStatus.PARTIALLY_FILLED,
+    # 2026-12-19 (brief #69): the five remaining status names third-party client libraries list for the
+    # Trader API. Each is held open (PENDING), exactly what the lookup default already did: the change makes
+    # the choice explicit and testable, it does not alter behaviour. Their exact meaning is not established.
+    # None has been OBSERVED (the account has never held an order): see
+    # docs/findings/schwab_execution_verification_2026-12-19.md.
+    "AWAITING_STOP_CONDITION": OrderStatus.PENDING,
+    "AWAITING_RELEASE_TIME": OrderStatus.PENDING,
+    "PENDING_ACKNOWLEDGEMENT": OrderStatus.PENDING,
+    "PENDING_RECALL": OrderStatus.PENDING,
+    "UNKNOWN": OrderStatus.PENDING,
 }
 
 OPEN_STATUSES = {OrderStatus.PENDING, OrderStatus.WORKING, OrderStatus.PARTIALLY_FILLED}

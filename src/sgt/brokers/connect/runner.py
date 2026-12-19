@@ -280,11 +280,13 @@ def _iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def _verify(broker: str, store: Secrets, now: datetime, clients: dict[str, Any]) -> Status:
+def _verify(broker: str, store: Secrets, now: datetime, clients: dict[str, Any],
+            holdings_sink: Callable[[list[dict]], None] | None = None) -> Status:
     if broker == "schwab":
         http = clients.get("schwab_http") or ReadOnlyHttp(schwab.SCHWAB_BASE_URL, token_paths=(schwab.TOKEN_PATH,))
         try:
-            return schwab.verify(store, http, now, token_client=clients.get("schwab_token_client"))
+            return schwab.verify(store, http, now, token_client=clients.get("schwab_token_client"),
+                                 holdings_sink=holdings_sink)
         finally:
             if "schwab_http" not in clients:
                 http.close()
@@ -292,7 +294,7 @@ def _verify(broker: str, store: Secrets, now: datetime, clients: dict[str, Any])
 
 
 def check(broker: str, store: FileSecrets, now: datetime, before: dict | None = None,
-          clients: dict[str, Any] | None = None) -> dict:
+          clients: dict[str, Any] | None = None, holdings_sink: Callable[[list[dict]], None] | None = None) -> dict:
     """One broker's link, as a row with no secret in it. A linked broker is verified read-only (that is also its
     renewal). ``before`` is the row of the last check: it carries the last success and the run of failures."""
     before = before if isinstance(before, dict) else {}
@@ -305,7 +307,7 @@ def check(broker: str, store: FileSecrets, now: datetime, before: dict | None = 
     try:
         # 2026-12-14: a link file of another user (or one others can read) is said in words, and the broker is not asked
         why = store.foreign(broker)
-        st = Status(broker, UNVERIFIED, "-", why) if why else _verify(broker, store, now, clients or {})
+        st = Status(broker, UNVERIFIED, "-", why) if why else _verify(broker, store, now, clients or {}, holdings_sink)
     except Exception as exc:  # noqa: BLE001 - one broker's failure is its row; it never stops the other, never raises a text
         st = Status(broker, UNVERIFIED, "-", f"the check stopped ({type(exc).__name__})")
     raw = st.capabilities or {}
@@ -349,17 +351,71 @@ def write_state(rows: dict[str, dict], now: datetime, path: Path = STATE) -> dic
     return state
 
 
+HOLDINGS_NAME = "holdings.json"                     # beside the link state; read by sgt.brokers.holdings_state
+HOLDINGS_SOURCES = {"schwab": schwab.HOLDINGS_SOURCE}
+
+
+def write_holdings(rows: dict[str, dict], seen: dict[str, list[dict]], now: datetime, path: Path) -> dict:
+    """What each linked broker's accounts hold, as read by THIS check (owner brief 2026-12-18 #69). For every broker
+    checked now: a fresh read replaces the entry; a check that could not read keeps the last good read with its own
+    time and says it was not refreshed (the page shows the age, never an empty account); a broker with no link on
+    this machine has no entry (the reader says "not linked" / "local connection only"). No account number, hash or
+    token: an entry that looks like it holds one is dropped and said. Owner-only file (0600), written whole."""
+    try:
+        raw = path.read_bytes()
+        old = json.loads(raw) if len(raw) <= 2_000_000 else {}
+    except (OSError, ValueError):
+        old = {}
+    brokers = dict(old.get("brokers")) if isinstance(old, dict) and isinstance(old.get("brokers"), dict) else {}
+    for b, row in rows.items():
+        if b in seen and row.get("stage") == CONNECTED:
+            entry = {"source": HOLDINGS_SOURCES.get(b, "read-only"), "as_of": _iso(now), "checked_at": _iso(now),
+                     "refreshed": True, "why": "", "accounts": seen[b]}
+            # the TEXT fields only: a market value of eight digits is a number, not an account number
+            words = " | ".join(str(v) for a in seen[b] for v in [a.get("label"), a.get("type")]
+                               + [x for p in a.get("positions", []) for x in (p.get("symbol"), p.get("asset"))])
+            if looks_secret(words):
+                entry = {**entry, "accounts": [], "refreshed": False,
+                         "why": "the answer looked like it held an account number or a credential; not written"}
+            brokers[b] = entry
+        elif row.get("stage") in (NOT_LINKED, NOT_SUPPORTED):
+            brokers.pop(b, None)                     # nothing on this machine can read it: no stale copy is kept
+        elif isinstance(brokers.get(b), dict):
+            brokers[b] = {**brokers[b], "checked_at": _iso(now), "refreshed": False,
+                          "why": printable(f"{row.get('stage')}: {row.get('detail') or 'no detail'}", 300)}
+        else:
+            brokers[b] = {"source": HOLDINGS_SOURCES.get(b, "read-only"), "as_of": None, "checked_at": _iso(now),
+                          "refreshed": False, "why": printable(f"{row.get('stage')}: {row.get('detail') or 'no detail'}", 300),
+                          "accounts": []}
+    state = {"written_at": _iso(now), "brokers": brokers}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(state, indent=1, default=str))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return state
+
+
 def _checks(store: FileSecrets, now: datetime, path: Path, only: str | None, clients: dict[str, Any] | None,
             say: Callable[[str], None] | None) -> dict:
     """Check every broker (or ``only``) and write the state. The caller holds the lock."""
     old = link_state.read(path).get("links", {})
     rows = {b: old[b] for b in BROKERS if isinstance(old.get(b), dict)}
+    seen: dict[str, list[dict]] = {}
     for b in BROKERS:
         if only in (None, b):
-            rows[b] = check(b, store, now, old.get(b), clients)
+            rows[b] = check(b, store, now, old.get(b), clients, holdings_sink=lambda accounts, b=b: seen.__setitem__(b, accounts))
             if say:
                 say(f"{b}: {rows[b]['stage']}" + (f" ({rows[b]['detail']})" if rows[b].get("detail") else ""))
-    return write_state(rows, now, path)
+    state = write_state(rows, now, path)
+    try:       # the holdings snapshot is the page's, not the link's: its failure never fails the link check
+        write_holdings({b: r for b, r in rows.items() if only in (None, b)}, seen, now, path.with_name(HOLDINGS_NAME))
+    except Exception as exc:  # noqa: BLE001 - said in the job's log; the link state above is already written
+        if say:
+            say(f"holdings snapshot not written ({type(exc).__name__})")
+    return state
 
 
 def run(store: FileSecrets, now: datetime, path: Path = STATE, only: str | None = None,

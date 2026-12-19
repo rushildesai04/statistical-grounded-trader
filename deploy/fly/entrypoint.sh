@@ -48,6 +48,10 @@ optbook_due() {  # false only when the options book's own note names a next acti
   esac
 }
 
+optdrill_due() {  # true only while a machinery drill is unfinished: a plan file and no done marker (2026-12-19)
+  [ -f reports/options_book/drill/plan.json ] && [ ! -f reports/options_book/drill/done ]
+}
+
 quietstep() {  # quietstep <folder> <script> <step>: logged like run(), never texted, never fails the job (2026-12-18)
   # The simulated options book and the broker-paper rehearsal: a failed step is "!!! exit" in the folder's run.log,
   # which the nightly report lists; neither holds real money, so neither pages.
@@ -171,6 +175,12 @@ if [ "${1:-}" = "job" ]; then
     # A file named OFF in reports/options_book stops the step at the next run.
     optionsbook) if optbook_due; then quietstep options_book options_book.py step; fi ;;
     optionsbookreport) quietstep options_book options_book.py report ;;
+    # Machinery drill of the options book (owner brief #69, 2026-12-19; sgt.options.drill): the same step code on a
+    # synthetic entry / exit pair, live quotes, its OWN ledger under reports/options_book/drill, labelled a drill
+    # everywhere and never counted as performance. Started by hand (`options_book.py drill-start`); while no drill is
+    # unfinished this job does not start the interpreter. The after-close run rewrites the drill's report so its
+    # session checks get their answer, and marks the drill finished once its exit session has closed.
+    optionsdrill) if optdrill_due; then quietstep options_book options_book.py drill-step; fi ;;
     # Execution rehearsal at the broker PAPER venue (owner brief 2026-12-18; scripts/pilot_paper.py): the real-money
     # pilot's own code (sgt.pilot.executor + book_real) for the turn-of-month book, against the paper venue, in its own
     # ledger file. Paper orders only: the module refuses any host but the paper one. `pilotpapercheck` is the

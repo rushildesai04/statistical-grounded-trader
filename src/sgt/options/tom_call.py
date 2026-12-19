@@ -15,13 +15,22 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
-from zoneinfo import ZoneInfo
 
-from sgt.intraday.calendar import default_calendar
 from sgt.options import book as bk
+from sgt.options import calendar as oc
 from sgt.options import chain as ch
 
-ET = ZoneInfo("America/New_York")
+ET = oc.ET
+
+# The turn-of-month window helpers moved to ``sgt.options.calendar`` (2026-12-19, to keep this module under ~500 lines
+# and to let a drill hand in a different event calendar). Re-exported so every existing import keeps working and the
+# ``tom_role`` == ``sms_control.tom_role`` test is unchanged.
+tom_role = oc.tom_role
+exit_month_of_entry = oc.exit_month_of_entry
+event_key = oc.event_key
+exit_session_for_month = oc.exit_session_for_month
+entry_session_for_exit_month = oc.entry_session_for_exit_month
+next_window = oc.next_window
 
 FEE_PER_CONTRACT = 0.65     # Schwab's advertised online options price; regulatory fees not included; not verified at a trade
 RULE = "options-book-v1 2026-12-18"
@@ -48,6 +57,19 @@ class Spec:
 
 
 SPEC = Spec()
+
+
+def book_calendar(cal: Any = None) -> oc.EventCalendar:
+    """The real book's event calendar: the turn-of-month window on the exchange calendar, built from the live SPEC so
+    the two never drift. ``step`` uses this when no other event calendar is handed in (a drill hands in its own)."""
+    return oc.EventCalendar(cal, lead_min=SPEC.snapshot_lead_min,
+                            exp_min_days_after_exit=SPEC.exp_min_days_after_exit, exp_window_days=SPEC.exp_window_days)
+
+
+def snapshot_window(day: date, cal: Any = None) -> tuple[datetime, datetime] | None:
+    """Kept for backward compatibility; delegates to the calendar module with the SPEC lead."""
+    from sgt.options.calendar import default_calendar
+    return oc.snapshot_window(day, cal or default_calendar(), SPEC.snapshot_lead_min)
 
 
 def spec_rows() -> list[list[str]]:
@@ -83,89 +105,6 @@ def spec_rows() -> list[list[str]]:
                        "notional of SPY shares (no fee), and no trade (0). Return on premium is leverage, not "
                        "selection."],
     ]
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# The turn-of-month window, as a pure function on the exchange calendar (equal to sms_control.tom_role).
-# --------------------------------------------------------------------------------------------------------------------
-
-def _valid(y: int, m: int, k: int) -> bool:
-    try:
-        date(y, m, k)
-        return True
-    except ValueError:
-        return False
-
-
-def _month_sessions(y: int, m: int, cal: Any) -> list[date]:
-    return [date(y, m, k) for k in range(1, 32) if _valid(y, m, k) and cal.is_session(date(y, m, k))]
-
-
-def tom_role(d: date, cal: Any = None) -> str | None:
-    """'entry' on the 2nd-to-last session of a month, 'exit' on the 3rd session (A3 windows). Equal to
-    scripts.sms_control.tom_role; a test pins the equality over a year of dates."""
-    cal = cal or default_calendar()
-    if not cal.is_session(d):
-        return None
-    sessions = _month_sessions(d.year, d.month, cal)
-    if len(sessions) >= 2 and d == sessions[-2]:
-        return "entry"
-    if len(sessions) >= 3 and d == sessions[2]:
-        return "exit"
-    return None
-
-
-def _next_month(y: int, m: int) -> tuple[int, int]:
-    return (y + 1, 1) if m == 12 else (y, m + 1)
-
-
-def _prev_month(y: int, m: int) -> tuple[int, int]:
-    return (y - 1, 12) if m == 1 else (y, m - 1)
-
-
-def exit_month_of_entry(d: date) -> str:
-    y, m = _next_month(d.year, d.month)
-    return f"{y:04d}-{m:02d}"
-
-
-def event_key(exit_month: str) -> str:
-    return f"opt:tom_call:{exit_month}"
-
-
-def _parse_exit_month(event: str) -> tuple[int, int]:
-    y, m = event.rsplit(":", 1)[1].split("-")
-    return int(y), int(m)
-
-
-def exit_session_for_month(y: int, m: int, cal: Any) -> date | None:
-    s = _month_sessions(y, m, cal)
-    return s[2] if len(s) >= 3 else None
-
-
-def entry_session_for_exit_month(y: int, m: int, cal: Any) -> date | None:
-    py, pm = _prev_month(y, m)
-    s = _month_sessions(py, pm, cal)
-    return s[-2] if len(s) >= 2 else None
-
-
-def snapshot_window(day: date, cal: Any) -> tuple[datetime, datetime] | None:
-    if not cal.is_session(day):
-        return None
-    close = cal.bounds(day).rth_close
-    return close - timedelta(minutes=SPEC.snapshot_lead_min), close
-
-
-def next_window(today: date, cal: Any = None) -> dict:
-    cal = cal or default_calendar()
-    d = today
-    for _ in range(420):
-        if tom_role(d, cal) == "entry":
-            ey, em = _next_month(d.year, d.month)
-            ex = exit_session_for_month(ey, em, cal)
-            return {"entry_session": d.isoformat(), "exit_session": ex.isoformat() if ex else None,
-                    "note": "the next turn-of-month entry; exit on the third session of the following month"}
-        d += timedelta(days=1)
-    return {"entry_session": None, "exit_session": None, "note": "no entry session in the look-ahead window"}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -240,18 +179,6 @@ def _iso(t: datetime | None) -> str | None:
     return t.astimezone(timezone.utc).isoformat(timespec="milliseconds") if t else None
 
 
-def _chain_dates(day: date, role: str | None, open_pos: dict | None, cal: Any) -> tuple[date, date]:
-    if open_pos is not None:
-        exp = date.fromisoformat(open_pos["expiration"])
-        return exp, exp
-    if role == "entry":
-        ey, em = _next_month(day.year, day.month)
-        ex = exit_session_for_month(ey, em, cal)
-        if ex is not None:
-            return ex + timedelta(days=SPEC.exp_min_days_after_exit), ex + timedelta(days=SPEC.exp_window_days)
-    return day + timedelta(days=SPEC.exp_min_days_after_exit), day + timedelta(days=SPEC.exp_window_days)
-
-
 def _day_label(day: date, entry_session: date, exit_session: date, expiration: date) -> str:
     if day == expiration:
         return "expiration"
@@ -262,19 +189,24 @@ def _day_label(day: date, entry_session: date, exit_session: date, expiration: d
     return "hold"
 
 
-def step(now: datetime, *, book: bk.Book, fetch: Fetch, report_path, off_path, cal: Any = None) -> str:
-    """One minute's decision. ``now`` is the decided-at moment (tz-aware). Writes the report before returning."""
-    cal = cal or default_calendar()
+def step(now: datetime, *, book: bk.Book, fetch: Fetch, report_path, off_path, cal: Any = None,
+         events: oc.EventCalendar | None = None) -> str:
+    """One minute's decision. ``now`` is the decided-at moment (tz-aware). Writes the report before returning.
+
+    ``events`` is the event calendar: the real book leaves it None and gets the turn-of-month calendar (unchanged
+    behaviour). A machinery drill hands in its own ``EventCalendar`` so a synthetic entry/exit pair stands in for the
+    window WITHOUT monkeypatching this function. The report is labelled with ``events.kind`` ("book" or "drill")."""
+    ec = events or book_calendar(cal)
     errors: list[str] = []
     try:
-        msg = _step_body(now, book, fetch, off_path, cal, errors)
+        msg = _step_body(now, book, fetch, off_path, ec, errors)
     except Exception as exc:  # noqa: BLE001 - a step never raises; the failure is a stored reason and a returned line
         errors.append(f"step error: {type(exc).__name__}: {exc}")
         msg = f"step error recorded: {type(exc).__name__}"
     from sgt.options import book_report      # lazy: book_report imports this module, so importing it at top would cycle
-    rep = book_report.build_report(book, now, cal, extra_errors=errors, switched_off=_is_off(off_path))
+    rep = book_report.build_report(book, now, ec.cal, extra_errors=errors, switched_off=_is_off(off_path), events=ec)
     bk.write_json(report_path, rep)
-    book_report.write_step_on(report_path, book, now, cal)
+    book_report.write_step_on(report_path, book, now, ec.cal)
     return msg
 
 
@@ -283,50 +215,51 @@ def _is_off(off_path) -> bool:
     return Path(off_path).exists()
 
 
-def _step_body(now: datetime, book: bk.Book, fetch: Fetch, off_path, cal: Any, errors: list[str]) -> str:
+def _step_body(now: datetime, book: bk.Book, fetch: Fetch, off_path, ec: oc.EventCalendar, errors: list[str]) -> str:
     if _is_off(off_path):
         return "switched off (OFF file present): no action taken"
     day = now.astimezone(ET).date()
-    if not cal.is_session(day):
+    if not ec.is_session(day):
         return f"{day}: not a session"
-    win = snapshot_window(day, cal)
+    win = ec.snapshot_window(day)
     if win is None:
         return f"{day}: not a session"
     due, close = win
     if now < due or now >= close:
         return f"{day}: outside the snapshot window"
 
-    role = tom_role(day, cal)
+    role = ec.role(day)
     open_pos = book.open_position()
     entry_due = False
     entry_event = None
+    entry_exit_session: date | None = None
     if role == "entry":
-        key = event_key(exit_month_of_entry(day))
+        key = ec.event_for_entry(day)
         if open_pos is None:
             entry_event = key
+            entry_exit_session = ec.exit_session_for_entry(day)
             entry_due = book.execution(f"{key}:entry") is None
         elif open_pos["event"] != key and book.event(key) is None:
-            _skip_entry(now, book, day, key, cal)        # an earlier position is still open: stored, never silent
+            # an earlier position is still open: stored, never silent
+            _skip_entry(now, book, day, key, ec.exit_session_for_entry(day))
 
     if not entry_due and open_pos is None:
         return f"{day}: nothing to do (no entry due, no open position)"
 
     held_strike = open_pos["strike"] if open_pos is not None else None
-    fetched = fetch(*_chain_dates(day, role, open_pos, cal), strike=held_strike)
+    fetched = fetch(*ec.chain_dates(day, role, open_pos), strike=held_strike)
     msgs: list[str] = []
     if entry_due and entry_event is not None:
-        msgs.append(_try_entry(now, book, fetched, day, entry_event, cal))
+        msgs.append(_try_entry(now, book, fetched, day, entry_event, entry_exit_session))
     open_pos = book.open_position()
     if open_pos is not None:
-        msgs.append(_manage(now, book, fetched, day, open_pos, close, cal))
+        msgs.append(_manage(now, book, fetched, day, open_pos, close))
     return f"{day}: " + "; ".join(m for m in msgs if m)
 
 
-def _skip_entry(now: datetime, book: bk.Book, day: date, event: str, cal: Any) -> None:
+def _skip_entry(now: datetime, book: bk.Book, day: date, event: str, exit_session: date | None) -> None:
     """An entry session that arrives while the previous event's contract is still held (its exit never found a usable
     bid): the new event is stored as not opened with that reason (2026-12-18 review). One position at a time."""
-    ey, em = _parse_exit_month(event)
-    exit_session = exit_session_for_month(ey, em, cal)
     reason = "the previous event's contract is still held"
     book.record_order(f"{event}:entry", {"event": event, "side": "buy", "status": "not_opened", "reason": reason,
                                          "decided_at": _iso(now), "updated_at": _iso(datetime.now(timezone.utc))})
@@ -342,10 +275,9 @@ def _order_base(now: datetime, fetched: ch.Fetched, u: ch.Underlying | None) -> 
             "updated_at": _iso(datetime.now(timezone.utc))}
 
 
-def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, event: str, cal: Any) -> str:
+def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, event: str,
+               exit_session: date | None) -> str:
     order_id = f"{event}:entry"
-    ey, em = _parse_exit_month(event)
-    exit_session = exit_session_for_month(ey, em, cal)
     entry_session = day
     chain = fetched.chain
     u = chain.underlying if chain else None
@@ -361,7 +293,9 @@ def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, eve
                                       "exit_session": exit_session.isoformat() if exit_session else None,
                                       "contract": contract, "qty": None, "status": "not_opened", "reason": reason,
                                       "premium_paid": None, "fees": None, "option_pnl": None, "stock_pnl": None,
-                                      "underlying_entry_ask": u.ask if u else None, "expiration": None})
+                                      "underlying_entry_ask": u.ask if u else None, "expiration": None,
+                                      "entry_fee": None, "entry_delta": opt.delta if opt else None,
+                                      "entry_spread": None, "exit_spread": None})
         return f"entry not opened: {reason}"
 
     if chain is None or u is None:
@@ -388,29 +322,33 @@ def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, eve
         return refuse("premium above the cap", opt.symbol, opt)
 
     fee = round(qty * SPEC.fee_per_contract, 2)
+    # Cost lines (dollars), stored at entry so the report never recomputes a quote: the half-spread paid crossing the
+    # ask (ask - mid) and the vendor's reported delta (kept only as a labelled model figure, never used in a rule).
+    entry_spread = round(max(opt.ask - opt.mid, 0.0) * qty * 100, 2)
+    entry_delta = opt.delta
     base = _order_base(now, fetched, u)
-    book.record_order(order_id, {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty,
-                                 "status": "open", "reason": "opened", "quote_at": _iso(opt.quote_at()),
-                                 "price": opt.ask, "fee": fee, "bid_size": opt.bid_size, "ask_size": opt.ask_size,
-                                 "delta": opt.delta})
-    book.record_execution(order_id, {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty,
-                                     "price": opt.ask, "fee": fee, "quote_at": _iso(opt.quote_at()),
-                                     "bid_size": opt.bid_size, "ask_size": opt.ask_size})
-    book.open_the_position({"event": event, "contract": opt.symbol, "underlying": SPEC.underlying, "type": "CALL",
-                            "strike": opt.strike, "expiration": exp.isoformat(), "multiplier": opt.multiplier,
-                            "qty": qty, "entry_price": opt.ask, "entry_at": _iso(now), "entry_fee": fee,
-                            "premium_paid": round(premium, 2), "underlying_entry_ask": u.ask,
-                            "entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
-                            "status": "open", "days_to_expiration": opt.days_to_expiration})
-    book.upsert_event(event, {"entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
-                              "contract": opt.symbol, "qty": qty, "status": "open", "reason": None,
-                              "premium_paid": round(premium, 2), "fees": fee, "option_pnl": None, "stock_pnl": None,
-                              "underlying_entry_ask": u.ask, "underlying_exit_bid": None, "expiration": exp.isoformat(),
-                              "intrinsic": None, "note": None})
+    order = {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty, "status": "open",
+             "reason": "opened", "quote_at": _iso(opt.quote_at()), "price": opt.ask, "fee": fee,
+             "bid_size": opt.bid_size, "ask_size": opt.ask_size, "delta": opt.delta}
+    execution = {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty, "price": opt.ask,
+                 "fee": fee, "quote_at": _iso(opt.quote_at()), "bid_size": opt.bid_size, "ask_size": opt.ask_size}
+    position = {"event": event, "contract": opt.symbol, "underlying": SPEC.underlying, "type": "CALL",
+                "strike": opt.strike, "expiration": exp.isoformat(), "multiplier": opt.multiplier, "qty": qty,
+                "entry_price": opt.ask, "entry_at": _iso(now), "entry_fee": fee, "premium_paid": round(premium, 2),
+                "underlying_entry_ask": u.ask, "entry_session": entry_session.isoformat(),
+                "exit_session": exit_session.isoformat(), "status": "open",
+                "days_to_expiration": opt.days_to_expiration, "entry_delta": entry_delta}
+    event_fields = {"entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
+                    "contract": opt.symbol, "qty": qty, "status": "open", "reason": None,
+                    "premium_paid": round(premium, 2), "fees": fee, "option_pnl": None, "stock_pnl": None,
+                    "underlying_entry_ask": u.ask, "underlying_exit_bid": None, "expiration": exp.isoformat(),
+                    "intrinsic": None, "note": None, "entry_fee": fee, "entry_delta": entry_delta,
+                    "entry_spread": entry_spread, "exit_spread": None}
+    book.open_entry(order_id, order, execution, position, event, event_fields)
     return f"entry opened: {qty} x {opt.symbol} at ask {opt.ask}"
 
 
-def _manage(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, pos: dict, close: datetime, cal: Any) -> str:
+def _manage(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, pos: dict, close: datetime) -> str:
     event = pos["event"]
     contract = pos["contract"]
     expiration = date.fromisoformat(pos["expiration"])
@@ -481,22 +419,26 @@ def _book_exit(now: datetime, book: bk.Book, fetched: ch.Fetched, pos: dict, exi
     total_fees = round((pos["entry_fee"] or 0.0) + fee, 2)
     option_pnl = round(proceeds - pos["premium_paid"] - total_fees, 2)
     stock_pnl = round(qty * 100 * (underlying_bid - pos["underlying_entry_ask"]), 2) if underlying_bid is not None else None
+    # Half-spread given up crossing to the bid (mid - bid) in dollars; None when no live quote backed the exit.
+    exit_spread = round(max(opt.mid - exit_bid, 0.0) * qty * 100, 2) if opt is not None else None
+    ev0 = book.event(event) or {}
     base = _order_base(now, fetched, u)
-    book.record_order(order_id, {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty,
-                                 "status": "closed", "reason": note, "quote_at": _iso(opt.quote_at()) if opt else None,
-                                 "price": exit_bid, "fee": fee, "bid_size": opt.bid_size if opt else None,
-                                 "ask_size": opt.ask_size if opt else None, "delta": opt.delta if opt else None})
-    book.record_execution(order_id, {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty,
-                                     "price": exit_bid, "fee": fee, "quote_at": _iso(opt.quote_at()) if opt else None,
-                                     "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None})
-    book.set_position_mark(event, mark_bid=exit_bid, mark_mid=opt.mid if opt else None, mark_at=_iso(opt.quote_at()) if opt else None,
-                           stale=False, days_to_expiration=None, feed="schwab-chain")
-    book.set_position_status(event, "closed")
-    ev = book.event(event) or {}
-    book.upsert_event(event, {"entry_session": pos["entry_session"], "exit_session": pos["exit_session"],
-                              "contract": pos["contract"], "qty": qty, "status": "closed", "reason": note,
-                              "premium_paid": pos["premium_paid"], "fees": total_fees, "option_pnl": option_pnl,
-                              "stock_pnl": stock_pnl, "underlying_entry_ask": pos["underlying_entry_ask"],
-                              "underlying_exit_bid": underlying_bid, "expiration": pos["expiration"],
-                              "intrinsic": intrinsic, "note": note})
+    order = {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty, "status": "closed",
+             "reason": note, "quote_at": _iso(opt.quote_at()) if opt else None, "price": exit_bid, "fee": fee,
+             "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None,
+             "delta": opt.delta if opt else None}
+    execution = {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty, "price": exit_bid,
+                 "fee": fee, "quote_at": _iso(opt.quote_at()) if opt else None,
+                 "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None}
+    event_fields = {"entry_session": pos["entry_session"], "exit_session": pos["exit_session"],
+                    "contract": pos["contract"], "qty": qty, "status": "closed", "reason": note,
+                    "premium_paid": pos["premium_paid"], "fees": total_fees, "option_pnl": option_pnl,
+                    "stock_pnl": stock_pnl, "underlying_entry_ask": pos["underlying_entry_ask"],
+                    "underlying_exit_bid": underlying_bid, "expiration": pos["expiration"], "intrinsic": intrinsic,
+                    "note": note, "entry_fee": pos.get("entry_fee"), "entry_delta": ev0.get("entry_delta"),
+                    "entry_spread": ev0.get("entry_spread"), "exit_spread": exit_spread}
+    mark = {"mark_bid": exit_bid, "mark_mid": opt.mid if opt else None,
+            "mark_at": _iso(opt.quote_at()) if opt else None, "stale": False, "days_to_expiration": None,
+            "feed": "schwab-chain"}
+    book.close_exit(order_id, order, execution, event, event_fields, mark=mark)
     return f"{note}: sold {qty} x {pos['contract']} at bid {exit_bid} (option ${option_pnl}, stock ${stock_pnl})"

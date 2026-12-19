@@ -1,5 +1,8 @@
 # Activation request: turn-of-month SPY, real money, at Schwab (2026-12-18)
 
+> Superseded 2026-12-19 by `activation_request_2026-12-19.md` (owner brief #69: labelled a small execution
+> pilot; tested and observed kept apart; first checks after authorization listed). Kept unchanged below as history.
+
 Owner brief #68, item 4. One request. Nothing in it is switched on: real-money order submission stays disabled until
 the owner says so. The ranking behind the choice is `book_ranking_2026-12-18.md`.
 

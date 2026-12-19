@@ -78,3 +78,68 @@ session's leg, so some months will show "not opened"; those rows are part of the
 `optionsbook` at 15:55 to 15:59 and 12:55 to 12:59 ET, `optionsbookreport` after the close. A file
 `reports/options_book/OFF` stops every action. The Books page shows the contracts, orders, events and limitations
 in its Options section.
+
+## Operational verification, 2026-12-19 (owner brief #69)
+
+The rules above are unchanged. What changed is how much of the path is shown to work before the first registered
+event on 2026-12-30, and what each event reports. Four kinds of statement are kept apart:
+
+| Kind | State on 2026-12-19 |
+|---|---|
+| Deployed | The book, its two jobs and its Books-page section (release v171, 2026-12-18). The changes of this section are in the branch that follows and are "deployed" only once the running release is verified by hash |
+| Demonstrated with synthetic events | 22 of 22 lifecycle scenarios pass (`python scripts/options_book.py scenarios`; also run by the test suite). Synthetic option-chain answers in Schwab's own shape, the real parse / rule / ledger / report code |
+| Demonstrated on live broker quotes | Nothing yet. A machinery drill is the first: see below |
+| Economic evidence | None. Zero events. The first registered entry is Wednesday 2026-12-30, 15:55 to 15:59 ET; its exit is 2027-01-06 |
+
+### The scenario suite
+
+| Area | What is shown |
+|---|---|
+| Contract selection | Nearest expiration at least 7 days after the planned exit; highest strike at or below 98% of the underlying mid; chosen before any outcome |
+| Non-standard contracts | Mini, adjusted, wrong multiplier, wrong root, non-standard deliverable, non-American exercise: each refused and counted |
+| Session timing | Nothing before 15:55 ET; the first usable minute acts and later minutes do nothing; a half day uses 12:55 to 12:59; an ordinary session does nothing |
+| Quote freshness and size | A quote older than 5 s is refused with its reason and retried the next minute; ask size 0 refuses an entry, bid size 0 refuses an exit; an option wider than 5% of its mid is refused |
+| Multiplier and sizing | 100 shares a contract; whole contracts only, floor(capital / (100 x underlying ask)); a premium above 5% of capital is not opened |
+| Entry | Priced at the ask plus $0.65 a contract; the report says "priced", never "filled" |
+| Management | A daily mark at the bid; a session with no usable quote carries the last bid and flags it stale |
+| Exit | Priced at the bid; an exit with no usable bid stays open and is retried; from 2 days before expiration the width and size rules drop and the position is forced out at the bid |
+| Expiry | A contract past its expiration with no quote is booked at 0 (the lower bound) and frees the book |
+| Restart | The same minute twice leaves one order, one execution, one position; a write that fails part-way rolls back whole (order, execution, position and event are one transaction since this date); a new process continues a held position |
+| Missing data | A failing fetch, an empty chain, a missing underlying quote and a vanished held contract are each recorded with a reason; nothing crashes; an entry due while an earlier contract is still held is stored "not opened" once |
+
+### The machinery drill
+
+`python scripts/options_book.py drill-start --entry <session> --exit <session>` runs the SAME step, ledger and
+report code on a synthetic entry / exit pair, against live quotes from the read-only Schwab link, on its own ledger
+(`reports/options_book/drill/`). Everything it writes is labelled "machinery drill: synthetic event dates, live
+quotes; not a strategy event and not performance". Its rows cannot reach the book's ledger, totals or comparison
+(two files; a test pins that the book ignores a drill plan). Runner job `optionsdrill`: the book's own minutes plus
+one run after the close; it starts nothing unless a drill is unfinished. A drill's dates are chosen by us, so its
+result says nothing about the turn-of-month effect: it shows whether live chains pass the quote rules at 15:55 ET,
+whether a contract is selected, and what the spread costs on that day.
+
+### What each event now reports
+
+| Figure | Definition |
+|---|---|
+| Premium capital | premium paid + entry fee: what the option position can lose |
+| Underlying exposure | contracts x 100 x the underlying ask at entry: what the position moves like |
+| Return on premium, return on exposure | the same P&L over each of the two |
+| Entry spread, exit spread | (ask - mid) and (mid - bid) at the two snapshots, in dollars: the measured cost of crossing |
+| Fees | $0.65 a contract a side (advertised; not verified at a trade; regulatory fees not included) |
+| Broker delta at entry | the chain's own figure, shown as the vendor's number; no rule uses it |
+| Same-notional shares | the same snapshots, no fee. It matches the exposure, not the capital at risk: the shares risk the full notional, the option risks its premium and fees. The report says so beside the comparison |
+
+The claim stays exact: the turn-of-month test was run on SPY shares. It is not evidence that the call earns after
+option spreads, time decay and fees. This book exists to measure that, at about 12 events a year.
+
+### Monitoring of the next observations
+
+For every entry and exit session of the last 14 days the report gives one of three answers: verified (the record the
+session should have left is in the ledger, including a "not opened" with its reason), problem (no record, or a
+record without a reason), incomplete (the session has not closed). A problem, an unreadable report, or a report not
+rewritten after the close is named in the nightly report's "needs you" block (`sgt.options.monitor`), for the book
+and, while one runs, for the drill. No person has to open the site for a missed session to be noticed.
+
+Module map after this date: `sgt.options.calendar` (the window and the event calendar), `drill`, `scenarios`,
+`monitor`; `scripts/options_book.py` gains `scenarios`, `drill-start`, `drill-step`.

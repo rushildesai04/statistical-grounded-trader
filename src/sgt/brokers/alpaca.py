@@ -88,6 +88,7 @@ class AlpacaBroker(BrokerAdapter):
         account_id: str,
         paper: bool,
         client: httpx.AsyncClient | None = None,
+        key_names: tuple[str, str] | None = None,
     ) -> None:
         self.account_id = account_id
         self.paper = paper
@@ -97,6 +98,13 @@ class AlpacaBroker(BrokerAdapter):
         self._timeout = settings.http_timeout_s
         key_name = "alpaca_key_id" if paper else "alpaca_live_key_id"
         secret_name = "alpaca_secret_key" if paper else "alpaca_live_secret_key"
+        if key_names is not None:
+            # 2026-12-19 (owner brief #69): a SECOND paper account's own key pair (each Alpaca paper account has its
+            # own keys), so a rehearsal never trades in the account another record plans from. Paper only: the live
+            # account's secret names are fixed above and cannot be redirected.
+            if not paper:
+                raise ValueError("key_names is for a paper account only")
+            key_name, secret_name = key_names
         self._key_id = get_secret(key_name)
         self._secret_key = get_secret(secret_name)
         assert self._key_id is not None and self._secret_key is not None

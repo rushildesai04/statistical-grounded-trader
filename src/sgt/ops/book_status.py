@@ -52,6 +52,7 @@ GROUP_IDS = [g["id"] for g in GROUPS]
 
 NO_REAL_POSITION = ("No position has been opened by this system at a broker. Real order submission is switched off.")
 OPTIONS_LABEL = "simulated: priced at quotes, no order sent"
+OPTIONS_DRILL_LABEL = "machinery drill: synthetic event dates, live quotes; not a strategy event and not performance"
 PILOT_PAPER_LABEL = "paper venue: the broker's simulated fills; shows order handling, not real fills"
 
 # Each book's status, evidence, next decision and material unresolved limitations (owner brief 2026-12-18). The
@@ -296,6 +297,7 @@ def pilot_paper_section(root: Path) -> dict:
         return {"present": True, "label": PILOT_PAPER_LABEL,
                 "rule": _s(data.get("rule")), "generated_at": _t(data.get("generated_at")),
                 "venue": _s(data.get("venue"), 60), "strategy": _s(data.get("strategy"), 60),
+                "account": _s(data.get("account"), 160),
                 "cap": _n(data.get("cap")), "kill": _b(data.get("kill")),
                 "positions": [{"symbol": _s(p.get("symbol"), 16), "qty": _i(p.get("qty")),
                                "cost": _n(p.get("cost")), "mark": _n(p.get("mark")), "value": _n(p.get("value"))}
@@ -331,21 +333,30 @@ def _check(x) -> dict | None:
 
 # --- options book --------------------------------------------------------------------------------------------
 def options_section(root: Path) -> dict:
-    """``<reports>/options_book/book.json`` (a simulated option book, priced at quotes, no order sent). Missing ->
-    no file yet; corrupt, oversized or wrong-shaped -> could not be read. Every contract-level record is kept as
-    plain, bounded, strictly typed values; the page escapes them."""
-    path = Path(root) / "options_book" / "book.json"      # root = the reports folder, as positions.build derives it
+    """The simulated options book (``<reports>/options_book/book.json``) plus, under ``drill``, the machinery drill
+    (``drill/book.json``) as a separate clearly-labelled sub-block. Each is read strictly and bounded; a drill row can
+    never mix into the real book here because they are two files, parsed apart."""
+    reports = Path(root) / "options_book"
+    main = _parse_options(reports / "book.json", OPTIONS_LABEL, "no options book file yet")
+    main["drill"] = _parse_options(reports / "drill" / "book.json", OPTIONS_DRILL_LABEL, "no drill has run yet")
+    return main
+
+
+def _parse_options(path: Path, label: str, missing_msg: str) -> dict:
+    """One options-book report file (the real book or a drill), strict and bounded. Missing -> not present; corrupt,
+    oversized or wrong-shaped -> could not be read. Every contract-level record is a plain, bounded, typed value."""
     try:
         data = _load(path)
     except FileNotFoundError:
-        return {"present": False, "missing": "no options book file yet"}
+        return {"present": False, "missing": missing_msg}
     except (OSError, ValueError):
-        log.warning("books page: options book %s unreadable", path)
+        log.warning("books page: options file %s unreadable", path)
         return {"present": False, "error": "could not be read"}
     try:
         if not isinstance(data, dict):
             raise ValueError("not an object")
-        return {"present": True, "label": OPTIONS_LABEL,
+        return {"present": True, "label": label, "kind": _enum(data.get("kind"), {"book", "drill"}),
+                "kind_note": _s(data.get("kind_note")),
                 "rule": _s(data.get("rule")), "generated_at": _t(data.get("generated_at")),
                 "strategy": _strategy(data.get("strategy")),
                 "capital": _n(data.get("capital")), "cash": _n(data.get("cash")), "value": _n(data.get("value")),
@@ -355,11 +366,12 @@ def options_section(root: Path) -> dict:
                 "orders": [_opt_order(o) for o in _list(data.get("orders")) if isinstance(o, dict)],
                 "events": [_opt_event(e) for e in _list(data.get("events")) if isinstance(e, dict)],
                 "marks": [_opt_mark(m) for m in _list(data.get("marks")) if isinstance(m, dict)],
+                "checks": [_opt_check(c) for c in _list(data.get("checks"), MAX_SPEC) if isinstance(c, dict)],
                 "realized": _n(data.get("realized")), "unrealized": _n(data.get("unrealized")),
                 "fees": _n(data.get("fees")), "comparison": _opt_comparison(data.get("comparison")),
                 "limitations": _strs(data.get("limitations")), "errors": _strs(data.get("errors"))}
     except Exception:  # noqa: BLE001 - hostile bytes: the section says so, never raises
-        log.warning("books page: options book %s had an unexpected shape", path)
+        log.warning("books page: options file %s had an unexpected shape", path)
         return {"present": False, "error": "could not be read"}
 
 
@@ -386,7 +398,9 @@ def _opt_position(p: dict) -> dict:
             "qty": _i(p.get("qty")), "entry_price": _n(p.get("entry_price")), "entry_at": _t(p.get("entry_at")),
             "mark_bid": _n(p.get("mark_bid")), "mark_mid": _n(p.get("mark_mid")), "mark_at": _t(p.get("mark_at")),
             "feed": _s(p.get("feed"), 40), "stale": _b(p.get("stale")), "unrealized": _n(p.get("unrealized")),
-            "days_to_expiration": _i(p.get("days_to_expiration"))}
+            "days_to_expiration": _i(p.get("days_to_expiration")), "broker_delta": _n(p.get("broker_delta")),
+            "underlying_exposure": _n(p.get("underlying_exposure")),
+            "underlying_entry_ask": _n(p.get("underlying_entry_ask"))}
 
 
 def _opt_order(o: dict) -> dict:
@@ -402,8 +416,13 @@ def _opt_event(e: dict) -> dict:
     return {"event": _s(e.get("event"), 60), "entry_session": _s(e.get("entry_session"), 10),
             "exit_session": _s(e.get("exit_session"), 10), "contract": _s(e.get("contract"), 40),
             "qty": _i(e.get("qty")), "status": _enum(e.get("status"), {"open", "closed", "not_opened"}),
-            "premium_paid": _n(e.get("premium_paid")), "fees": _n(e.get("fees")),
-            "option_pnl": _n(e.get("option_pnl")), "stock_pnl": _n(e.get("stock_pnl"))}
+            "premium_paid": _n(e.get("premium_paid")), "entry_fee": _n(e.get("entry_fee")), "fees": _n(e.get("fees")),
+            "option_pnl": _n(e.get("option_pnl")), "stock_pnl": _n(e.get("stock_pnl")),
+            "return_on_premium": _n(e.get("return_on_premium")), "return_on_exposure": _n(e.get("return_on_exposure")),
+            "option_capital": _n(e.get("option_capital")), "option_max_loss": _n(e.get("option_max_loss")),
+            "stock_capital": _n(e.get("stock_capital")), "underlying_exposure": _n(e.get("underlying_exposure")),
+            "broker_delta": _n(e.get("broker_delta")), "entry_spread": _n(e.get("entry_spread")),
+            "exit_spread": _n(e.get("exit_spread"))}
 
 
 def _opt_mark(m: dict) -> dict:
@@ -411,8 +430,17 @@ def _opt_mark(m: dict) -> dict:
             "quote_at": _t(m.get("quote_at")), "stale": _b(m.get("stale"))}
 
 
+def _opt_check(c: dict) -> dict:
+    return {"session": _s(c.get("session"), 10), "role": _enum(c.get("role"), {"entry", "exit"}),
+            "state": _enum(c.get("state"), {"verified", "problem", "incomplete"}), "detail": _s(c.get("detail"))}
+
+
 def _opt_comparison(x) -> dict | None:
     if not isinstance(x, dict):
         return None
     return {"events_closed": _i(x.get("events_closed")), "option_net": _n(x.get("option_net")),
-            "stock_net": _n(x.get("stock_net")), "note": _s(x.get("note"))}
+            "stock_net": _n(x.get("stock_net")), "premium_capital": _n(x.get("premium_capital")),
+            "underlying_exposure": _n(x.get("underlying_exposure")),
+            "return_on_premium": _n(x.get("return_on_premium")), "return_on_exposure": _n(x.get("return_on_exposure")),
+            "option_max_loss": _n(x.get("option_max_loss")), "stock_capital": _n(x.get("stock_capital")),
+            "note": _s(x.get("note"))}

@@ -15,6 +15,8 @@ callback, not a secret), ``schwab_refresh_token``, ``schwab_refresh_issued_at``,
 from __future__ import annotations
 
 import contextlib
+import math
+import re
 import secrets as pysecrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -249,10 +251,57 @@ def _token(store: Secrets, client=None, now: datetime | None = None) -> tuple[st
     return asyncio.run(go())
 
 
+MAX_ACCOUNTS, MAX_POSITIONS = 10, 200
+HOLDINGS_SOURCE = "Schwab Trader API, read-only (GET accounts with positions)"
+
+
+def _num(x: object) -> float | None:
+    """A finite number, else None (a bool is not a number; a broker's string is not trusted to be one)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return float(x) if math.isfinite(x) and abs(x) < 1e12 else None
+
+
+def holdings(body: object) -> list[dict]:
+    """What the accounts answer says each account holds, for the owner's own page (owner brief 2026-12-18 #69: "A
+    disabled SGT order switch does not establish that my broker accounts have no holdings"). Read-only facts as the
+    broker gave them: account type, three balance fields, and each position's symbol, asset type, signed quantity,
+    market value and average price. An account is named by its LAST TWO DIGITS only: no account number, no hash.
+    A field that is absent or not a finite number is None ("not given"), never 0. Bounded; a wrong shape gives []."""
+    out: list[dict] = []
+    for a in (body if isinstance(body, list) else [])[:MAX_ACCOUNTS]:
+        acct = a.get("securitiesAccount") if isinstance(a, dict) else None
+        if not isinstance(acct, dict):
+            continue
+        digits = re.sub(r"\D", "", printable(acct.get("accountNumber") or "", 40))
+        bal = acct.get("currentBalances") if isinstance(acct.get("currentBalances"), dict) else {}
+        positions = []
+        raw = acct.get("positions") if isinstance(acct.get("positions"), list) else []
+        for p in raw[:MAX_POSITIONS]:
+            inst = p.get("instrument") if isinstance(p, dict) and isinstance(p.get("instrument"), dict) else None
+            if inst is None:
+                continue
+            long_q, short_q = _num(p.get("longQuantity")), _num(p.get("shortQuantity"))
+            positions.append({
+                "symbol": re.sub(r"\s+", " ", printable(inst.get("symbol") or "?", 32)).strip() or "?",
+                "asset": printable(inst.get("assetType") or "not given", 24),
+                "qty": None if long_q is None and short_q is None else (long_q or 0.0) - (short_q or 0.0),
+                "value": _num(p.get("marketValue")), "avg_price": _num(p.get("averagePrice"))})
+        out.append({"label": f"account ending {digits[-2:]}" if len(digits) >= 2 else "account (ending not given)",
+                    "type": printable(acct.get("type") or "not given", 20),
+                    "cash": _num(bal.get("cashBalance")), "available": _num(bal.get("cashAvailableForTrading")),
+                    "value": _num(bal.get("liquidationValue")),
+                    "positions": positions, "more_positions": max(0, len(raw) - MAX_POSITIONS)})
+    return out
+
+
 def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symbol: str = "AAPL",
-           token_client=None) -> Status:
+           token_client=None, holdings_sink: Callable[[list[dict]], None] | None = None) -> Status:
     """Ask Schwab, read-only, what this connection can do. Each capability is "yes" with what was seen, "unavailable"
-    with the HTTP status, or "not verified". A sign-in that works proves none of the others."""
+    with the HTTP status, or "not verified". A sign-in that works proves none of the others.
+
+    ``holdings_sink`` (the runner's check only): handed what the accounts answer holds (``holdings``), from the SAME
+    request this check already makes; it is never put in the Status, whose capabilities are printed and saved."""
     st = status(store, now)
     if st.stage not in (CONNECTED,):
         return st
@@ -282,6 +331,8 @@ def verify(store: Secrets, http: ReadOnlyHttp, now: datetime | None = None, symb
         caps["positions and balances"] = f"yes: {len(accts)} account(s), type {', '.join(kinds) or 'not given'}, {npos} position(s)"
         caps["account permissions"] = ("margin account present" if "MARGIN" in kinds else "cash account(s) only: no short selling"
                                        ) + "; option level and short approval are not given by this answer"
+        if holdings_sink is not None:
+            holdings_sink(holdings(body))
     else:
         caps["positions and balances"] = f"{UNAVAILABLE} (HTTP {code})"
     code, body = http.get("/marketdata/v1/quotes", headers=h, params={"symbols": symbol, "fields": "quote,reference"})
