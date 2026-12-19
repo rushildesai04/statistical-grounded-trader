@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None, *, say=print) -> int:
         return scenarios.run(say=say)
     if a.action in ("drill-start", "drill-step"):
         from sgt.options import drill
-        return drill.main(a, now, say=say)
+        return drill.main(a, now, make_fetch=_make_fetch, say=say)
 
     book = bk.Book()
     try:

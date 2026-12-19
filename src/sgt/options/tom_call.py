@@ -204,7 +204,7 @@ def step(now: datetime, *, book: bk.Book, fetch: Fetch, report_path, off_path, c
         errors.append(f"step error: {type(exc).__name__}: {exc}")
         msg = f"step error recorded: {type(exc).__name__}"
     from sgt.options import book_report      # lazy: book_report imports this module, so importing it at top would cycle
-    rep = book_report.build_report(book, now, ec.cal, extra_errors=errors, switched_off=_is_off(off_path), kind=ec.kind)
+    rep = book_report.build_report(book, now, ec.cal, extra_errors=errors, switched_off=_is_off(off_path), events=ec)
     bk.write_json(report_path, rep)
     book_report.write_step_on(report_path, book, now, ec.cal)
     return msg

@@ -34,12 +34,12 @@ LIMITATIONS = [
 DRILL_NOTE = ("machinery drill: synthetic event dates, live quotes; not a strategy event and not performance")
 
 
-def _next_for_report(open_positions: list[dict], today, cal: Any) -> dict:
+def _next_for_report(open_positions: list[dict], today, ec: Any) -> dict:
     if open_positions:
         p = open_positions[-1]
         return {"entry_session": p["entry_session"], "exit_session": p["exit_session"],
                 "note": f"holding {p['contract']}; exit on the third session, expiration {p['expiration']}"}
-    return tc.next_window(today, cal)
+    return ec.next_window(today)
 
 
 def step_on(book: bk.Book, now: datetime, cal: Any = None) -> str:
@@ -213,7 +213,7 @@ def build_report(book: bk.Book, now: datetime, cal: Any = None, *, extra_errors:
     state = "flat"
     if open_positions:
         state = "stale" if any(p["mark_stale"] for p in open_positions) else "open"
-    nxt = _next_for_report(open_positions, today, cal)
+    nxt = _next_for_report(open_positions, today, ec)
     if switched_off:
         nxt = {**nxt, "note": "the book is switched off (OFF file present); step takes no action. " + nxt["note"]}
 
