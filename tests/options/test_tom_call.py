@@ -375,26 +375,38 @@ def test_report_contract_keys_and_types(tmp_path):
     b, rp, op = _open(tmp_path)
     tc.step(EXIT, book=b, fetch=_fake_fetch(_exit_body(EXIT, opt_bid=15.0), EXIT), report_path=rp, off_path=op)
     rep = br.build_report(b, EXIT)
-    assert set(rep) == {"rule", "generated_at", "strategy", "capital", "cash", "value", "state", "next", "positions",
-                        "orders", "events", "marks", "realized", "unrealized", "fees", "comparison", "limitations",
-                        "errors"}
-    assert rep["rule"] == tc.RULE
+    assert set(rep) == {"rule", "kind", "generated_at", "strategy", "capital", "cash", "value", "state", "next",
+                        "positions", "orders", "events", "marks", "realized", "unrealized", "fees", "comparison",
+                        "checks", "limitations", "errors"}
+    assert rep["rule"] == tc.RULE and rep["kind"] == "book"
     assert set(rep["strategy"]) == {"key", "name", "underlying", "spec"}
     assert isinstance(rep["strategy"]["spec"], list) and all(len(r) == 2 for r in rep["strategy"]["spec"])
     assert rep["state"] == "flat" and rep["capital"] == 100_000.0
     assert set(rep["next"]) == {"entry_session", "exit_session", "note"}
     for e in rep["events"]:
         assert set(e) == {"event", "entry_session", "exit_session", "contract", "qty", "status", "premium_paid",
-                          "fees", "option_pnl", "stock_pnl"}
+                          "entry_fee", "fees", "option_pnl", "stock_pnl", "return_on_premium", "return_on_exposure",
+                          "option_capital", "option_max_loss", "stock_capital", "stock_max_loss", "underlying_exposure",
+                          "broker_delta", "entry_spread", "exit_spread", "underlying_entry_ask", "underlying_exit_bid"}
     for o in rep["orders"]:
         assert set(o) == {"id", "event", "contract", "side", "qty", "status", "reason", "decided_at", "quote_at",
                           "price", "fee", "underlying_bid", "underlying_ask"}
     for m in rep["marks"]:
         assert set(m) == {"session", "value", "day", "quote_at", "stale"}
-    assert set(rep["comparison"]) == {"events_closed", "option_net", "stock_net", "note"}
+    assert set(rep["comparison"]) == {"events_closed", "option_net", "stock_net", "premium_capital",
+                                      "underlying_exposure", "return_on_premium", "return_on_exposure",
+                                      "option_max_loss", "stock_capital", "note"}
     assert rep["comparison"]["events_closed"] == 1 and rep["comparison"]["option_net"] == 258.70
     assert "leverage, not selection" in rep["comparison"]["note"]
-    assert len(rep["limitations"]) == 5 and "no order sent" in rep["limitations"][0]
+    # two bases: return on premium capital (premium 1240 + entry fee 0.65) and on underlying exposure (1 x 100 x 720.05)
+    ev = rep["events"][0]
+    assert ev["return_on_premium"] == round(258.70 / (1240.0 + 0.65), 4)
+    assert ev["return_on_exposure"] == round(258.70 / (100 * 720.05), 4)
+    assert ev["option_max_loss"] == round(1240.0 + 1.30, 2) and ev["stock_capital"] == round(100 * 720.05, 2)
+    assert ev["entry_spread"] == round((12.4 - 12.2) * 100, 2) and ev["exit_spread"] is not None
+    assert ev["broker_delta"] == 0.52            # broker-reported, kept as a labelled vendor figure, never a rule
+    assert len(rep["limitations"]) == 6 and "no order sent" in rep["limitations"][0]
+    assert any("not evidence that the call earns" in lm for lm in rep["limitations"])
 
 
 def test_the_site_reader_accepts_every_word_the_report_writes(tmp_path):
@@ -437,7 +449,8 @@ def test_report_open_state_and_positions(tmp_path):
     assert len(rep["positions"]) == 1
     p = rep["positions"][0]
     assert set(p) == {"contract", "underlying", "type", "strike", "expiration", "multiplier", "qty", "entry_price",
-                      "entry_at", "mark_bid", "mark_mid", "mark_at", "feed", "stale", "unrealized", "days_to_expiration"}
+                      "entry_at", "mark_bid", "mark_mid", "mark_at", "feed", "stale", "unrealized",
+                      "days_to_expiration", "broker_delta", "underlying_exposure", "underlying_entry_ask"}
     assert p["type"] == "CALL" and p["contract"] == HELD
 
 

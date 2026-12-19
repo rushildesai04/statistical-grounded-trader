@@ -68,6 +68,46 @@ def test_write_json_atomic(tmp_path):
     assert not list(p.parent.glob(".*.tmp"))
 
 
+def test_migration_adds_the_two_basis_columns_to_a_pre_brief69_ledger(tmp_path):
+    """Owner brief #69, 2026-12-19: the performance / cost columns are added by an idempotent migration so a ledger the
+    pre-#69 code wrote keeps its rows and gains the columns (NULL for every existing row)."""
+    import sqlite3
+
+    d = tmp_path / "options_book"
+    d.mkdir(parents=True)
+    path = d / "book.db"
+    # the events / positions tables EXACTLY as the pre-#69 schema created them (no entry_fee/entry_delta/spreads)
+    old = sqlite3.connect(str(path))
+    old.executescript("""
+        CREATE TABLE events (
+            event TEXT PRIMARY KEY, entry_session TEXT NOT NULL, exit_session TEXT NOT NULL,
+            contract TEXT, qty INTEGER, status TEXT NOT NULL, reason TEXT,
+            premium_paid REAL, fees REAL, option_pnl REAL, stock_pnl REAL,
+            underlying_entry_ask REAL, underlying_exit_bid REAL, expiration TEXT, intrinsic REAL, note TEXT);
+        CREATE TABLE positions (
+            event TEXT PRIMARY KEY, contract TEXT NOT NULL, underlying TEXT NOT NULL, type TEXT NOT NULL,
+            strike REAL NOT NULL, expiration TEXT NOT NULL, multiplier REAL NOT NULL, qty INTEGER NOT NULL,
+            entry_price REAL NOT NULL, entry_at TEXT NOT NULL, entry_fee REAL NOT NULL, premium_paid REAL NOT NULL,
+            underlying_entry_ask REAL NOT NULL, entry_session TEXT NOT NULL, exit_session TEXT NOT NULL,
+            status TEXT NOT NULL, days_to_expiration INTEGER,
+            mark_bid REAL, mark_mid REAL, mark_at TEXT, mark_stale INTEGER NOT NULL DEFAULT 0, feed TEXT);
+    """)
+    old.execute("INSERT INTO events(event, entry_session, exit_session, status, premium_paid, fees, option_pnl) "
+                "VALUES ('opt:tom_call:2026-12','2026-11-26','2026-12-03','closed', 1000.0, 1.30, 50.0)")
+    old.commit()
+    old.close()
+
+    with bk.Book(path) as b:                        # opening runs the idempotent migration
+        ev = b.event("opt:tom_call:2026-12")
+        assert ev is not None and ev["option_pnl"] == 50.0           # the old row survived
+        assert ev["entry_fee"] is None and ev["entry_delta"] is None  # the new columns read NULL for an old row
+        assert ev["entry_spread"] is None and ev["exit_spread"] is None
+        cols = {r[1] for r in b._db.execute("PRAGMA table_info(positions)").fetchall()}
+        assert "entry_delta" in cols
+    with bk.Book(path):                             # running it a second time is a no-op (idempotent)
+        pass
+
+
 def test_root_is_refused(tmp_path, monkeypatch):
     def boom(path, euid=None):
         raise runas.WrongUser("refused: this process is root")

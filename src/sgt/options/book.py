@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS positions (
     strike REAL NOT NULL, expiration TEXT NOT NULL, multiplier REAL NOT NULL, qty INTEGER NOT NULL,
     entry_price REAL NOT NULL, entry_at TEXT NOT NULL, entry_fee REAL NOT NULL, premium_paid REAL NOT NULL,
     underlying_entry_ask REAL NOT NULL, entry_session TEXT NOT NULL, exit_session TEXT NOT NULL,
-    status TEXT NOT NULL, days_to_expiration INTEGER,
+    status TEXT NOT NULL, days_to_expiration INTEGER, entry_delta REAL,
     mark_bid REAL, mark_mid REAL, mark_at TEXT, mark_stale INTEGER NOT NULL DEFAULT 0, feed TEXT
 );
 CREATE TABLE IF NOT EXISTS marks (
@@ -51,9 +51,18 @@ CREATE TABLE IF NOT EXISTS events (
     event TEXT PRIMARY KEY, entry_session TEXT NOT NULL, exit_session TEXT NOT NULL,
     contract TEXT, qty INTEGER, status TEXT NOT NULL, reason TEXT,
     premium_paid REAL, fees REAL, option_pnl REAL, stock_pnl REAL,
-    underlying_entry_ask REAL, underlying_exit_bid REAL, expiration TEXT, intrinsic REAL, note TEXT
+    underlying_entry_ask REAL, underlying_exit_bid REAL, expiration TEXT, intrinsic REAL, note TEXT,
+    entry_fee REAL, entry_delta REAL, entry_spread REAL, exit_spread REAL
 );
 """
+
+# Columns added after the first ledger shipped (owner brief #69, 2026-12-19): the two-basis performance figures and
+# the cost lines. Added by an idempotent migration so a ledger written by the pre-#69 code keeps its rows and gains
+# the columns (NULL for every existing row). {table: {column: "TYPE"}}.
+_MIGRATIONS = {
+    "positions": {"entry_delta": "REAL"},
+    "events": {"entry_fee": "REAL", "entry_delta": "REAL", "entry_spread": "REAL", "exit_spread": "REAL"},
+}
 
 
 class Book:
@@ -67,6 +76,16 @@ class Book:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)          # executescript runs in its own transaction; not wrapped in BEGIN
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add any column a newer code version needs that an older ledger file lacks. Idempotent: a column that is
+        already present is left alone. SQLite ``ADD COLUMN`` is a cheap metadata change (existing rows read NULL)."""
+        for table, cols in _MIGRATIONS.items():
+            have = {r[1] for r in self._db.execute(f"PRAGMA table_info({table})").fetchall()}
+            for name, decl in cols.items():
+                if name not in have:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def close(self) -> None:
         self._db.close()
@@ -154,7 +173,7 @@ class Book:
     def open_the_position(self, fields: dict[str, Any]) -> None:
         cols = ("event", "contract", "underlying", "type", "strike", "expiration", "multiplier", "qty",
                 "entry_price", "entry_at", "entry_fee", "premium_paid", "underlying_entry_ask",
-                "entry_session", "exit_session", "status", "days_to_expiration")
+                "entry_session", "exit_session", "status", "days_to_expiration", "entry_delta")
         with self._tx() as db:
             db.execute(
                 "INSERT OR IGNORE INTO positions (" + ", ".join(cols) + ") "
@@ -185,7 +204,7 @@ class Book:
     def upsert_event(self, event: str, fields: dict[str, Any]) -> None:
         cols = ("entry_session", "exit_session", "contract", "qty", "status", "reason", "premium_paid", "fees",
                 "option_pnl", "stock_pnl", "underlying_entry_ask", "underlying_exit_bid", "expiration",
-                "intrinsic", "note")
+                "intrinsic", "note", "entry_fee", "entry_delta", "entry_spread", "exit_spread")
         vals = {k: fields.get(k) for k in cols}
         with self._tx() as db:
             db.execute(
