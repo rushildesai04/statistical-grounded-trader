@@ -13,7 +13,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from sgt.brokers import link_state
+from sgt.brokers import holdings_state, link_state
 from sgt.ops import positions, theme
 from sgt.ops.charts import DOC_HEAD, finite
 from sgt.ops.store import OpsStore
@@ -88,8 +88,27 @@ def broker_links(now: datetime, reports: Path) -> tuple[list[dict], list[str]]:
         return [], []
 
 
+def broker_accounts(now: datetime, reports: Path, live_broker: dict | None = None) -> dict:
+    """What the owner's broker accounts hold as this server last read them (read-only), one row per broker, with
+    the source and the time of the read. A broker this server cannot read is said as such ("local connection only",
+    "not linked", "unavailable"): never an empty table. ``live_broker`` is this system's own real-money ledger
+    section: its quantities are shown beside the broker's, per symbol. Unreadable -> named, never a stopped page."""
+    try:
+        own: dict[str, float] = {}
+        for p in ((live_broker or {}).get("positions") or []):
+            if isinstance(p, dict) and p.get("symbol") and isinstance(p.get("qty"), (int, float)):
+                own[p["symbol"]] = own.get(p["symbol"], 0.0) + float(p["qty"])
+        folder = reports / "brokers"
+        return {"rows": holdings_state.rows(holdings_state.read(folder / holdings_state.NAME),
+                                            link_state.read(folder / "runner_link.json"), now, own)}
+    except Exception:  # noqa: BLE001 - the page still builds; the section says it could not be read
+        log.exception("books page: broker holdings unreadable")
+        return {"rows": [], "error": "the broker accounts could not be read for this build"}
+
+
 def build(db: OpsStore, now: datetime, root: Path | None = None) -> str:
     data = positions.build(db, now, root, setup=setup_items())
     reports = Path(root) if root is not None else Path(db.path).resolve().parent.parent
     data["links"], data["link_needs"] = broker_links(now, reports)
+    data["broker_accounts"] = broker_accounts(now, reports, data.get("live_broker"))
     return render(data)

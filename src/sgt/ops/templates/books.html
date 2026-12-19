@@ -183,7 +183,7 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   <div id="top">
     <h1>All <em>books</em></h1>
     <p class="lede">What each book holds now, what it traded before, and how every position changed. Every book is paper:
-      no figure here is broker-confirmed. A change is an order the book booked on paper; a day a position was only kept is
+      no book figure here is broker-confirmed (what your broker accounts hold, read-only, is in the first group below). A change is an order the book booked on paper; a day a position was only kept is
       renewed or carried, never a purchase.</p>
     <div class="legend" aria-label="What kind of record a figure is">
       <span class="badge settled" title="The book's own booked figure: official closes, or the official bars replayed by the tested rule">settled / booked</span>
@@ -515,13 +515,32 @@ function moneyTable(box, cols, rows) {     // cols: [[label, key, fmt, rightAlig
 }
 
 function renderLiveBroker(box) {
-  const lb = DATA.live_broker || {};
+  const lb = DATA.live_broker || {}, ba = DATA.broker_accounts || {};
+  // 1. what THIS SYSTEM opened at a broker (its own real-money ledger)
+  box.append(el("h3", null, "SGT-managed positions (opened by this system)"));
   const p = el("p", "callout");
   p.textContent = lb.error ? lb.error : lb.none ? lb.message : (lb.note || "Real orders placed by this system; its own positions only.");
   box.append(p);
-  const conn = (DATA.links || []).slice(1);
-  if (conn.length) box.append(el("p", "note", "Broker connections (read-only link state; full detail and sign-in status are in the Setup section below): " + conn.map(r => r.title + " — " + (r.words || "–")).join("; ") + "."));
   if (lb.positions && lb.positions.length) moneyTable(box, [["Strategy", "strategy", null, 0], ["Symbol", "symbol", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1]], lb.positions);
+  // 2. what the broker accounts hold, whoever opened it (read-only; a broker this server cannot read is said, never shown empty)
+  box.append(el("h3", null, "Broker accounts as this server last read them (read-only)"));
+  box.append(el("p", "note", "Existing holdings are yours unless the SGT-managed column says otherwise. Nothing here is added to any book or headline."));
+  if (ba.error) box.append(el("p", "callout", ba.error));
+  const given = (x, f) => num(x) ? f(x) : "not given";
+  (ba.rows || []).forEach(r => {
+    const head = el("div", "brow"); head.append(el("span", "bname", r.title), badge(r.access || "unavailable", r.access === "read by this server" ? (r.current ? "ok" : "waiting") : "plain"));
+    box.append(head);
+    const meta = [r.source ? "source: " + r.source : "", r.as_of ? "read " + r.as_of + (num(r.age_hours) ? " (" + r.age_hours + " h ago)" : "") : "", r.checked && !r.as_of ? "link last checked " + r.checked : ""].filter(Boolean).join(" · ");
+    if (meta) box.append(el("p", "small", meta));
+    if (r.why) box.append(el("p", r.access === "read by this server" ? "callout" : "note", r.why));
+    box.append(el("p", "small", "May SGT submit orders here: " + (r.orders || "no")));
+    (r.accounts || []).forEach(a => {
+      box.append(el("p", "note", a.label + " · type " + a.type + " · cash " + given(a.cash, usd2) + " · available to trade " + given(a.available, usd2) + " · account value " + given(a.value, usd2)));
+      if (!(a.positions || []).length) box.append(el("p", "small", "This account held no position at that read."));
+      else moneyTable(box, [["Symbol", "symbol", null, 0], ["Asset", "asset", null, 0], ["Qty at the broker", "qty", x => num(x) ? String(x) : "not given", 1], ["Market value", "value", x => given(x, usd2), 1], ["Avg price", "avg_price", x => given(x, px), 1], ["Of which SGT-managed", "sgt_qty", x => num(x) && x !== 0 ? String(x) : "0", 1]], a.positions);
+      if (num(a.more_positions) && a.more_positions > 0) box.append(el("p", "small", a.more_positions + " more position(s) not listed (list limit)."));
+    });
+  });
 }
 
 function renderPilotPaper(box) {
