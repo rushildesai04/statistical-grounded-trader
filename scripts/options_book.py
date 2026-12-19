@@ -57,8 +57,10 @@ def _make_fetch(clock):
 
 def main(argv: list[str] | None = None, *, say=print) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=("step", "report"))
+    ap.add_argument("action", choices=("step", "report", "scenarios", "drill-start", "drill-step"))
     ap.add_argument("--now", help="decision time (ISO, UTC assumed if no offset); for a manual or test run")
+    ap.add_argument("--entry", help="drill-start: the synthetic entry session (YYYY-MM-DD)")
+    ap.add_argument("--exit", dest="exit_", help="drill-start: the synthetic exit session (YYYY-MM-DD)")
     a = ap.parse_args(argv)
 
     if a.now:
@@ -66,6 +68,13 @@ def main(argv: list[str] | None = None, *, say=print) -> int:
         now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
     else:
         now = datetime.now(timezone.utc)
+
+    if a.action == "scenarios":
+        from sgt.options import scenarios
+        return scenarios.run(say=say)
+    if a.action in ("drill-start", "drill-step"):
+        from sgt.options import drill
+        return drill.main(a, now, say=say)
 
     book = bk.Book()
     try:

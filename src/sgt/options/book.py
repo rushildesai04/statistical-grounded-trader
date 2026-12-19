@@ -143,42 +143,98 @@ class Book:
         return dict(r) if r else None
 
     # -- writes ----------------------------------------------------------------
+    # Each public write wraps ONE ``BEGIN IMMEDIATE``. The ``_i_*`` helpers hold the SQL only, so the composite writes
+    # (``open_entry`` / ``close_exit``) run every statement of a lifecycle step inside a SINGLE transaction: a crash
+    # between the order row and the position row cannot leave a half-written event (owner brief #69, 2026-12-19).
+    _ORDER_COLS = ("event", "side", "contract", "qty", "status", "reason", "decided_at", "request_at", "quote_at",
+                   "received_at", "execution_delay_s", "price", "fee", "underlying_bid", "underlying_ask",
+                   "bid_size", "ask_size", "delta", "updated_at")
+    _EXEC_COLS = ("event", "side", "contract", "qty", "price", "fee", "decided_at", "request_at", "quote_at",
+                  "received_at", "execution_delay_s", "underlying_bid", "underlying_ask", "bid_size", "ask_size")
+    _POS_COLS = ("event", "contract", "underlying", "type", "strike", "expiration", "multiplier", "qty",
+                 "entry_price", "entry_at", "entry_fee", "premium_paid", "underlying_entry_ask",
+                 "entry_session", "exit_session", "status", "days_to_expiration", "entry_delta")
+    _EVENT_COLS = ("entry_session", "exit_session", "contract", "qty", "status", "reason", "premium_paid", "fees",
+                   "option_pnl", "stock_pnl", "underlying_entry_ask", "underlying_exit_bid", "expiration",
+                   "intrinsic", "note", "entry_fee", "entry_delta", "entry_spread", "exit_spread")
+
+    def _i_order(self, db: sqlite3.Connection, order_id: str, fields: dict[str, Any]) -> None:
+        cols = self._ORDER_COLS
+        db.execute(
+            "INSERT INTO orders (id, attempts, " + ", ".join(cols) + ") "
+            "VALUES (:id, 1, " + ", ".join(f":{c}" for c in cols) + ") "
+            "ON CONFLICT(id) DO UPDATE SET attempts=attempts+1, "
+            + ", ".join(f"{c}=excluded.{c}" for c in cols),
+            {"id": order_id, **{k: fields.get(k) for k in cols}})
+
+    def _i_execution(self, db: sqlite3.Connection, order_id: str, fields: dict[str, Any]) -> bool:
+        cols = self._EXEC_COLS
+        cur = db.execute(
+            "INSERT OR IGNORE INTO executions (order_id, " + ", ".join(cols) + ") "
+            "VALUES (:order_id, " + ", ".join(f":{c}" for c in cols) + ")",
+            {"order_id": order_id, **{k: fields.get(k) for k in cols}})
+        return cur.rowcount == 1
+
+    def _i_position(self, db: sqlite3.Connection, fields: dict[str, Any]) -> None:
+        cols = self._POS_COLS
+        db.execute(
+            "INSERT OR IGNORE INTO positions (" + ", ".join(cols) + ") "
+            "VALUES (" + ", ".join(f":{c}" for c in cols) + ")",
+            {k: fields.get(k) for k in cols})
+
+    def _i_event(self, db: sqlite3.Connection, event: str, fields: dict[str, Any]) -> None:
+        cols = self._EVENT_COLS
+        db.execute(
+            "INSERT INTO events (event, " + ", ".join(cols) + ") "
+            "VALUES (:event, " + ", ".join(f":{c}" for c in cols) + ") "
+            "ON CONFLICT(event) DO UPDATE SET "
+            + ", ".join(f"{c}=excluded.{c}" for c in cols),
+            {"event": event, **{k: fields.get(k) for k in cols}})
+
+    def _i_set_mark(self, db: sqlite3.Connection, event: str, *, mark_bid, mark_mid, mark_at, stale,
+                    days_to_expiration, feed) -> None:
+        db.execute("UPDATE positions SET mark_bid=?, mark_mid=?, mark_at=?, mark_stale=?, "
+                   "days_to_expiration=COALESCE(?, days_to_expiration), feed=? WHERE event=?",
+                   (mark_bid, mark_mid, mark_at, 1 if stale else 0, days_to_expiration, feed, event))
+
     def record_order(self, order_id: str, fields: dict[str, Any]) -> None:
         """Upsert the single row for this leg, bumping its attempt count. The deterministic id makes this idempotent:
         a repeated minute updates the row, never adds one."""
-        cols = ("event", "side", "contract", "qty", "status", "reason", "decided_at", "request_at", "quote_at",
-                "received_at", "execution_delay_s", "price", "fee", "underlying_bid", "underlying_ask",
-                "bid_size", "ask_size", "delta", "updated_at")
-        vals = {k: fields.get(k) for k in cols}
         with self._tx() as db:
-            db.execute(
-                "INSERT INTO orders (id, attempts, " + ", ".join(cols) + ") "
-                "VALUES (:id, 1, " + ", ".join(f":{c}" for c in cols) + ") "
-                "ON CONFLICT(id) DO UPDATE SET attempts=attempts+1, "
-                + ", ".join(f"{c}=excluded.{c}" for c in cols),
-                {"id": order_id, **vals})
+            self._i_order(db, order_id, fields)
 
     def record_execution(self, order_id: str, fields: dict[str, Any]) -> bool:
         """Store the one execution for a leg. Returns False when it already exists (the leg already acted): the first
         usable quote acts, a later minute does nothing."""
-        cols = ("event", "side", "contract", "qty", "price", "fee", "decided_at", "request_at", "quote_at",
-                "received_at", "execution_delay_s", "underlying_bid", "underlying_ask", "bid_size", "ask_size")
         with self._tx() as db:
-            cur = db.execute(
-                "INSERT OR IGNORE INTO executions (order_id, " + ", ".join(cols) + ") "
-                "VALUES (:order_id, " + ", ".join(f":{c}" for c in cols) + ")",
-                {"order_id": order_id, **{k: fields.get(k) for k in cols}})
-            return cur.rowcount == 1
+            return self._i_execution(db, order_id, fields)
 
     def open_the_position(self, fields: dict[str, Any]) -> None:
-        cols = ("event", "contract", "underlying", "type", "strike", "expiration", "multiplier", "qty",
-                "entry_price", "entry_at", "entry_fee", "premium_paid", "underlying_entry_ask",
-                "entry_session", "exit_session", "status", "days_to_expiration", "entry_delta")
         with self._tx() as db:
-            db.execute(
-                "INSERT OR IGNORE INTO positions (" + ", ".join(cols) + ") "
-                "VALUES (" + ", ".join(f":{c}" for c in cols) + ")",
-                {k: fields.get(k) for k in cols})
+            self._i_position(db, fields)
+
+    def open_entry(self, order_id: str, order: dict[str, Any], execution: dict[str, Any], position: dict[str, Any],
+                   event: str, event_fields: dict[str, Any]) -> bool:
+        """The whole entry (order, execution, position, event) in ONE transaction. Returns whether the execution was
+        the first (the leg acted): a repeated minute or a restart after a crash finds the execution already there and
+        changes nothing. Atomic, so a crash can never leave an order without its position (owner brief #69)."""
+        with self._tx() as db:
+            self._i_order(db, order_id, order)
+            acted = self._i_execution(db, order_id, execution)
+            if acted:
+                self._i_position(db, position)
+                self._i_event(db, event, event_fields)
+            return acted
+
+    def close_exit(self, order_id: str, order: dict[str, Any], execution: dict[str, Any], event: str,
+                   event_fields: dict[str, Any], *, mark: dict[str, Any]) -> None:
+        """The whole exit (order, execution, the final mark, the position status, the event) in ONE transaction."""
+        with self._tx() as db:
+            self._i_order(db, order_id, order)
+            self._i_execution(db, order_id, execution)
+            self._i_set_mark(db, event, **mark)
+            db.execute("UPDATE positions SET status='closed' WHERE event=?", (event,))
+            self._i_event(db, event, event_fields)
 
     def set_position_status(self, event: str, status: str) -> None:
         with self._tx() as db:
@@ -187,9 +243,8 @@ class Book:
     def set_position_mark(self, event: str, *, mark_bid: float | None, mark_mid: float | None, mark_at: str | None,
                           stale: bool, days_to_expiration: int | None, feed: str | None) -> None:
         with self._tx() as db:
-            db.execute("UPDATE positions SET mark_bid=?, mark_mid=?, mark_at=?, mark_stale=?, "
-                       "days_to_expiration=COALESCE(?, days_to_expiration), feed=? WHERE event=?",
-                       (mark_bid, mark_mid, mark_at, 1 if stale else 0, days_to_expiration, feed, event))
+            self._i_set_mark(db, event, mark_bid=mark_bid, mark_mid=mark_mid, mark_at=mark_at, stale=stale,
+                             days_to_expiration=days_to_expiration, feed=feed)
 
     def record_mark(self, event: str, session: str, *, value: float | None, mid: float | None,
                     quote_at: str | None, stale: bool, day_label: str | None) -> None:
@@ -202,17 +257,8 @@ class Book:
                 (event, session, value, mid, quote_at, 1 if stale else 0, day_label))
 
     def upsert_event(self, event: str, fields: dict[str, Any]) -> None:
-        cols = ("entry_session", "exit_session", "contract", "qty", "status", "reason", "premium_paid", "fees",
-                "option_pnl", "stock_pnl", "underlying_entry_ask", "underlying_exit_bid", "expiration",
-                "intrinsic", "note", "entry_fee", "entry_delta", "entry_spread", "exit_spread")
-        vals = {k: fields.get(k) for k in cols}
         with self._tx() as db:
-            db.execute(
-                "INSERT INTO events (event, " + ", ".join(cols) + ") "
-                "VALUES (:event, " + ", ".join(f":{c}" for c in cols) + ") "
-                "ON CONFLICT(event) DO UPDATE SET "
-                + ", ".join(f"{c}=excluded.{c}" for c in cols),
-                {"event": event, **vals})
+            self._i_event(db, event, fields)
 
 
 def write_json(path: Path, obj: dict) -> Path:

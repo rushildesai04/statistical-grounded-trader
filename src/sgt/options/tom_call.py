@@ -327,25 +327,24 @@ def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, eve
     entry_spread = round(max(opt.ask - opt.mid, 0.0) * qty * 100, 2)
     entry_delta = opt.delta
     base = _order_base(now, fetched, u)
-    book.record_order(order_id, {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty,
-                                 "status": "open", "reason": "opened", "quote_at": _iso(opt.quote_at()),
-                                 "price": opt.ask, "fee": fee, "bid_size": opt.bid_size, "ask_size": opt.ask_size,
-                                 "delta": opt.delta})
-    book.record_execution(order_id, {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty,
-                                     "price": opt.ask, "fee": fee, "quote_at": _iso(opt.quote_at()),
-                                     "bid_size": opt.bid_size, "ask_size": opt.ask_size})
-    book.open_the_position({"event": event, "contract": opt.symbol, "underlying": SPEC.underlying, "type": "CALL",
-                            "strike": opt.strike, "expiration": exp.isoformat(), "multiplier": opt.multiplier,
-                            "qty": qty, "entry_price": opt.ask, "entry_at": _iso(now), "entry_fee": fee,
-                            "premium_paid": round(premium, 2), "underlying_entry_ask": u.ask,
-                            "entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
-                            "status": "open", "days_to_expiration": opt.days_to_expiration, "entry_delta": entry_delta})
-    book.upsert_event(event, {"entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
-                              "contract": opt.symbol, "qty": qty, "status": "open", "reason": None,
-                              "premium_paid": round(premium, 2), "fees": fee, "option_pnl": None, "stock_pnl": None,
-                              "underlying_entry_ask": u.ask, "underlying_exit_bid": None, "expiration": exp.isoformat(),
-                              "intrinsic": None, "note": None, "entry_fee": fee, "entry_delta": entry_delta,
-                              "entry_spread": entry_spread, "exit_spread": None})
+    order = {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty, "status": "open",
+             "reason": "opened", "quote_at": _iso(opt.quote_at()), "price": opt.ask, "fee": fee,
+             "bid_size": opt.bid_size, "ask_size": opt.ask_size, "delta": opt.delta}
+    execution = {**base, "event": event, "side": "buy", "contract": opt.symbol, "qty": qty, "price": opt.ask,
+                 "fee": fee, "quote_at": _iso(opt.quote_at()), "bid_size": opt.bid_size, "ask_size": opt.ask_size}
+    position = {"event": event, "contract": opt.symbol, "underlying": SPEC.underlying, "type": "CALL",
+                "strike": opt.strike, "expiration": exp.isoformat(), "multiplier": opt.multiplier, "qty": qty,
+                "entry_price": opt.ask, "entry_at": _iso(now), "entry_fee": fee, "premium_paid": round(premium, 2),
+                "underlying_entry_ask": u.ask, "entry_session": entry_session.isoformat(),
+                "exit_session": exit_session.isoformat(), "status": "open",
+                "days_to_expiration": opt.days_to_expiration, "entry_delta": entry_delta}
+    event_fields = {"entry_session": entry_session.isoformat(), "exit_session": exit_session.isoformat(),
+                    "contract": opt.symbol, "qty": qty, "status": "open", "reason": None,
+                    "premium_paid": round(premium, 2), "fees": fee, "option_pnl": None, "stock_pnl": None,
+                    "underlying_entry_ask": u.ask, "underlying_exit_bid": None, "expiration": exp.isoformat(),
+                    "intrinsic": None, "note": None, "entry_fee": fee, "entry_delta": entry_delta,
+                    "entry_spread": entry_spread, "exit_spread": None}
+    book.open_entry(order_id, order, execution, position, event, event_fields)
     return f"entry opened: {qty} x {opt.symbol} at ask {opt.ask}"
 
 
@@ -424,22 +423,22 @@ def _book_exit(now: datetime, book: bk.Book, fetched: ch.Fetched, pos: dict, exi
     exit_spread = round(max(opt.mid - exit_bid, 0.0) * qty * 100, 2) if opt is not None else None
     ev0 = book.event(event) or {}
     base = _order_base(now, fetched, u)
-    book.record_order(order_id, {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty,
-                                 "status": "closed", "reason": note, "quote_at": _iso(opt.quote_at()) if opt else None,
-                                 "price": exit_bid, "fee": fee, "bid_size": opt.bid_size if opt else None,
-                                 "ask_size": opt.ask_size if opt else None, "delta": opt.delta if opt else None})
-    book.record_execution(order_id, {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty,
-                                     "price": exit_bid, "fee": fee, "quote_at": _iso(opt.quote_at()) if opt else None,
-                                     "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None})
-    book.set_position_mark(event, mark_bid=exit_bid, mark_mid=opt.mid if opt else None, mark_at=_iso(opt.quote_at()) if opt else None,
-                           stale=False, days_to_expiration=None, feed="schwab-chain")
-    book.set_position_status(event, "closed")
-    book.upsert_event(event, {"entry_session": pos["entry_session"], "exit_session": pos["exit_session"],
-                              "contract": pos["contract"], "qty": qty, "status": "closed", "reason": note,
-                              "premium_paid": pos["premium_paid"], "fees": total_fees, "option_pnl": option_pnl,
-                              "stock_pnl": stock_pnl, "underlying_entry_ask": pos["underlying_entry_ask"],
-                              "underlying_exit_bid": underlying_bid, "expiration": pos["expiration"],
-                              "intrinsic": intrinsic, "note": note, "entry_fee": pos.get("entry_fee"),
-                              "entry_delta": ev0.get("entry_delta"), "entry_spread": ev0.get("entry_spread"),
-                              "exit_spread": exit_spread})
+    order = {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty, "status": "closed",
+             "reason": note, "quote_at": _iso(opt.quote_at()) if opt else None, "price": exit_bid, "fee": fee,
+             "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None,
+             "delta": opt.delta if opt else None}
+    execution = {**base, "event": event, "side": "sell", "contract": pos["contract"], "qty": qty, "price": exit_bid,
+                 "fee": fee, "quote_at": _iso(opt.quote_at()) if opt else None,
+                 "bid_size": opt.bid_size if opt else None, "ask_size": opt.ask_size if opt else None}
+    event_fields = {"entry_session": pos["entry_session"], "exit_session": pos["exit_session"],
+                    "contract": pos["contract"], "qty": qty, "status": "closed", "reason": note,
+                    "premium_paid": pos["premium_paid"], "fees": total_fees, "option_pnl": option_pnl,
+                    "stock_pnl": stock_pnl, "underlying_entry_ask": pos["underlying_entry_ask"],
+                    "underlying_exit_bid": underlying_bid, "expiration": pos["expiration"], "intrinsic": intrinsic,
+                    "note": note, "entry_fee": pos.get("entry_fee"), "entry_delta": ev0.get("entry_delta"),
+                    "entry_spread": ev0.get("entry_spread"), "exit_spread": exit_spread}
+    mark = {"mark_bid": exit_bid, "mark_mid": opt.mid if opt else None,
+            "mark_at": _iso(opt.quote_at()) if opt else None, "stale": False, "days_to_expiration": None,
+            "feed": "schwab-chain"}
+    book.close_exit(order_id, order, execution, event, event_fields, mark=mark)
     return f"{note}: sold {qty} x {pos['contract']} at bid {exit_bid} (option ${option_pnl}, stock ${stock_pnl})"
