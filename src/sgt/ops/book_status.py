@@ -393,8 +393,23 @@ def options_section(root: Path) -> dict:
     never mix into the real book here because they are two files, parsed apart."""
     reports = Path(root) / "options_book"
     main = _parse_options(reports / "book.json", OPTIONS_LABEL, "no options book file yet")
-    main["drill"] = _parse_options(reports / "drill" / "book.json", OPTIONS_DRILL_LABEL, "no drill has run yet")
+    main["drill"] = _parse_options(reports / "drill" / "book.json", OPTIONS_DRILL_LABEL, _drill_missing(reports / "drill"))
     return main
+
+
+def _drill_missing(folder: Path) -> str:
+    """What to say while the drill has no report file: a drill that is planned and has not reached its entry session
+    is named with its dates (2026-12-19: the page said "no drill has run yet" for two days beside a started plan)."""
+    try:
+        plan = _load(folder / "plan.json")
+        if isinstance(plan, dict) and not (folder / "done").exists():
+            entry, exit_ = _s(plan.get("entry"), 12), _s(plan.get("exit"), 12)
+            if entry and exit_:
+                return (f"drill planned: synthetic entry {entry}, exit {exit_}; its first report is written at the "
+                        "entry session (not performance)")
+    except (OSError, ValueError):
+        pass
+    return "no drill has run yet"
 
 
 def _parse_options(path: Path, label: str, missing_msg: str) -> dict:

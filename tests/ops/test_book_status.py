@@ -230,3 +230,14 @@ def test_the_cumulative_headline_line_lists_every_headline_book_not_only_those_i
     assert "(DATA.books || []).map(b => b.key).filter(k => num(cum[k]))" in fn
     assert "keys.filter(k => num(cum[k]))" not in fn
     assert "Daily marks (per contract, at the bid)" in html
+
+
+def test_a_planned_drill_is_named_with_its_dates_before_its_first_report(tmp_path):
+    d = tmp_path / "options_book" / "drill"
+    d.mkdir(parents=True)
+    assert book_status.options_section(tmp_path)["drill"]["missing"] == "no drill has run yet"
+    (d / "plan.json").write_text(json.dumps({"kind": "drill", "entry": "2026-12-21", "exit": "2026-12-23"}))
+    got = book_status.options_section(tmp_path)["drill"]
+    assert got["present"] is False and "entry 2026-12-21, exit 2026-12-23" in got["missing"]
+    (d / "done").write_text("")
+    assert book_status.options_section(tmp_path)["drill"]["missing"] == "no drill has run yet"
