@@ -251,3 +251,65 @@ async def test_connect_resolves_only_the_tradable_account():
     broker = await _connect(fake)                           # last4 1234 -> the tradable hash, not the owner's
     assert broker._account_hash == TRADE_HASH
     await broker.close()
+
+
+# --------------------------------------------------------------------------- status names (documentation lead)
+# The 21 order-status names third-party client libraries list for the Trader API (read 2026-12-19; a lead, not
+# the official specification, and none OBSERVED: the linked accounts have never held an order).
+DOCUMENTED_STATUSES = (
+    "AWAITING_PARENT_ORDER", "AWAITING_CONDITION", "AWAITING_STOP_CONDITION", "AWAITING_MANUAL_REVIEW",
+    "ACCEPTED", "AWAITING_UR_OUT", "PENDING_ACTIVATION", "QUEUED", "WORKING", "REJECTED", "PENDING_CANCEL",
+    "CANCELED", "PENDING_REPLACE", "REPLACED", "FILLED", "EXPIRED", "NEW", "AWAITING_RELEASE_TIME",
+    "PENDING_ACKNOWLEDGEMENT", "PENDING_RECALL", "UNKNOWN")
+
+
+def test_every_documented_status_is_mapped_explicitly_and_only_five_are_final():
+    from sgt.brokers.schwab_mapping import STATUS_MAP
+    assert len(set(DOCUMENTED_STATUSES)) == 21
+    missing = [s for s in DOCUMENTED_STATUSES if s not in STATUS_MAP]
+    assert missing == []                                   # no documented name rides on the lookup default
+    final = {s for s in DOCUMENTED_STATUSES if STATUS_MAP[s].terminal}
+    assert final == {"FILLED", "CANCELED", "REJECTED", "EXPIRED", "REPLACED"}
+
+
+async def test_an_unlisted_status_keeps_the_order_open_never_final():
+    """A status string this code has never seen must not end an order: it stays open and is read again."""
+    fake = _fake()
+    broker = await _connect(fake)
+    ack = await broker.submit(_intent("c-odd"))
+    fake.orders[ack.broker_order_id]["status"] = "SOMETHING_NEW_2027"
+    snap_ack, cum, avg = await broker.order_snapshot(ack.broker_order_id, "c-odd")
+    assert snap_ack.status is OrderStatus.PENDING and not snap_ack.status.terminal and cum == 0
+    assert snap_ack.message == "SOMETHING_NEW_2027"        # the raw name is kept for the record
+    await broker.close()
+
+
+# --------------------------------------------------------------------------- preview (places nothing)
+async def test_preview_sends_the_submit_body_and_places_nothing():
+    fake = _fake()
+    broker = await _connect(fake)
+    intent = _intent("c-prev", qty=3)
+    out = await broker.preview(intent)
+    assert out["http"] == 200 and out["available"] is True and out["accepted"] is True
+    assert fake.last_preview_body == broker._body(intent)          # the very body submit would send
+    assert fake.previews == 1 and fake.posts == 0 and not fake.orders
+    with get_session() as s:
+        assert s.get(OrderLedger, "c-prev") is None                # nothing recorded as an order
+    await broker.close()
+
+
+@pytest.mark.parametrize("code,available,accepted", [
+    (400, True, False),      # Schwab refuses the body: the finding, not an exception
+    (404, False, None),      # endpoint not offered: says nothing about the order
+    (405, False, None),
+    (503, None, None),       # Schwab unavailable: no verdict either way
+])
+async def test_preview_answer_is_reported_never_raised(code, available, accepted):
+    fake = _fake()
+    fake.preview_answer = (code, {"message": "x" * 2000})
+    broker = await _connect(fake)
+    out = await broker.preview(_intent("c-prev2"))
+    assert (out["available"], out["accepted"]) == (available, accepted)
+    assert out["http"] == (None if code == 503 else code)
+    assert len(out["detail"]) <= 600 and fake.posts == 0 and not fake.orders
+    await broker.close()

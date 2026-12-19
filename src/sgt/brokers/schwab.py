@@ -21,6 +21,12 @@ Credentials: ``sgt.brokers.schwab_auth`` (keychain ``schwab_app_key`` /
 ``schwab_app_secret`` / ``schwab_refresh_token`` / ``schwab_refresh_issued_at``).
 JSON<->core-type mapping lives in ``sgt.brokers.schwab_mapping``.
 
+Status of every assumption below, one by one (confirmed by a read-only check on the owner's own link / documented
+by third parties only / knowable only at the first real order): docs/findings/schwab_execution_verification_2026-12-19.md.
+Two corrections from the read-only checks of 2026-12-18: the linked accounts are CASH accounts whose
+``currentBalances`` has NO ``buyingPower`` and NO ``equity`` (``account_state`` reports buying power 0.0, which
+nothing reads; ``account_flags`` falls back to ``liquidationValue``), and the order query accepted a 59-day window.
+
 [VERIFY] against official Schwab developer docs before enabling a live account —
 third-party-sourced facts that MUST be confirmed:
 - Base host ``https://api.schwabapi.com``; all Trader endpoints under ``/trader/v1``.
@@ -382,6 +388,28 @@ class SchwabBroker(BrokerAdapter):
             return self._ack_from_location(intent, resp)
         self._raise_for_status(resp, "submit")  # 4xx -> Rejected; order not placed
         raise BrokerUnavailableError("submit: unexpected response")
+
+    async def preview(self, intent: OrderIntent) -> dict[str, Any]:
+        """Ask Schwab to CHECK an order body without placing it (2026-12-19, owner brief #69: a first check that
+        can run only after activation, before the first real order). Sends the exact body ``submit`` would send
+        to the preview endpoint. Places nothing, writes nothing to the order ledger, applies no position rule,
+        and never raises for a refusal: the answer is the finding.
+
+        The endpoint is known from third-party client libraries only, never from the official specification and
+        never called [VERIFY]: ``available`` False (HTTP 404 / 405 / 501) means Schwab does not offer it on this
+        account, which is NOT evidence about the order itself. ``detail`` is Schwab's own text, bounded."""
+        try:
+            resp = await self._request("POST", self._accounts_path("/previewOrder"), retry=False,
+                                       json=self._body(intent))
+        except BrokerUnavailableError as exc:          # 429 / 5xx / transport: no verdict either way
+            return {"http": None, "available": None, "accepted": None, "detail": str(exc)[:600]}
+        code = resp.status_code
+        if code == 401:
+            raise BrokerAuthError("preview: HTTP 401")
+        available = code not in (404, 405, 501)
+        return {"http": code, "available": available,
+                "accepted": (code < 300) if available and code < 500 else None,
+                "detail": resp.text[:600]}
 
     async def _reconcile_after_failure(self, intent: OrderIntent, anchor: datetime) -> OrderAck:
         """Detect whether a failed/unknown POST actually landed, matching by fields.

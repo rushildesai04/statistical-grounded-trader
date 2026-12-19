@@ -80,6 +80,9 @@ class FakeSchwab:
         # counters the tests assert on
         self.posts = 0
         self.deletes = 0
+        self.previews = 0
+        self.preview_answer: tuple[int, dict[str, Any]] | None = None   # None = accept; else (status, body)
+        self.last_preview_body: dict[str, Any] | None = None
         self.token_posts = 0
 
     # ------------------------------------------------------------------ clock
@@ -300,6 +303,18 @@ class FakeSchwab:
             if method == "POST":
                 return self._handle_post(hash_value, request)
             return httpx.Response(405, json={"message": "method not allowed"})
+
+        if len(tail) == 2 and tail[1] == "previewOrder":     # /accounts/{hash}/previewOrder (third-party lead)
+            if tail[0] not in self.accounts:
+                return httpx.Response(404, json={"message": "account not found"})
+            if method != "POST":
+                return httpx.Response(405, json={"message": "method not allowed"})
+            self.previews += 1
+            if self.preview_answer is not None:
+                code, body = self.preview_answer
+                return httpx.Response(code, json=body)
+            self.last_preview_body = json.loads(request.content)
+            return httpx.Response(200, json={"orderValidationResult": {"rejects": [], "warns": []}})
 
         if len(tail) == 3 and tail[1] == "orders":           # /accounts/{hash}/orders/{id}
             hash_value, oid = tail[0], tail[2]

@@ -301,3 +301,44 @@ async def test_exit_never_sells_the_owners_own_shares(tmp_path):
         assert env.fake.posts == 1
     finally:
         await env.broker.close()
+
+
+# --------------------------------------------------------------------------- the activation preview step
+def _smoke():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "schwab_smoke", Path(__file__).resolve().parents[2] / "scripts" / "schwab_smoke.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+async def test_preview_step_sends_the_first_order_body_and_places_nothing(env):
+    smoke = _smoke()
+    intent = smoke.preview_intent(env.broker.account_id, 95.0, EXEC)
+    out = await env.broker.preview(intent)
+    body = env.fake.last_preview_body
+    assert body["orderType"] == "LIMIT" and body["duration"] == "DAY" and body["session"] == "NORMAL"
+    assert body["price"] == 95.19 and body["orderLegCollection"][0] == {
+        "instruction": "BUY", "quantity": 1, "instrument": {"symbol": "IEF", "assetType": "EQUITY"}}
+    assert env.fake.posts == 0 and not env.fake.orders and ledger.open_orders(env.db) == []
+    lines = smoke.preview_lines(out)
+    assert "accepted the order body" in lines[0] and "Nothing was placed" in lines[0]
+
+
+def test_preview_wording_never_reads_as_an_order():
+    smoke = _smoke()
+    refused = smoke.preview_lines({"http": 400, "available": True, "accepted": False, "detail": "bad price"})
+    absent = smoke.preview_lines({"http": 404, "available": False, "accepted": None, "detail": ""})
+    silent = smoke.preview_lines({"http": None, "available": None, "accepted": None, "detail": "HTTP 503"})
+    assert "REFUSED" in refused[0] and "bad price" in refused[1]
+    assert "does not offer" in absent[0] and "says nothing about the order" in absent[0]
+    assert "No verdict" in silent[0]
+    assert all("Nothing was placed" in block[0] for block in (refused, absent, silent))
+
+
+def test_preview_and_real_money_cannot_be_combined(monkeypatch, capsys):
+    smoke = _smoke()
+    monkeypatch.setattr(sys, "argv", ["schwab_smoke.py", "--preview", "--real-money"])
+    monkeypatch.setattr(smoke.asyncio, "run", lambda *_a, **_k: pytest.fail("must not start"))
+    assert smoke.main() == 2 and "choose one" in capsys.readouterr().err
