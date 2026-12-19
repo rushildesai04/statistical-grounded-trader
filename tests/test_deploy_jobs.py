@@ -15,7 +15,8 @@ import ops_notify  # noqa: E402
 SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial",
           # 2026-12-18: the simulated options book and the broker-paper rehearsal hold no real money: logged, listed
           # by the nightly report, never texted
-          "optionsbook", "optionsbookreport", "optionsdrill", "pilotpaperstate"}
+          "optionsbook", "optionsbookreport", "optionsdrill", "pilotpaperstate", "longpaper",
+          "longpaperstate"}
 
 
 def cron_jobs() -> set[str]:
@@ -260,7 +261,8 @@ def test_the_new_job_commands_are_ones_their_scripts_accept():
     """2026-12-03 rule (a job's command must be one its script accepts), for the two scripts of 2026-12-18."""
     import importlib.util
 
-    for script, steps in (("options_book.py", ("step", "report")), ("pilot_paper.py", ("run", "state", "check"))):
+    for script, steps in (("options_book.py", ("step", "report")), ("pilot_paper.py", ("run", "state", "check")),
+                          ("long_paper.py", ("run", "state"))):
         text = (ROOT / "scripts" / script).read_text()
         for step in steps:
             assert f'"{step}"' in text, f"{script} does not name the command {step!r}"

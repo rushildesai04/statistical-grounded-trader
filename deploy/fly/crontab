@@ -167,3 +167,14 @@
 # script refuses such an account. The pass needs a paper account of its own; the lifecycle check
 # (`job pilotpapercheck`, by hand, flat again within seconds) is what exercises the order path meanwhile.
 8 16 * * 1-5   /app/deploy/entrypoint.sh job pilotpaperstate
+# Megacap long stock picks at the broker paper venue (owner brief 2026-12-19 #70). The simulated book writes its
+# orders at about 15:50:30 (job megacaplive); these passes read them and send the same weights as paper orders (plan
+# mode, nothing sent, until the rehearsal's own paper account is stored). One order per symbol and session: the later
+# passes only retry a pass that found the book's step not yet recorded, and bring fills up to date. 12:5x covers a
+# half day (on a full day those passes are outside every slot and only refresh the state file). 09:32 sends the
+# book's next-open exits. After the close and late at night: state and the comparison with the settled book.
+52,55,57 15 * * 1-5 /app/deploy/entrypoint.sh job longpaper
+52,55,57 12 * * 1-5 /app/deploy/entrypoint.sh job longpaper
+32 9 * * 1-5   /app/deploy/entrypoint.sh job longpaper
+12 16 * * 1-5  /app/deploy/entrypoint.sh job longpaperstate
+20 23 * * 1-5  /app/deploy/entrypoint.sh job longpaperstate

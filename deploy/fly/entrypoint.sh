@@ -19,7 +19,7 @@ if [ "${1:-}" = "as-job" ]; then
   [ "$#" -gt 0 ] || { echo "usage: entrypoint.sh as-job <command...>" >&2; exit 2; }
   exec "$@"
 fi
-mkdir -p reports/feed_trial reports/options_recorder reports/options_book reports/pilot_paper reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
+mkdir -p reports/feed_trial reports/options_recorder reports/options_book reports/pilot_paper reports/long_paper reports/noise_area_forward reports/megacap_forward reports/megacap_ext reports/forward reports/rebalance reports/ops reports/fast reports/alert_fade reports/fade_challengers reports/fade_exits reports/fade_hold reports/fade_brain reports/fade_tod reports/learning reports/fade_confsize reports/megacap_overlay reports/fade_pricesize reports/fade_calmskip reports/fade_volup reports/fade_evsize reports/insights data/alpaca data/etf_yf data/borrow reports/early_alert_forward reports/borrow_scan
 
 run() {  # run <log> <cmd...>: timestamped, exit code recorded, never silent
   log="$1"; shift
@@ -190,6 +190,12 @@ if [ "${1:-}" = "job" ]; then
     pilotpaper) quietstep pilot_paper pilot_paper.py run ;;
     pilotpaperstate) quietstep pilot_paper pilot_paper.py state ;;
     pilotpapercheck) quietstep pilot_paper pilot_paper.py check ;;
+    # Megacap long stock picks at the broker PAPER venue (owner brief 2026-12-19 #70; scripts/long_paper.py): the
+    # simulated book's own orders, sent as paper orders minutes before the close, recorded from intended order to
+    # reconciliation and laid beside the simulated book. It decides nothing. Without a paper account of its own it
+    # runs in plan mode (intended orders only, nothing sent). A file named OFF in reports/long_paper stops both.
+    longpaper) quietstep long_paper long_paper.py run ;;
+    longpaperstate) quietstep long_paper long_paper.py state ;;
     megacapext) run reports/megacap_ext/run.log python /app/scripts/megacap_forward.py auto --set ext
                run reports/ops/run.log python /app/scripts/sms_control.py megacapext ;;
     etf)       run reports/forward/run.log python /app/scripts/forward_paper.py refresh || true
