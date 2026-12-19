@@ -182,13 +182,17 @@ def _archive(root: Path, say: Callable[[str], None]) -> None:
 
 # -- step -------------------------------------------------------------------------------------------------------------
 
-def _finished(book: bk.Book, plan: dict, now: datetime) -> bool:
+def _finished(book: bk.Book, plan: dict, now: datetime, cal: Any) -> bool:
+    """Finished = nothing held, and either the exit is booked and that session has CLOSED, or the window has fully
+    passed. Waiting for the close matters: the report's session checks turn from "incomplete" to their answer only in
+    a report written after the close, and the job stops running once the ``done`` marker exists (2026-12-19)."""
     ev = book.event(plan["event"])
     if book.open_position() is not None:
         return False
-    if ev is not None and ev.get("status") == "closed":
-        return True
     today = now.astimezone(tc.ET).date()
+    if ev is not None and ev.get("status") == "closed":
+        win = oc.snapshot_window(today, cal) if cal.is_session(today) else None
+        return win is None or now >= win[1]
     return today > date.fromisoformat(plan["exit"])          # the window has fully passed; nothing more will act
 
 
@@ -207,7 +211,7 @@ def step(root: Path, now: datetime, *, make_fetch: Callable[[Callable], tuple], 
     book = bk.Book(book_path(root))
     try:
         line = tc.step(now, book=book, fetch=fetch, report_path=report_path(root), off_path=off_path(root), events=dc)
-        if _finished(book, plan, now):
+        if _finished(book, plan, now, cal):
             done_path(root).write_text(now.astimezone(timezone.utc).isoformat(timespec="seconds") + "\n")
             line += " (drill finished)"
     finally:

@@ -15,7 +15,7 @@ import ops_notify  # noqa: E402
 SILENT = {"sms", "optprepare", "optcapture", "optafter", "feedtrial",
           # 2026-12-18: the simulated options book and the broker-paper rehearsal hold no real money: logged, listed
           # by the nightly report, never texted
-          "optionsbook", "optionsbookreport", "pilotpaperstate"}
+          "optionsbook", "optionsbookreport", "optionsdrill", "pilotpaperstate"}
 
 
 def cron_jobs() -> set[str]:
@@ -352,3 +352,40 @@ def test_an_inactive_trial_starts_nothing_at_all_and_an_active_one_starts_one_pr
     (folder / "OFF").unlink()
     assert job() == ["/app/scripts/feed_trial.py run"]
     assert "=== " in (folder / "run.log").read_text()
+
+
+def test_the_options_drill_job_starts_nothing_unless_a_drill_is_unfinished(tmp_path):
+    """Owner brief #69 (2026-12-19). The drill job shares the book's minutes plus one run after the close. With no
+    plan, or with a finished drill, the interpreter is never started; a failed step is logged, never paged."""
+    import os
+    import subprocess
+
+    cron = (ROOT / "deploy/fly/crontab").read_text()
+    for line in ("55-59 15 * * 1-5 /app/deploy/entrypoint.sh job optionsdrill",
+                 "55-59 12 * * 1-5 /app/deploy/entrypoint.sh job optionsdrill",
+                 "13 16 * * 1-5  /app/deploy/entrypoint.sh job optionsdrill",
+                 "13 13 * * 1-5  /app/deploy/entrypoint.sh job optionsdrill"):
+        assert line in cron, line
+    home, shim = tmp_path / "home", tmp_path / "bin"
+    drill = home / "reports/options_book/drill"
+    drill.mkdir(parents=True), shim.mkdir()
+    calls = tmp_path / "calls.txt"
+    py = shim / "python"
+    py.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\nexit 3\n')
+    py.chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "SGT_HOME": str(home), "CALLS": str(calls)}
+
+    def job() -> None:
+        r = subprocess.run(["sh", str(ROOT / "deploy/fly/entrypoint.sh"), "job", "optionsdrill"], env=env,
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+
+    job()                                                       # no plan: nothing started
+    assert not calls.exists()
+    (drill / "plan.json").write_text("{}")
+    job()                                                       # a plan and no done marker: one step
+    assert calls.read_text().splitlines() == ["/app/scripts/options_book.py drill-step"]
+    assert "!!! exit 3" in (home / "reports/options_book/run.log").read_text()
+    (drill / "done").write_text("x")
+    job()                                                       # finished: nothing more
+    assert len(calls.read_text().splitlines()) == 1

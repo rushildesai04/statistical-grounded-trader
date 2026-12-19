@@ -69,8 +69,17 @@ def test_a_drill_runs_the_full_lifecycle_on_its_own_ledger_and_never_touches_the
     holder["now"] = EXIT_NOW
     _run(root, "drill-step", EXIT_NOW, holder)
     rep = json.loads(drill.report_path(root).read_text())
-    assert rep["comparison"]["events_closed"] == 1 and drill.done_path(root).exists()
-    assert not drill.unfinished(root)
+    assert rep["comparison"]["events_closed"] == 1
+    # the exit is booked, but the session has not closed: the drill stays unfinished so the after-close run still
+    # happens and the report's session checks get their answer (2026-12-19)
+    assert drill.unfinished(root)
+    assert {c["role"]: c["state"] for c in rep["checks"]}["exit"] == "incomplete"
+    after = datetime(2027, 1, 13, 21, 13, tzinfo=UTC)                # 16:13 ET, after the close
+    holder["now"] = after
+    _run(root, "drill-step", after, holder)
+    rep = json.loads(drill.report_path(root).read_text())
+    assert {c["role"]: c["state"] for c in rep["checks"]} == {"entry": "verified", "exit": "verified"}
+    assert drill.done_path(root).exists() and not drill.unfinished(root)
 
     # the real book's ledger and report were never written by the drill
     assert not (root / "book.db").exists() and not (root / "book.json").exists()
@@ -90,7 +99,7 @@ def test_a_finished_drill_is_archived_when_a_new_one_starts(tmp_path):
     root = tmp_path / "options_book"
     holder = {"now": ENTRY_NOW}
     _run(root, "drill-start", ENTRY_NOW, holder, ENTRY_D.isoformat(), EXIT_D.isoformat())
-    for now in (ENTRY_NOW, EXIT_NOW):
+    for now in (ENTRY_NOW, EXIT_NOW, EXIT_NOW + timedelta(minutes=17)):      # the last run is after the close
         holder["now"] = now
         _run(root, "drill-step", now, holder)
     assert drill.done_path(root).exists()
