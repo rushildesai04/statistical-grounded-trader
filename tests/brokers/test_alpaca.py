@@ -161,3 +161,21 @@ async def test_live_connect_accepts_long_only_account(monkeypatch):
         broker = AlpacaBroker("live-acct", paper=False)
         await broker.connect()
         await broker.close()
+
+
+def test_a_second_paper_accounts_key_pair_is_read_by_its_own_names_and_the_live_names_cannot_be_redirected(monkeypatch):
+    """2026-12-19 (owner brief #69): the rehearsal's own paper account. Its key pair is a different pair of secret
+    names; the live account's names are fixed."""
+    from sgt.brokers import alpaca as mod
+    asked = []
+
+    def fake(name, required=True):
+        asked.append(name)
+        return "value-of-" + name
+    monkeypatch.setattr(mod, "get_secret", fake)
+    b = mod.AlpacaBroker("alpaca_paper_pilot", paper=True, key_names=("alpaca_pilot_key_id", "alpaca_pilot_secret_key"))
+    assert asked == ["alpaca_pilot_key_id", "alpaca_pilot_secret_key"]
+    assert b._headers["APCA-API-KEY-ID"] == "value-of-alpaca_pilot_key_id" and "paper-api" in b._base_url
+    import pytest
+    with pytest.raises(ValueError):
+        mod.AlpacaBroker("live", paper=False, key_names=("alpaca_pilot_key_id", "alpaca_pilot_secret_key"))

@@ -547,7 +547,7 @@ function renderPilotPaper(box) {
   const s = DATA.pilot_paper || {};
   if (!s.present) { box.append(el("p", "note", s.error ? "This section could not be read." : (s.missing || "not running yet"))); return; }
   box.append(el("p", "callout", s.label));
-  const meta = [s.venue ? "venue " + s.venue : "", s.strategy ? "strategy " + s.strategy : "", num(s.cap) ? "cap " + usd(s.cap) : "", s.kill ? "KILL SWITCH ON" : "", s.generated_at ? "as of " + stamp(s.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
+  const meta = [s.venue ? "venue " + s.venue : "", s.account ? "account: " + s.account : "", s.strategy ? "strategy " + s.strategy : "", num(s.cap) ? "cap " + usd(s.cap) : "", s.kill ? "KILL SWITCH ON" : "", s.generated_at ? "as of " + stamp(s.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
   if (meta) box.append(el("p", "note", meta));
   if (s.rule) box.append(el("p", "note", s.rule));
   if ((s.positions || []).length) { box.append(el("h3", null, "Paper positions"));

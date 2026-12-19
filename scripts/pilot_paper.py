@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 from sgt.brokers.alpaca import AlpacaBroker
 from sgt.core import runas
 from sgt.core.interfaces import BrokerRejectedError
+from sgt.core.secrets import get_secret
 from sgt.intraday.calendar import default_calendar
 from sgt.ops.store import OpsStore, iso, utcnow
 from sgt.pilot import book_real, ledger
@@ -57,9 +58,11 @@ POLL_INTERVAL = 2.0                 # sleep between fill polls (polite to the sh
 LIMITATIONS = [
     "paper venue: the broker's simulated fills; this shows order handling, not real fills, queue position or real "
     "liquidity",
-    "partial fills cannot be produced at the paper venue; they are covered by tests against a simulated broker",
-    "the paper account is shared with the monthly 60/40 paper rebalance, which also holds SPY: the rehearsal pass "
-    "that would hold SPY there for days is not run on it; only the lifecycle check (flat again within seconds) is",
+    "the paper venue fills partially at random (its documentation: 10% of eligible orders): a partial fill cannot "
+    "be produced on demand there and none was seen in the 2026-12-18 check; partial fills are TESTED against a "
+    "simulated broker, not observed",
+    "no order is sent in the paper account the monthly 60/40 paper record shares: the lifecycle check and the "
+    "rehearsal pass run only in a paper account of their own (its own key pair); until one exists they refuse",
     "the real broker's own order endpoint has never been exercised: its first order is part of the activation "
     "decision",
 ]
@@ -93,7 +96,23 @@ def _log_send(text: str) -> None:
     log.info("pilot_paper (no text sent): %s", text)
 
 
+# A paper account of the rehearsal's own (owner brief 2026-12-18 #69: "Resolve the shared-paper-account issue before
+# another rehearsal ... do not repeat trades in a shared account merely to demonstrate progress"). Alpaca lets a user
+# open a further paper account from the dashboard; each has its own key pair. Until both names are stored, nothing
+# here sends an order: `check` and `run` refuse, `state` reads the shared account and says so.
+DEDICATED_KEYS = ("alpaca_pilot_key_id", "alpaca_pilot_secret_key")
+NO_OWN_ACCOUNT = ("not run: no order is sent in the paper account the 60/40 paper record shares; the rehearsal needs "
+                  "a paper account of its own (key pair " + " / ".join(DEDICATED_KEYS) + " not stored)")
+
+
+def _dedicated() -> bool:
+    """True when the rehearsal's own paper account key pair is stored (keychain or the runner's secrets)."""
+    return all(get_secret(n, required=False) for n in DEDICATED_KEYS)
+
+
 def _new_broker() -> AlpacaBroker:
+    if _dedicated():
+        return AlpacaBroker("alpaca_paper_pilot", paper=True, key_names=DEDICATED_KEYS)
     return AlpacaBroker("alpaca_paper", paper=True)
 
 
@@ -184,6 +203,8 @@ async def _build_state(ledger_db: OpsStore, venue: AlpacaPaperVenue | None) -> d
         errors.append("reconcile: broker not connected")
     return {
         "rule": RULE, "generated_at": iso(utcnow()), "venue": VENUE, "strategy": "tom",
+        "account": ("a paper account of the rehearsal's own" if _dedicated() else
+                    "the paper account the 60/40 paper record shares: read only here, no order is sent in it"),
         "cap": float(ledger.SUBCAPS["tom"]), "positions": pos_out, "orders": _orders(ledger_db, 50),
         "reconcile": recon, "check": _check_summary(), "kill": ledger_db.flag(ledger.KILL_FLAG) == "1",
         "limitations": list(LIMITATIONS), "errors": errors,
@@ -413,6 +434,9 @@ def cmd_run() -> int:
     if _skip():
         return 0
     DIR.mkdir(parents=True, exist_ok=True)
+    if not _dedicated():
+        print("pilot_paper run:", NO_OWN_ACCOUNT)
+        return 0
     ops = OpsStore()                                         # targets: book_orders / holdings for TOM
     ledger_db = OpsStore(LEDGER_DB)                          # the pilot ledger (orders / positions / caps / kill)
 
@@ -452,6 +476,9 @@ def cmd_check() -> int:
         in_rth = b.rth_open <= now < b.rth_close
     except ValueError:
         in_rth = False
+    if not _dedicated():
+        print("pilot_paper check:", NO_OWN_ACCOUNT)
+        return 0
     if not in_rth:
         print("pilot_paper check: skipped (not a regular session)")
         return 0

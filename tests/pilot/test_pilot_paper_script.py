@@ -157,6 +157,7 @@ async def test_the_pass_names_what_the_account_holds_for_another_record(paths):
 def test_the_pass_sends_nothing_on_a_shared_account(paths, monkeypatch, tmp_path, capsys):
     ex = Exchange(seed_spy=78)
     monkeypatch.chdir(tmp_path)                               # OpsStore() = reports/ops/ops.db under the temp dir
+    monkeypatch.setattr(pilot_paper, "_dedicated", lambda: True)   # the second guard: even with its own key pair
     monkeypatch.setattr(pilot_paper, "_new_broker", lambda: _DummyBroker())
 
     async def _fake_venue(broker):
@@ -184,7 +185,7 @@ async def test_state_json_matches_the_contract(paths, monkeypatch):
     venue = SimPaperVenue(Exchange(seed_spy=5))
     payload = await pilot_paper._build_state(ledger_db, venue)
 
-    assert set(payload) == {"rule", "generated_at", "venue", "strategy", "cap", "positions", "orders",
+    assert set(payload) == {"rule", "generated_at", "venue", "account", "strategy", "cap", "positions", "orders",
                             "reconcile", "check", "kill", "limitations", "errors"}
     assert payload["rule"] == "pilot-paper-v1 2026-12-18"
     assert payload["venue"] == "alpaca paper" and payload["strategy"] == "tom"
@@ -245,3 +246,56 @@ async def test_check_cleanup_leaves_ledger_flat_when_a_case_fails(paths, monkeyp
     assert names["kill_flag"] is False and result["passed"] == 7
     assert result["flat"] is True and result["remaining"] == [] and ledger.positions(check_db) == []
     assert ex.positions.get("SPY", 0) == 5                    # cleanup sold the leftover share; net back to start
+
+
+# --------------------------------------------------------------------------- a paper account of its own (brief #69)
+def _no_venue(monkeypatch):
+    monkeypatch.setattr(pilot_paper, "_new_broker", lambda: 1 / 0)          # reaching the broker at all is the failure
+
+    async def never(*a, **k):
+        raise AssertionError("no venue call is allowed")
+    monkeypatch.setattr(pilot_paper, "_venue_or_none", never)
+
+
+def test_the_check_and_the_pass_send_nothing_without_a_paper_account_of_their_own(paths, monkeypatch, tmp_path, capsys):
+    """Owner brief 2026-12-18 #69: "do not repeat trades in a shared account merely to demonstrate progress"."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pilot_paper, "get_secret", lambda name, required=True: None)
+    _no_venue(monkeypatch)
+    assert pilot_paper._dedicated() is False
+    assert pilot_paper.cmd_check() == 0 and pilot_paper.cmd_run() == 0
+    out = capsys.readouterr().out
+    assert out.count(pilot_paper.NO_OWN_ACCOUNT) == 2 and "alpaca_pilot_key_id" in out
+    assert not (paths / "check_latest.json").exists()
+
+
+def test_one_stored_name_of_the_pair_is_not_an_account(monkeypatch):
+    monkeypatch.setattr(pilot_paper, "get_secret", lambda name, required=True: "k" if name == "alpaca_pilot_key_id" else None)
+    assert pilot_paper._dedicated() is False
+    monkeypatch.setattr(pilot_paper, "get_secret", lambda name, required=True: "k")
+    assert pilot_paper._dedicated() is True
+
+
+def test_with_its_own_key_pair_the_rehearsal_builds_the_broker_on_that_pair_and_never_on_the_shared_one(monkeypatch):
+    seen = []
+
+    class Recorder:
+        def __init__(self, account_id, paper, key_names=None):
+            seen.append((account_id, paper, key_names))
+    monkeypatch.setattr(pilot_paper, "AlpacaBroker", Recorder)
+    monkeypatch.setattr(pilot_paper, "_dedicated", lambda: True)
+    pilot_paper._new_broker()
+    monkeypatch.setattr(pilot_paper, "_dedicated", lambda: False)
+    pilot_paper._new_broker()
+    assert seen == [("alpaca_paper_pilot", True, pilot_paper.DEDICATED_KEYS), ("alpaca_paper", True, None)]
+
+
+async def test_the_state_file_says_which_paper_account_it_read(paths, monkeypatch):
+    ledger_db = OpsStore(paths / "ledger.db")
+    ledger.init(ledger_db)
+    monkeypatch.setattr(pilot_paper, "_dedicated", lambda: False)
+    shared = await pilot_paper._build_state(ledger_db, None)
+    assert "60/40 paper record shares" in shared["account"] and "no order is sent" in shared["account"]
+    monkeypatch.setattr(pilot_paper, "_dedicated", lambda: True)
+    assert (await pilot_paper._build_state(ledger_db, None))["account"] == "a paper account of the rehearsal's own"
+    assert any("TESTED against a simulated broker, not observed" in x for x in shared["limitations"])

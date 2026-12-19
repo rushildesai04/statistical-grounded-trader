@@ -296,6 +296,7 @@ def pilot_paper_section(root: Path) -> dict:
         return {"present": True, "label": PILOT_PAPER_LABEL,
                 "rule": _s(data.get("rule")), "generated_at": _t(data.get("generated_at")),
                 "venue": _s(data.get("venue"), 60), "strategy": _s(data.get("strategy"), 60),
+                "account": _s(data.get("account"), 160),
                 "cap": _n(data.get("cap")), "kill": _b(data.get("kill")),
                 "positions": [{"symbol": _s(p.get("symbol"), 16), "qty": _i(p.get("qty")),
                                "cost": _n(p.get("cost")), "mark": _n(p.get("mark")), "value": _n(p.get("value"))}
