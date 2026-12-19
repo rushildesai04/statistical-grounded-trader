@@ -6,13 +6,21 @@ regular market hours. Never touches any other holding.
 
     python scripts/schwab_smoke.py --real-money
 
-2026-12-19 (owner brief #69): ``--preview`` is the step BEFORE that one. It sends the same 1-share IEF buy body to
-Schwab's order-preview endpoint, which checks an order without placing it. Nothing is bought, nothing is written to
-the pilot ledger. It is still an activation step (a first call to a part of the trading interface this system has
-never used, on the real account), so it is run only after the owner's activation decision. The endpoint is known
-from third-party client libraries only: "not offered" is a possible answer and says nothing about the order.
+2026-12-19 (owner briefs #69 and #70): three steps, kept apart by what each can do at Schwab.
 
-    python scripts/schwab_smoke.py --preview
+    python scripts/schwab_smoke.py --check        # NOW, before any activation: builds the first order body locally
+                                                  # and sends GET requests only (quotes, account type, cash, orders)
+    python scripts/schwab_smoke.py --preview      # one POST of that body to the order-preview endpoint
+    python scripts/schwab_smoke.py --real-money   # the 1-share round trip: the ONLY step that creates an order
+
+``--check`` cannot create an order: it goes through the connection layer's client, which refuses every request that
+is not a GET (or the token endpoint). It needs no funding, no chosen account and no order permission.
+
+``--preview`` sends the order body to Schwab. By its description in third-party client libraries it checks an order
+and places nothing; this system holds no official text for it and has never called it, so "places nothing" is an
+ASSUMPTION pending confirmation at the venue. It is not a read-only request, so it stays a step the owner allows by
+name (it needs no funding and no order authorization: it can be allowed on its own, before the pilot decision).
+"Not offered" is a possible answer and says nothing about the order.
 """
 from __future__ import annotations
 
@@ -97,6 +105,85 @@ def preview_lines(out: dict) -> list[str]:
             f"  Schwab's answer (first 300 characters): {str(out.get('detail'))[:300]}"]
 
 
+def check_lines(quotes: dict, accounts: list[dict], body: dict, px: float | None) -> list[str]:
+    """Plain-words reading of the read-only preparation (pure; tested). ``accounts``: one dict per linked account
+    with ``label`` (ending digits), ``type``, ``positions``, ``cash`` (None = not given), ``orders`` (None = not
+    read), ``closing_only``. No balance, holding or identifier is printed: yes / no and counts only."""
+    out = ["Order body built locally (nothing sent): " + str(body)]
+    q = quotes.get(SYMBOL) if isinstance(quotes, dict) else None
+    if not isinstance(q, dict):
+        out.append(f"Schwab quote for {SYMBOL}: not answered. The asset type in the body is unconfirmed.")
+    else:
+        kind = str(q.get("assetMainType"))
+        want = body["orderLegCollection"][0]["instrument"]["assetType"]
+        out.append(f"Schwab lists {SYMBOL} as {kind} ({q.get('assetSubType')}); the body says {want}: "
+                   + ("match" if kind == want else "MISMATCH, fix before any order") + ".")
+    need = body.get("price")
+    for a in accounts:
+        cash = a.get("cash")
+        covers = "not known" if not isinstance(cash, (int, float)) or not need else ("yes" if cash >= need else "no")
+        out.append(f"Account ending {a.get('label')}: type {a.get('type')}; positions {a.get('positions')}; "
+                   f"closing-only {a.get('closing_only')}; cash covers this 1-share order: {covers}; orders in the "
+                   f"last 59 days: {a.get('orders') if a.get('orders') is not None else 'not read'}.")
+    if not accounts:
+        out.append("No linked account answered: sign in again (the weekly Schwab sign-in), then rerun.")
+    out.append("GET requests only. No order was created, previewed or changed.")
+    return out
+
+
+def check() -> int:
+    """Read-only preparation for the first order (owner brief 2026-12-19 #70). GET only, by construction."""
+    from datetime import timedelta
+
+    from sgt.brokers import schwab_mapping as mapping
+    from sgt.brokers.connect import runner as link
+    from sgt.brokers.connect import schwab as conn
+    from sgt.brokers.connect.core import KeychainSecrets, ReadOnlyHttp
+
+    root = link.store_root()
+    store = link.FileSecrets(root) if root is not None else KeychainSecrets()
+    now = datetime.now(timezone.utc)
+    token, why = conn._token(store, None, now)
+    if token is None:
+        print("Schwab is not linked right now:", str(why)[:160])
+        return 1
+    http = ReadOnlyHttp(conn.SCHWAB_BASE_URL, token_paths=(conn.TOKEN_PATH,))
+    h = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+    try:
+        code, quotes = http.get("/marketdata/v1/quotes", headers=h, params={"symbols": SYMBOL, "fields": "quote"})
+        quotes = quotes if code == 200 and isinstance(quotes, dict) else {}
+        px = ((quotes.get(SYMBOL) or {}).get("quote") or {}).get("lastPrice")
+        px = float(px) if isinstance(px, (int, float)) and px > 0 else None
+        intent = preview_intent("not-sent", px or 100.0, now)
+        body = mapping.order_body(intent, "NORMAL")
+        code, nums = http.get("/trader/v1/accounts/accountNumbers", headers=h, params={})
+        accounts = []
+        fmt = lambda t: t.strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        for e in (nums if code == 200 and isinstance(nums, list) else [])[:10]:
+            if not isinstance(e, dict) or not e.get("hashValue"):
+                continue
+            hv = str(e["hashValue"])
+            code, acct = http.get(f"/trader/v1/accounts/{hv}", headers=h, params={"fields": "positions"})
+            sa = acct.get("securitiesAccount") if code == 200 and isinstance(acct, dict) else None
+            if not isinstance(sa, dict):
+                continue
+            code, orders = http.get(f"/trader/v1/accounts/{hv}/orders", headers=h,
+                                    params={"fromEnteredTime": fmt(now - timedelta(days=59)),
+                                            "toEnteredTime": fmt(now + timedelta(minutes=1)), "maxResults": 50})
+            accounts.append({"label": str(e.get("accountNumber", ""))[-2:], "type": sa.get("type"),
+                             "positions": len(sa.get("positions") or []),
+                             "cash": (sa.get("currentBalances") or {}).get("cashAvailableForTrading"),
+                             "closing_only": sa.get("isClosingOnlyRestricted"),
+                             "orders": len(orders) if code == 200 and isinstance(orders, list) else None})
+    finally:
+        http.close()
+    if px is None:
+        print(f"No Schwab last price for {SYMBOL}: the body below uses a placeholder price of 100.")
+    for line in check_lines(quotes, accounts, body, px):
+        print(line)
+    return 0
+
+
 def preview_intent(account_id: str, px: float, now: datetime):
     """The same order the smoke test's first step sends: BUY 1 IEF, day limit 0.2% above the last price."""
     from sgt.core.types import OrderIntent, OrderType, Side, TimeInForce
@@ -131,12 +218,18 @@ async def preview() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--real-money", action="store_true", help="required: this sends real orders")
+    ap.add_argument("--check", action="store_true",
+                    help="read-only preparation: build the order body locally, GET requests only (usable now)")
     ap.add_argument("--preview", action="store_true",
-                    help="ask Schwab to check the first order body WITHOUT placing it (after activation only)")
+                    help="POST the first order body to Schwab's preview endpoint (assumed to place nothing; only "
+                         "when the owner has allowed this step by name)")
     args = ap.parse_args()
-    if args.preview and args.real_money:
-        print("choose one: --preview (places nothing) or --real-money (buys and sells 1 IEF)", file=sys.stderr)
+    if sum(map(bool, (args.check, args.preview, args.real_money))) > 1:
+        print("choose one: --check (GET only), --preview (one POST, assumed to place nothing) or --real-money "
+              "(buys and sells 1 IEF)", file=sys.stderr)
         return 2
+    if args.check:
+        return check()
     if args.preview:
         return asyncio.run(preview())
     if not args.real_money:

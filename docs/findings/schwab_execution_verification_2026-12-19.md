@@ -19,8 +19,8 @@ first real order (after activation).
 | Class | Meaning | Where it comes from |
 |---|---|---|
 | CONFIRMED (read-only) | Seen in Schwab's own answer on the owner's link | Runner probe of 2026-12-18 11:06 ET (`.claude/work/real/trd68_1106.txt`: field names and counts only, no amounts), the twice-daily `brokerlink` job |
-| DOCUMENTED (third party) | Stated by independent client libraries, not by Schwab's specification | `schwab-py` documentation and `schwab-sdk` 0.4.1 source, read 2026-12-19. A lead, not a source of record |
-| TESTED (offline) | Our code run against our own stand-in for the Trader API | `tests/brokers/test_schwab_lifecycle.py` (22 tests), `tests/pilot/test_schwab_strategy_lifecycle.py` (11 tests) |
+| ASSUMPTION (third-party description) | Stated by independent client libraries, not by Schwab's specification. An assumption pending venue confirmation, not a verified fact | `schwab-py` documentation and `schwab-sdk` 0.4.1 source, read 2026-12-19. A lead, not a source of record |
+| ASSUMPTION (stand-in tested) | Our code run against our own stand-in for the Trader API: shows our code agrees with itself, not that Schwab behaves so | `tests/brokers/test_schwab_lifecycle.py` (22 tests), `tests/pilot/test_schwab_strategy_lifecycle.py` (11 tests) |
 | OPEN | Knowable only from the official specification or the first real order | Listed in the last section |
 
 ## Assumption by assumption
@@ -35,17 +35,17 @@ first real order (after activation).
 | 6 | Position fields `instrument.symbol`, `instrument.assetType`, `longQuantity`, `shortQuantity`, `averagePrice`, `marketValue`, `settledLongQuantity` | CONFIRMED | Key list read on the account that holds positions; asset type seen: `EQUITY` only |
 | 7 | Day-trade fields `roundTrips`, `isDayTrader`, `isClosingOnlyRestricted` | CONFIRMED | Present on both accounts |
 | 8 | Orders list accepts `fromEnteredTime` / `toEnteredTime` in the adapter's time format | CONFIRMED (format), 59 days accepted | HTTP 200 over a 59-day window on each account. The upper bound (third party: one year for one account) is not tested; the adapter's own limit stays 60 days |
-| 9 | Shape of one order (`orderId`, `status`, `filledQuantity`, `remainingQuantity`, `enteredTime`, `orderLegCollection`, `orderActivityCollection[].executionLegs[]` with `legId`, `price`, `quantity`, `time`) | DOCUMENTED, never seen | Both accounts returned 0 orders in 59 days, so no real order record has ever been read |
+| 9 | Shape of one order (`orderId`, `status`, `filledQuantity`, `remainingQuantity`, `enteredTime`, `orderLegCollection`, `orderActivityCollection[].executionLegs[]` with `legId`, `price`, `quantity`, `time`) | ASSUMPTION pending venue confirmation (third-party description; no real order record ever read) | Both accounts returned 0 orders in 59 days, so no real order record has ever been read |
 | 10 | Sign-in: token address, refresh grant, 30-minute access token, 7-day single-use refresh token | CONFIRMED in operation | The runner has refreshed and read with it daily since 2026-12-12; the weekly sign-in lapses on schedule |
-| 11 | A new order is a POST that answers 201 with the order id in the `Location` header | DOCUMENTED + TESTED | Never exercised at Schwab |
-| 12 | Order body: `orderType`, `session`, `duration`, `price`, `orderStrategyType: SINGLE`, one leg with `instruction`, `quantity`, `instrument{symbol, assetType}` | DOCUMENTED + TESTED | Never accepted by Schwab. The preview step below tests exactly this without an order |
-| 13 | Cancel is a DELETE on the order; a filled order cannot be cancelled | DOCUMENTED + TESTED | The response code for "already filled" is our assumption (400) |
-| 14 | Status names | DOCUMENTED + TESTED | 21 names listed by third parties; all 21 now mapped explicitly, five final (`FILLED`, `CANCELED`, `REJECTED`, `EXPIRED`, `REPLACED`); a name never seen keeps the order open and is read again (`test_an_unlisted_status_keeps_the_order_open_never_final`). `PARTIALLY_FILLED` in our map is not in the third-party list: harmless, kept |
-| 15 | Duration names `DAY`, `GOOD_TILL_CANCEL`, `IMMEDIATE_OR_CANCEL` | DOCUMENTED | The pilot sends `DAY` only |
-| 16 | Schwab has no caller-chosen order key, so a repeated POST can duplicate an order | DOCUMENTED ("no client-controllable idempotency key") + TESTED | Our own order ledger prevents a second POST; after a timeout the adapter looks for the order before sending again (`test_post_timeout_order_landed_adopts_no_resubmit`, `..._nothing_landed_single_resubmit`, `test_post_5xx_then_absent_resubmits_once`) |
-| 17 | An order-preview call exists that checks an order without placing it | DOCUMENTED only | Added as `SchwabBroker.preview` + `scripts/schwab_smoke.py --preview`; "not offered" is handled as a valid answer |
+| 11 | A new order is a POST that answers 201 with the order id in the `Location` header | ASSUMPTION pending venue confirmation (third-party description; our stand-in only agrees with our own code) | Never exercised at Schwab |
+| 12 | Order body: `orderType`, `session`, `duration`, `price`, `orderStrategyType: SINGLE`, one leg with `instruction`, `quantity`, `instrument{symbol, assetType}` | ASSUMPTION pending venue confirmation (third-party description; our stand-in only agrees with our own code) | Never accepted by Schwab. The preview step below tests exactly this without an order |
+| 13 | Cancel is a DELETE on the order; a filled order cannot be cancelled | ASSUMPTION pending venue confirmation (third-party description; our stand-in only agrees with our own code) | The response code for "already filled" is our assumption (400) |
+| 14 | Status names | ASSUMPTION pending venue confirmation (third-party description; our stand-in only agrees with our own code) | 21 names listed by third parties; all 21 now mapped explicitly, five final (`FILLED`, `CANCELED`, `REJECTED`, `EXPIRED`, `REPLACED`); a name never seen keeps the order open and is read again (`test_an_unlisted_status_keeps_the_order_open_never_final`). `PARTIALLY_FILLED` in our map is not in the third-party list: harmless, kept |
+| 15 | Duration names `DAY`, `GOOD_TILL_CANCEL`, `IMMEDIATE_OR_CANCEL` | ASSUMPTION pending venue confirmation (third-party description) | The pilot sends `DAY` only |
+| 16 | Schwab has no caller-chosen order key, so a repeated POST can duplicate an order | ASSUMPTION pending venue confirmation (third party: "no client-controllable idempotency key"; stand-in tested) | Our own order ledger prevents a second POST; after a timeout the adapter looks for the order before sending again (`test_post_timeout_order_landed_adopts_no_resubmit`, `..._nothing_landed_single_resubmit`, `test_post_5xx_then_absent_resubmits_once`) |
+| 17 | An order-preview call exists that checks an order without placing it | ASSUMPTION pending venue confirmation (third-party description only) | Added as `SchwabBroker.preview` + `scripts/schwab_smoke.py --preview`; "not offered" is handled as a valid answer |
 
-## What the offline tests establish (TESTED, never observed)
+## What the offline tests establish (about our code; every Schwab behaviour in them is an assumption pending venue confirmation)
 
 All run the real adapter and the real pilot code against `tests/brokers/schwab_fake.py`.
 
@@ -91,3 +91,26 @@ venue fills partially at random and none occurred. Neither result establishes Sc
 
 The optional owner action that would close items 9 and 11–15 before any order: export the Trader API specification
 from the developer portal (it is behind the owner's sign-in; it was not accessed).
+
+## Amendment, 2026-12-19 evening (owner brief #70): wording, and preparation that no longer waits for activation
+
+Wording. Every row that rested on a third-party description or on our own stand-in is now labelled "ASSUMPTION
+pending venue confirmation". Only rows seen in Schwab's own answers are CONFIRMED.
+
+The first-order preparation is now three steps, separated by what each can do at Schwab:
+
+| Step | What it sends | Can it create an order? | Needs |
+|---|---|---|---|
+| `schwab_smoke.py --check` | Builds the 1-share IEF order body locally; GET requests only (quote, account type, cash yes / no, order count). It runs through the connection layer's client, which refuses anything but a GET | No, by construction | Nothing beyond the weekly read-only sign-in. No funding, no chosen account, no activation |
+| `schwab_smoke.py --preview` | One POST of that body to the order-preview address | By its third-party description no; this is an ASSUMPTION pending venue confirmation (no official text held, never called) | The owner allowing this one call by name. No funding and no order authorization |
+| `schwab_smoke.py --real-money` | A 1-share buy, then a sell | **Yes. This is the only step that creates an order** | The activation decision and a funded account |
+
+Read-only check run on the runner, 2026-12-19 18:03 ET (GET only; `.claude/work/real/chk70_1803.txt`, yes / no and
+counts, no amounts):
+
+| Finding | Status |
+|---|---|
+| Schwab's quote service lists IEF and SPY as `EQUITY` (sub-type `ETF`), real-time, status Normal | CONFIRMED: the order body's `assetType: EQUITY` matches Schwab's own listing |
+| Both linked accounts: type `CASH`, not closing-only, 0 orders in 59 days | CONFIRMED (unchanged from 12-18) |
+| The linked account with no positions holds neither IEF nor SPY | CONFIRMED: the pilot's shares could not be confused with an existing holding there |
+| Available cash covers one IEF share (about $95) | No, on either account. Relevant only to the order step; the check and the preview do not need it |
