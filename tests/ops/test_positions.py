@@ -383,7 +383,9 @@ def test_the_overview_groups_the_books_in_the_fixed_order_and_ranks_the_simulate
     simulated = [b["key"] for b in got["books"] if b["group"] == "simulated"]
     assert simulated == ["tom", "megacap_long", "fade", "long"]                 # by registry rank, not by name
     # the three file- / database-backed sections are present and, with nothing written, degrade in words
-    assert got["options"] == {"present": False, "missing": "no options book file yet"}
+    # 2026-12-19 (owner brief #69): the machinery drill is its own sub-block, read from its own file
+    assert got["options"] == {"present": False, "missing": "no options book file yet",
+                              "drill": {"present": False, "missing": "no drill has run yet"}}
     assert got["pilot_paper"] == {"present": False, "missing": "not running yet"}
     assert got["live_broker"]["none"] is True and "Real order submission is switched off" in got["live_broker"]["message"]
     # every book carries its status registry and a realized / unrealized split that adds to the book's total
