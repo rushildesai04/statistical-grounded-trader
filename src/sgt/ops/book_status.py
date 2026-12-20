@@ -317,6 +317,61 @@ def pilot_paper_section(root: Path) -> dict:
         return {"present": False, "error": "could not be read"}
 
 
+LONG_PAPER_LABEL = ("megacap long stock picks at a paper venue: the simulated book's own orders sent as paper orders; "
+                    "order handling and a quote-time price, not real fills")
+
+
+def long_paper_section(root: Path) -> dict:
+    """``<reports>/long_paper/state.json`` (owner brief 2026-12-19 #70). Missing -> not running yet; corrupt,
+    oversized or wrong-shaped -> could not be read. Strict and bounded like the section above."""
+    path = Path(root) / "long_paper" / "state.json"
+    try:
+        data = _load(path)
+    except FileNotFoundError:
+        return {"present": False, "missing": "not running yet"}
+    except (OSError, ValueError):
+        log.warning("books page: long-paper state %s unreadable", path)
+        return {"present": False, "error": "could not be read"}
+    try:
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        cmp_ = data.get("compare") if isinstance(data.get("compare"), dict) else {}
+        rec = data.get("reconcile")
+        return {"present": True, "label": LONG_PAPER_LABEL, "rule": _s(data.get("rule")),
+                "generated_at": _t(data.get("generated_at")), "mode": _s(data.get("mode"), 40),
+                "account": _s(data.get("account"), 160), "equity": _n(data.get("equity")), "cash": _n(data.get("cash")),
+                "stopped": _b(data.get("stopped")),
+                "positions": [{"symbol": _s(p.get("symbol"), 16), "qty": _i(p.get("qty")), "cost": _n(p.get("cost")),
+                               "mark": _n(p.get("mark")), "value": _n(p.get("value"))}
+                              for p in _list(data.get("positions")) if isinstance(p, dict)],
+                "orders": [{"session": _s(o.get("session"), 12), "slot": _s(o.get("slot"), 8),
+                            "symbol": _s(o.get("symbol"), 16), "side": _s(o.get("side"), 8), "qty": _i(o.get("qty")),
+                            "mark": _n(o.get("mark")), "limit_price": _n(o.get("limit_price")),
+                            "mode": _s(o.get("mode"), 8), "status": _s(o.get("status"), 24),
+                            "ack_status": _s(o.get("ack_status"), 60), "filled_qty": _i(o.get("filled_qty")),
+                            "avg_price": _n(o.get("avg_price")), "intended_at": _t(o.get("intended_at")),
+                            "ack_at": _t(o.get("ack_at")), "reason": _s(o.get("reason"))}
+                           for o in _list(data.get("orders")) if isinstance(o, dict)],
+                "passes": [{"session": _s(x.get("session"), 12), "slot": _s(x.get("slot"), 8), "at": _t(x.get("at")),
+                            "outcome": _s(x.get("outcome"), 400)}
+                           for x in _list(data.get("passes")) if isinstance(x, dict)],
+                "reconcile": ({**_reconcile(rec), "others": _i(rec.get("other_symbols_in_account"))}
+                              if isinstance(rec, dict) else None),
+                "compare": {"compared_orders": _i(cmp_.get("compared_orders")),
+                            "awaiting": _i(cmp_.get("awaiting_book_settlement")),
+                            "not_filled": _i(cmp_.get("not_filled")),
+                            "cost_bp_weighted": _n(cmp_.get("cost_bp_weighted")),
+                            "book_assumed_cost_bp": _n(cmp_.get("book_assumed_cost_bp")),
+                            "since": _s(cmp_.get("since"), 12), "paper_return": _n(cmp_.get("paper_return")),
+                            "book_return": _n(cmp_.get("book_return")),
+                            "paper_through": _s(cmp_.get("paper_through"), 12),
+                            "book_through": _s(cmp_.get("book_through"), 12)},
+                "limitations": _strs(data.get("limitations")), "errors": _strs(data.get("errors"))}
+    except Exception:  # noqa: BLE001 - hostile bytes: the section says so, never raises
+        log.warning("books page: long-paper state %s had an unexpected shape", path)
+        return {"present": False, "error": "could not be read"}
+
+
 def _reconcile(x) -> dict | None:
     if not isinstance(x, dict):
         return None
@@ -338,8 +393,23 @@ def options_section(root: Path) -> dict:
     never mix into the real book here because they are two files, parsed apart."""
     reports = Path(root) / "options_book"
     main = _parse_options(reports / "book.json", OPTIONS_LABEL, "no options book file yet")
-    main["drill"] = _parse_options(reports / "drill" / "book.json", OPTIONS_DRILL_LABEL, "no drill has run yet")
+    main["drill"] = _parse_options(reports / "drill" / "book.json", OPTIONS_DRILL_LABEL, _drill_missing(reports / "drill"))
     return main
+
+
+def _drill_missing(folder: Path) -> str:
+    """What to say while the drill has no report file: a drill that is planned and has not reached its entry session
+    is named with its dates (2026-12-19: the page said "no drill has run yet" for two days beside a started plan)."""
+    try:
+        plan = _load(folder / "plan.json")
+        if isinstance(plan, dict) and not (folder / "done").exists():
+            entry, exit_ = _s(plan.get("entry"), 12), _s(plan.get("exit"), 12)
+            if entry and exit_:
+                return (f"drill planned: synthetic entry {entry}, exit {exit_}; its first report is written at the "
+                        "entry session (not performance)")
+    except (OSError, ValueError):
+        pass
+    return "no drill has run yet"
 
 
 def _parse_options(path: Path, label: str, missing_msg: str) -> dict:

@@ -347,6 +347,25 @@ def etf_needs(day: date, root: Path = Path("reports")) -> list[str]:
                   f"hold last month's weights; nothing was flattened; the job tries again every night"]
 
 
+def long_paper_needs(db, day: date, root: Path = Path("reports")) -> list[str]:
+    """The megacap long paper rehearsal (owner brief 2026-12-19 #70): a reconciliation difference, an order with an
+    unknown outcome, or no close pass on a session the simulated book's step recorded. Before the rehearsal has ever
+    written a state file there is nothing to check (it is not running yet), so nothing is said."""
+    path = root / "long_paper" / "state.json"
+    try:
+        from sgt.ops import model_books
+        from sgt.pilot import long_paper_report
+
+        if not path.exists() or (root / "long_paper" / "OFF").exists():      # not running, or switched off
+            return []
+        st = json.loads(path.read_text(encoding="utf-8")) if path.stat().st_size < 2_000_000 else None
+        expect = day.isoformat() if model_books.state(db, "megacap_long", day) is not None else None
+        return long_paper_report.needs_lines(st if isinstance(st, dict) else None, expect)
+    except Exception:  # noqa: BLE001 - said in the report; never a silent pass
+        logging.getLogger(__name__).exception("long paper rehearsal check failed")
+        return ["megacap long paper rehearsal: tonight's check could not run"]
+
+
 def options_needs(day: date, now_et: datetime) -> list[str]:
     """The options data recorder's mechanics, when a scheduled step left no file or the files are unusable
     (2026-12-03). The recorder never texts and never fails a job, so this line is how a broken capture reaches the
@@ -777,6 +796,7 @@ def build(db: OpsStore, now_et: datetime, *, fills: list[dict], problems: list[s
     etf, fails = one_etf_item(etf_needs(day), job_failures(now_et, logs), now_et, logs)
     needs += etf
     needs += options_needs(day, now_et)
+    needs += long_paper_needs(db, day)
     needs += trial_needs(day)
     for p in approvals.pending(db):
         needs.append(f"pending {p['strategy']}: OK {p['code']} by {approvals.fmt_et(datetime.fromisoformat(p['expires_at']))}")

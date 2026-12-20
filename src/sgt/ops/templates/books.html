@@ -496,7 +496,7 @@ function renderBooks() {
   (DATA.groups || []).forEach(gp => {
     groupHead(box, gp);
     if (gp.id === "live_broker") return renderLiveBroker(box);
-    if (gp.id === "pilot_paper") return renderPilotPaper(box);
+    if (gp.id === "pilot_paper") { renderLongPaper(box); return renderPilotPaper(box); }
     if (gp.id === "options") return renderOptions(box);
     const list = DATA.books.filter(b => b.group === gp.id);
     if (!list.length) { box.append(el("p", "note", "No book in this group yet.")); return; }
@@ -541,6 +541,23 @@ function renderLiveBroker(box) {
       if (num(a.more_positions) && a.more_positions > 0) box.append(el("p", "small", a.more_positions + " more position(s) not listed (list limit)."));
     });
   });
+}
+
+function renderLongPaper(box) {
+  const s = DATA.long_paper || {};
+  box.append(el("h3", null, "Megacap long stock picks (paper orders)"));
+  if (!s.present) { box.append(el("p", "note", s.error ? "This block could not be read." : (s.missing || "not running yet"))); return; }
+  box.append(el("p", "callout", s.label));
+  const meta = [s.mode ? "mode: " + s.mode : "", s.account ? "account: " + s.account : "", num(s.equity) ? "rehearsal value " + usd(s.equity) : "", s.stopped ? "ENTRIES STOPPED (reconciliation)" : "", s.generated_at ? "as of " + stamp(s.generated_at) + " ET" : ""].filter(Boolean).join(" · ");
+  if (meta) box.append(el("p", "note", meta));
+  const c = s.compare || {};
+  if (num(c.compared_orders) && c.compared_orders > 0) box.append(el("p", "note", "Against the simulated book: " + c.compared_orders + " order(s) compared, paper fill " + (num(c.cost_bp_weighted) ? c.cost_bp_weighted.toFixed(1) + " bp" : "–") + " worse than the book's close print (dollar-weighted; the book assumes " + (num(c.book_assumed_cost_bp) ? c.book_assumed_cost_bp : "5") + " bp)" + (num(c.awaiting) && c.awaiting ? "; " + c.awaiting + " awaiting the book's settlement" : "") + (num(c.not_filled) && c.not_filled ? "; " + c.not_filled + " left unfilled by the venue" : "") + "."));
+  else box.append(el("p", "note", "Against the simulated book: no order compared yet" + (num(c.awaiting) && c.awaiting ? " (" + c.awaiting + " awaiting the book's settlement)" : "") + "."));
+  if ((s.positions || []).length) moneyTable(box, [["Symbol", "symbol", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Cost", "cost", x => px(x), 1], ["Mark", "mark", x => px(x), 1], ["Value", "value", x => usd(x), 1]], s.positions);
+  if ((s.orders || []).length) moneyTable(box, [["Session", "session", null, 0], ["Symbol", "symbol", null, 0], ["Side", "side", null, 0], ["Qty", "qty", x => num(x) ? String(x) : "–", 1], ["Decision mark", "mark", x => px(x), 1], ["Limit", "limit_price", x => px(x), 1], ["Broker said", "ack_status", x => x || "–", 0], ["Status", "status", null, 0], ["Filled", "filled_qty", x => num(x) ? String(x) : "–", 1], ["Avg", "avg_price", x => px(x), 1]], s.orders.slice(0, 30));
+  (s.passes || []).slice(0, 3).forEach(p => box.append(el("p", "note", (p.session || "") + " " + (p.slot || "") + ": " + (p.outcome || ""))));
+  if (s.reconcile) box.append(el("p", "note", "Reconcile " + (s.reconcile.at ? "at " + stamp(s.reconcile.at) + " ET: " : ": ") + (s.reconcile.ok ? "this ledger equals the broker" : "DIFFERENT") + ((s.reconcile.problems || []).length ? " — " + s.reconcile.problems.join("; ") : "")));
+  limitationsErrors(box, s);
 }
 
 function renderPilotPaper(box) {

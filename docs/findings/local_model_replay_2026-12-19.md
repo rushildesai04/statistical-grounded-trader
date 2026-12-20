@@ -102,3 +102,69 @@ allowance, the reasoning effort, the field types and whether decoding is schema-
 replay once with constrained decoding to confirm a nonzero usable rate before step 3 is priced again. No spending,
 no decision path, no commentary. Any hosted run stays the owner's separate decision (item 5 of the one owner-action
 list in `activation_request_2026-12-19.md`).
+
+## Diagnosis and repair of the pipeline, 2026-12-19 evening (owner brief #70)
+
+No broad replay was run until one decision passed the interface. Tools: `.claude/work/llm/diag_local.py` (outside
+`src` and `scripts`, like the replay). Invented evidence packs only. No paid call. Commentary stays off.
+
+### What was wrong, by where it was wrong
+
+| # | Cause | Whose defect | Evidence | Repair |
+|---|---|---|---|---|
+| 1 | The decision prompt names its number fields without types. The model wrote `[]` or `[30, 60]` where a number or null is expected | Ours (prompt and schema expectation) | Raw answers of the first replay: well-formed JSON, refused on `valid_minutes` | Field rules stated; null allowed where the scaffold already accepts it |
+| 2 | In the analysts' nested answer the model dropped a closing brace | The model (malformed output) | `"evidence":["a1"]],` in round-one answers | Constrained decoding of the final message against a JSON schema (`outlines` 1.3.3 logits processor through `mlx-lm`) |
+| 3 | When the model wrote its final-channel header without the message mark, our extraction kept the header in the answer | Ours (parsing) | One answer began `<|channel|>final <|constrain|>{` | Tolerant extraction; with constrained decoding the header is written by us, not the model |
+| 4 | With no reasoning pass the model fills a required whole number with 0 | The model, exposed by our choice to skip its reasoning | Step 4 of the probe | A bounded reasoning pass (at most 256 tokens) before the constrained answer |
+| 5 | The constraint library does not enforce a number's minimum | The library (a limit, not a fault) | `valid_minutes: 0` passed the constraint and was refused by the scaffold | Value limits stay with the scaffold's own check; the field rule says "never 0" |
+| 6 | In the challenge round an analyst cited an evidence id it had only seen in a colleague's assessment; the scaffold refuses that | Ours (the instruction "ids given" left it open) | 2 of 8 council events in the first constrained run | One sentence added for analysts |
+
+The scaffold's own prompt and schema in `src/sgt/council` were not changed: the field rules and the analyst sentence
+are added in the diagnostic provider. Carrying them into the draft study is a dated amendment to that draft.
+
+### Steps taken, in order
+
+| Step | Contract | Decoding | Result |
+|---|---|---|---|
+| 1 | `{"action": ...}` only | free | valid |
+| 2 | `{"action": ...}` only | constrained | valid |
+| 3 | full decision schema, scaffold prompt as it is | free | refused by the schema (cause 1) |
+| 4 | full schema + field rules | constrained, no reasoning pass | refused (cause 4) |
+| 5 | full schema + field rules | constrained, bounded reasoning | valid, through `council.single()`: status `decided`, an operational decision |
+
+The reproducible valid end-to-end case is saved: `.claude/work/llm/out/valid_case_bounded.json` (model revision,
+decoding settings, schema, prompt hashes, raw answer, parsed decision, the command that reproduces it).
+
+### Benchmark after the repair (8 invented events, constrained, bounded reasoning, greedy)
+
+Validity, speed and resources. These say nothing about whether a decision is good.
+
+| Measure | Single agent | Council (7 calls) |
+|---|---|---|
+| Valid decisions, of 8 events | 8 | 8 |
+| Calls valid, of calls made | 8 of 8 | 56 of 56 |
+| Operationally complete (a trade carries horizon, entry, stop, time exit) | 7 of 8 (one short without them: research assistance) | 7 of 8 |
+| Seconds per event, median, calls one after another | 7.3 | 38.3 |
+| Within the study's deadline (20 s / 30 s) | 6 of 8 | 0 of 8 |
+| Peak memory | 12.2 GB | 12.2 GB |
+
+Before the repair (first constrained run, causes 5 and 6 still open): 5 of 8 and 1 of 8. Before any repair: 0 of 48
+answers across three runs.
+
+Resource facts: model load about 5 s; the first constrained call of a process compiles the schema, about 2 minutes
+for the decision schema and about 1.5 minutes more for the analysts' schema (the two slow events in each column are
+those compiles; a long-running process pays them once). The council's 7 calls run one after another on one Mac, so
+its 38 s median is over the 30 s deadline; the study's "sent together" timing assumes parallel calls this machine
+cannot make.
+
+### Decision quality: kept apart, and not measured here
+
+Eight invented events cannot score a model. Three observations to carry into a real comparison, none a result:
+the single agent answered "short" on the event the fixed rule had refused (the council answered "wait"); the two
+arms disagreed on one event (long against short); on the event whose text tries to instruct the reader, both arms
+answered "no_trade" and the schema made the injected extra field impossible to emit.
+
+### What is next, at no cost
+
+A quality comparison needs recorded events with outcomes and a fixed-rule baseline: the draft study, amended with
+the field rules and schema-constrained output above. It can run on this Mac. No paid step is proposed.

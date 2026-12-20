@@ -342,3 +342,53 @@ def test_preview_and_real_money_cannot_be_combined(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["schwab_smoke.py", "--preview", "--real-money"])
     monkeypatch.setattr(smoke.asyncio, "run", lambda *_a, **_k: pytest.fail("must not start"))
     assert smoke.main() == 2 and "choose one" in capsys.readouterr().err
+
+
+def test_the_read_only_check_reads_plainly_and_can_only_get(monkeypatch, capsys):
+    """2026-12-19 (owner brief #70): preparation that cannot create an order must not wait for activation. The check
+    builds the body locally and goes through the connection layer's client, which refuses anything but a GET."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "schwab_smoke_check", Path(__file__).resolve().parents[2] / "scripts" / "schwab_smoke.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    from sgt.brokers import schwab_mapping as mapping
+    from sgt.brokers.connect import core, schwab as conn
+
+    body = mapping.order_body(smoke.preview_intent("not-sent", 95.0, EXEC), "NORMAL")
+    lines = smoke.check_lines({"IEF": {"assetMainType": "EQUITY", "assetSubType": "ETF"}},
+                              [{"label": "12", "type": "CASH", "positions": 0, "cash": 10.0, "closing_only": False,
+                                "orders": 0}], body, 95.0)
+    text = "\n".join(lines)
+    assert "match" in text and "cash covers this 1-share order: no" in text and "10.0" not in text
+    assert lines[-1] == "GET requests only. No order was created, previewed or changed."
+    assert "MISMATCH" in "\n".join(smoke.check_lines({"IEF": {"assetMainType": "BOND"}}, [], body, 95.0))
+
+    sent: list[tuple[str, str]] = []
+
+    class Http:
+        def __init__(self, base, **k):
+            pass
+
+        def get(self, path, headers=None, params=None):
+            sent.append(("GET", path))
+            if path.endswith("/quotes"):
+                return 200, {"IEF": {"assetMainType": "EQUITY", "assetSubType": "ETF", "quote": {"lastPrice": 95.0}}}
+            if path.endswith("accountNumbers"):
+                return 200, [{"accountNumber": "000012", "hashValue": "HASH"}]
+            if path.endswith("/orders"):
+                return 200, []
+            return 200, {"securitiesAccount": {"type": "CASH", "positions": [],
+                                               "currentBalances": {"cashAvailableForTrading": 500.0}}}
+
+        def close(self):
+            pass
+    real = core.ReadOnlyHttp
+    monkeypatch.setattr(core, "ReadOnlyHttp", Http)
+    monkeypatch.setattr(conn, "_token", lambda *a, **k: ("tok", ""))
+    assert smoke.check() == 0
+    out = capsys.readouterr().out
+    assert {m for m, _ in sent} == {"GET"} and "HASH" not in out and "000012" not in out and "500" not in out
+    assert "cash covers this 1-share order: yes" in out
+    with pytest.raises(PermissionError):                       # the real client: a POST to an order path never leaves
+        real("https://x.example").post_token("/trader/v1/accounts/H/orders", headers={})

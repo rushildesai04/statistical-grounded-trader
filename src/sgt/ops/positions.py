@@ -679,6 +679,7 @@ def build(db: OpsStore, now: datetime, root: Path | None = None, setup: list[dic
     out["headline_extra"] = book_status.headline_extra(out["books"])
     out["options"] = book_status.options_section(root)
     out["pilot_paper"] = book_status.pilot_paper_section(root)
+    out["long_paper"] = book_status.long_paper_section(root)
     out["live_broker"] = book_status.live_broker_section(db)
     order = [TRADING, EXPERIMENT, YARDSTICK]
 
