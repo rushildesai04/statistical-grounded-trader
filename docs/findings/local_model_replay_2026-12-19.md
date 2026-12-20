@@ -168,3 +168,42 @@ answered "no_trade" and the schema made the injected extra field impossible to e
 
 A quality comparison needs recorded events with outcomes and a fixed-rule baseline: the draft study, amended with
 the field rules and schema-constrained output above. It can run on this Mac. No paid step is proposed.
+
+## Single agent on a warm worker (2026-12-20, owner brief #71)
+
+The single agent is the operational candidate. The seven-call council missed its deadline on every event on this Mac
+and is not run again in this configuration. Nothing here is a decision path: invented fixtures only, no paid call,
+commentary OFF, and the bounded study with its spending approval is unchanged.
+
+The worker (`.claude/work/llm/worker_local.py`, outside `src` / `scripts`) listens only after the model is loaded, the
+decision schema is compiled and one warm-up answer has been produced. One request at a time on a local socket. The
+deadline (20 s, the study's) is enforced while generating: a late answer is discarded, never delivered late. Whenever
+no answer can be served the caller gets an explicit `unavailable` with its reason; there is no fallback model and no
+guess, so the fixed rule stands alone.
+
+| Availability case (one run, Sun 2026-12-20 12:09 ET) | Result |
+|---|---|
+| Cold start, process start to ready | 172 s (load 7 s, schema compile 51 s, warm-up answer 114 s); an earlier run the same day took 224 s |
+| Request while no worker runs | `unavailable: worker is not running`, under 0.01 s |
+| Request during the cold start | `unavailable: worker is starting`, under 0.01 s |
+| Request after the worker stopped | `unavailable: worker is not running` |
+| Unknown fixture | `unavailable`, nothing generated |
+| Schema compile time paid by a served request | 0 s on all 16 |
+
+Sixteen warm requests (8 invented events, each asked twice), four separate measures:
+
+| Measure | Result | Note |
+|---|---|---|
+| Schema-valid decision returned | 14 of 16 | The 2 others are the same event (the long filing), both rounds |
+| Operationally complete (a trade carries horizon, entry, stop, time exit) | 12 of the 14 | The same event twice answered "long" without those fields: research assistance, not a signal |
+| Deadline compliance (20 s) | 14 of 16 inside; 2 cut at the deadline and reported `unavailable` (20.0 s and 21.5 s on the clock: the cut is checked per token) | Median 6.8 s over all 16 |
+| Decision quality | Not measured | Invented events have no outcome; 16 answers establish nothing about trading value |
+
+Two observations that are not results. In the earlier benchmark the single agent answered "short" on the event the
+fixed rule had refused; in both warm rounds here it answered "no trade" on that event. Neither answer is an
+improvement or a failure: the refusal's reason and a scored evaluation on real, prospectively recorded events would
+have to be examined first, and that is the bounded study, which needs its own approval. The long-filing event shows
+that input length alone can push an answer past the deadline on this machine.
+
+What a serving design must therefore plan for: a cold start of about three to four minutes after any restart during
+which every request is `unavailable`, and a share of long inputs that end `unavailable` at the deadline.
