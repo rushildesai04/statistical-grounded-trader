@@ -6,7 +6,7 @@ owner decides. This is the one activation request; there is no second one behind
 
 > **Amendment, 2026-12-19 evening (owner brief #70).** This request is an optional execution experiment. It is
 > not needed for any preparation: the read-only first-order check (`schwab_smoke.py --check`) has been run without
-> it, and the order preview is now a separate call the owner can allow by name with no funding. It is not a
+> it. It is not a
 > demonstrated income strategy. The owner-action list at the end is replaced by `access_list_2026-12-19.md`.
 
 ## What this is, and what it is not
@@ -89,7 +89,7 @@ Detail: `schwab_execution_verification_2026-12-19.md` (each assumption, one by o
 | 3 | Owner | On the Mac: `python scripts/schwab_auth.py --push-fly` (browser sign-in, about two minutes; weekly; the runner texts a reminder under 36 hours) | none |
 | 4 | Lead | `scripts/schwab_check.py`: read-only, through the order path's own sign-in: account resolved, type, cash sufficient | none |
 | 5 | Lead | Set `SGT_PILOT_STRATEGIES=tom` and `SGT_PILOT_SCHWAB=1` on the runner (a restart: outside market hours, no alert trade open) | none yet |
-| 6 | Lead | `scripts/schwab_smoke.py --preview` (may already have run: it can be allowed on its own, see the amendment at the top): Schwab checks the first order body; that it places nothing is an assumption until its answer is seen. "Not offered" is a possible answer and is reported as such | none |
+| 6 | Lead | `scripts/schwab_smoke.py --preview` (corrected 2026-12-19, owner brief #71: its effect is unverified, so it runs only after this activation decision and is treated as able to create an order): Schwab is asked to check the first order body; the order list is read afterwards to confirm nothing was placed. "Not offered" is a possible answer and is reported as such | none |
 | 7 | Lead | During a session: `scripts/schwab_smoke.py --real-money`: buys and sells ONE share of IEF (about $95). The first real order. Its raw record is compared with the stand-in. If it does not pass, the switch goes back to off | about $95 for seconds |
 | 8 | Owner | Entry morning, about 10:00 ET: reply "OK <code>". The order goes out from 15:45 ET | up to about $1,450 |
 | 9 | Lead | After each real order: Schwab's record against ours, fill against the paper book's close, in the night report | |

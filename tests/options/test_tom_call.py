@@ -468,7 +468,7 @@ def test_hostile_chain_never_raises_recorded_as_reason(tmp_path):
     b, rp, op = _setup(tmp_path)
     line = tc.step(ENTRY, book=b, fetch=_none_fetch("delayed quotes: not usable", ENTRY), report_path=rp, off_path=op)
     assert b.open_position() is None
-    assert b.order(f"{EVENT}:entry")["reason"] == "delayed quotes: not usable"
+    assert b.order(f"{EVENT}:entry")["reason"] == "data unavailable: delayed quotes: not usable"
     assert "not opened" in line
 
 
@@ -503,3 +503,31 @@ def test_no_order_submit_module_imported():
             assert verb not in code, (mod.__name__, verb)
         # no broker package is imported by the core strategy / ledger / chain modules (prose mentions are allowed)
         assert not re.search(r"^\s*(?:from|import)\s+sgt\.brokers", src, flags=re.M), mod.__name__
+
+
+def test_a_failed_sign_in_is_recorded_as_unavailable_data_and_graded_a_problem(tmp_path):
+    """Owner brief #71 (2026-12-19): a failed Schwab sign-in must give an explicit unavailable-data result. It used to
+    be stored as an ordinary 'not opened' reason and graded verified, so the night report stayed silent."""
+    b, rp, op = _setup(tmp_path)
+    why = "Schwab link not usable: refused (no usable sign-in)"
+    line = tc.step(ENTRY, book=b, fetch=_none_fetch(why, ENTRY), report_path=rp, off_path=op)
+    o = b.order(f"{EVENT}:entry")
+    assert o["status"] == "not_opened" and o["reason"] == "data unavailable: " + why
+    assert "data unavailable" in line and b.open_position() is None
+    after_close = datetime(2026, 12, 30, 21, 30, tzinfo=UTC)
+    rep = br.build_report(b, after_close)
+    chk = [c for c in rep["checks"] if c["session"] == "2026-12-30" and c["role"] == "entry"]
+    assert chk and chk[0]["state"] == "problem" and "data unavailable" in chk[0]["detail"]
+    assert any("data unavailable" in e for e in rep["errors"])
+
+
+def test_a_strategy_refusal_stays_verified_and_an_exit_without_data_is_a_problem(tmp_path):
+    b, rp, op = _open(tmp_path)
+    tc.step(EXIT, book=b, fetch=_none_fetch("Schwab link not usable: refused (no usable sign-in)", EXIT),
+            report_path=rp, off_path=op)
+    o = b.order(f"{EVENT}:exit")
+    assert o["status"] == "not_closed" and o["reason"].startswith("data unavailable: ")
+    rep = br.build_report(b, datetime(2027, 1, 6, 21, 30, tzinfo=UTC))
+    chk = [c for c in rep["checks"] if c["session"] == "2027-01-06" and c["role"] == "exit"]
+    assert chk and chk[0]["state"] == "problem" and "data unavailable" in chk[0]["detail"]
+    assert br._entry_verdict({"status": "not_opened", "reason": "no strike"}, True)[0] == "verified"

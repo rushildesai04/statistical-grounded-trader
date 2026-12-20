@@ -323,7 +323,7 @@ async def test_preview_step_sends_the_first_order_body_and_places_nothing(env):
         "instruction": "BUY", "quantity": 1, "instrument": {"symbol": "IEF", "assetType": "EQUITY"}}
     assert env.fake.posts == 0 and not env.fake.orders and ledger.open_orders(env.db) == []
     lines = smoke.preview_lines(out)
-    assert "accepted the order body" in lines[0] and "Nothing was placed" in lines[0]
+    assert "accepted the order body" in lines[0] and smoke.PREVIEW_CAVEAT in lines[0]
 
 
 def test_preview_wording_never_reads_as_an_order():
@@ -334,7 +334,22 @@ def test_preview_wording_never_reads_as_an_order():
     assert "REFUSED" in refused[0] and "bad price" in refused[1]
     assert "does not offer" in absent[0] and "says nothing about the order" in absent[0]
     assert "No verdict" in silent[0]
-    assert all("Nothing was placed" in block[0] for block in (refused, absent, silent))
+    # brief #71 (2026-12-19): the answer never asserts that Schwab placed nothing; it says how that is confirmed
+    assert all(smoke.PREVIEW_CAVEAT in block[0] for block in (refused, absent, silent))
+    assert not any("Nothing was placed" in line for block in (refused, absent, silent) for line in block)
+
+
+def test_preview_refuses_without_the_activation_switch_and_never_sets_it(monkeypatch, capsys):
+    """Owner brief #71 (2026-12-19): an undocumented POST of an order body is treated as able to create an order."""
+    import os
+    smoke = _smoke()
+    monkeypatch.delenv(smoke.runtime.ENV, raising=False)
+    monkeypatch.setattr(smoke.runtime, "PilotHandle", lambda *_a, **_k: pytest.fail("must not connect"))
+    monkeypatch.setattr(smoke, "OpsStore", lambda *_a, **_k: pytest.fail("must not open the store"))
+    monkeypatch.setattr(sys, "argv", ["schwab_smoke.py", "--preview"])
+    assert smoke.main() == 2
+    assert "effect is unverified" in capsys.readouterr().err
+    assert os.environ.get(smoke.runtime.ENV) is None
 
 
 def test_preview_and_real_money_cannot_be_combined(monkeypatch, capsys):

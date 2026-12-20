@@ -299,7 +299,7 @@ def _try_entry(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, eve
         return f"entry not opened: {reason}"
 
     if chain is None or u is None:
-        return refuse(fetched.reason or "no chain")
+        return refuse(ch.unavailable(fetched.reason))        # explicit: no data, not a strategy refusal (2026-12-19)
     ok, why = underlying_usable(u, fetched.received_at)
     if not ok:
         return refuse(why)
@@ -382,6 +382,8 @@ def _manage(now: datetime, book: bk.Book, fetched: ch.Fetched, day: date, pos: d
         if ok:
             note = "forced exit (near expiration)" if forced else "exit at the planned window"
             return _book_exit(now, book, fetched, pos, opt.bid, opt, note=note)
+    elif chain is None:
+        why = ch.unavailable(fetched.reason)                 # no chain at all: unavailable data (brief #71, 2026-12-19)
     else:
         why = "the held contract is not in the chain"
 
