@@ -137,3 +137,20 @@ def test_section_degrades(tmp_path):
     (tmp_path / "long_paper").mkdir()
     (tmp_path / "long_paper" / "state.json").write_text("[1]")
     assert book_status.long_paper_section(tmp_path) == {"present": False, "error": "could not be read"}
+
+
+def test_the_nightly_check_is_silent_before_the_first_state_file_and_when_switched_off(tmp_path):
+    from datetime import date
+
+    from sgt.ops import digest
+    ops = OpsStore(tmp_path / "ops.db")
+    day = date(2026, 12, 21)
+    assert digest.long_paper_needs(ops, day, root=tmp_path) == []
+    d = tmp_path / "long_paper"
+    d.mkdir()
+    (d / "state.json").write_text(json.dumps({"passes": [], "reconcile": {"ok": False, "problems": ["AAPL: x"]}}))
+    assert "disagree" in digest.long_paper_needs(ops, day, root=tmp_path)[0]
+    model_books.record(ops, "megacap_long", day, model_books.APPLIED, "t")
+    assert any("no close pass" in x for x in digest.long_paper_needs(ops, day, root=tmp_path))
+    (d / "OFF").write_text("")
+    assert digest.long_paper_needs(ops, day, root=tmp_path) == []

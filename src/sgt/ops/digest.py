@@ -356,7 +356,7 @@ def long_paper_needs(db, day: date, root: Path = Path("reports")) -> list[str]:
         from sgt.ops import model_books
         from sgt.pilot import long_paper_report
 
-        if not path.exists():
+        if not path.exists() or (root / "long_paper" / "OFF").exists():      # not running, or switched off
             return []
         st = json.loads(path.read_text(encoding="utf-8")) if path.stat().st_size < 2_000_000 else None
         expect = day.isoformat() if model_books.state(db, "megacap_long", day) is not None else None
