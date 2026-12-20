@@ -15,5 +15,6 @@ This replaces the owner-action list at the end of `activation_request_2026-12-19
 | 4 | Optional: the execution experiment (turn-of-month SPY, at most $2,000) | `activation_request_2026-12-19.md`: yes / no / changes. Funding the chosen account is part of a yes (neither linked account currently covers one share of IEF) | The first observed order at Schwab | Nothing else waits on it |
 | 5 | Optional: Schwab's official Trader API specification | Developer portal, signed in: export the specification file to the Mac | Replaces third-party descriptions of the order interface with Schwab's own text | Those items stay labelled assumptions |
 
-Not on this list because nothing is asked: paid model calls (none proposed; the local model now returns valid
-decisions and the next step is a quality comparison on recorded events, at no cost), any purchase, any real order.
+Not on this list because nothing is asked: paid model calls (none proposed; the local model returns valid
+decisions on all 8 invented events after the pipeline repair; decision quality is not measured yet, and the next
+step, a comparison on recorded events, costs nothing), any purchase, any real order.
