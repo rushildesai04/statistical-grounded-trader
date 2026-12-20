@@ -10,17 +10,19 @@ regular market hours. Never touches any other holding.
 
     python scripts/schwab_smoke.py --check        # NOW, before any activation: builds the first order body locally
                                                   # and sends GET requests only (quotes, account type, cash, orders)
-    python scripts/schwab_smoke.py --preview      # one POST of that body to the order-preview endpoint
+    python scripts/schwab_smoke.py --preview      # one POST of that body to the order-preview endpoint; its
+                                                  # effect at Schwab is UNVERIFIED: behind activation, like an order
     python scripts/schwab_smoke.py --real-money   # the 1-share round trip: the ONLY step that creates an order
 
 ``--check`` cannot create an order: it goes through the connection layer's client, which refuses every request that
 is not a GET (or the token endpoint). It needs no funding, no chosen account and no order permission.
 
-``--preview`` sends the order body to Schwab. By its description in third-party client libraries it checks an order
-and places nothing; this system holds no official text for it and has never called it, so "places nothing" is an
-ASSUMPTION pending confirmation at the venue. It is not a read-only request, so it stays a step the owner allows by
-name (it needs no funding and no order authorization: it can be allowed on its own, before the pilot decision).
-"Not offered" is a possible answer and says nothing about the order.
+``--preview`` sends the order body to Schwab in a POST. Third-party client libraries describe the endpoint as checking
+an order without placing one; this system holds no official text for it and has never called it, so its effect is
+UNVERIFIED. Correction 2026-12-19 (owner brief #71): an undocumented POST of an order body cannot be said to need no
+order authorization. Until its endpoint, documented purpose and effects are read in Schwab's own specification it is
+treated as able to create an order: it refuses to run unless the pilot activation switch is on, exactly like the
+order step, and it is not on the owner's routine access list. ``--check`` does not depend on it.
 """
 from __future__ import annotations
 
@@ -90,18 +92,23 @@ async def smoke() -> int:
         await handle.close()
 
 
+# What a preview answer may claim (owner brief #71, 2026-12-19): this side sent a preview request only. That Schwab
+# placed nothing is not known from the answer; it is confirmed by reading the account's order list afterwards.
+PREVIEW_CAVEAT = "Only a preview request was sent; read the order list (--check) to confirm nothing was placed."
+
+
 def preview_lines(out: dict) -> list[str]:
     """Plain-words reading of ``SchwabBroker.preview`` (pure; tested). Never a claim about a real order."""
     if out.get("available") is None:
-        return ["Preview: Schwab did not answer (busy or unreachable). No verdict. Nothing was placed.",
+        return [f"Preview: Schwab did not answer (busy or unreachable). No verdict. {PREVIEW_CAVEAT}",
                 f"  detail: {str(out.get('detail'))[:300]}"]
     if not out["available"]:
         return [f"Preview: Schwab does not offer the preview call here (HTTP {out['http']}). This says nothing "
-                "about the order. Nothing was placed. The 1-share round trip is then the first check."]
+                f"about the order. {PREVIEW_CAVEAT} The 1-share round trip is then the first check."]
     if out["accepted"]:
-        return [f"Preview: Schwab accepted the order body as valid (HTTP {out['http']}). Nothing was placed.",
+        return [f"Preview: Schwab accepted the order body as valid (HTTP {out['http']}). {PREVIEW_CAVEAT}",
                 f"  Schwab's answer (first 300 characters): {str(out.get('detail'))[:300]}"]
-    return [f"Preview: Schwab REFUSED the order body (HTTP {out['http']}). Nothing was placed. Fix before any order.",
+    return [f"Preview: Schwab REFUSED the order body (HTTP {out['http']}). {PREVIEW_CAVEAT} Fix before any order.",
             f"  Schwab's answer (first 300 characters): {str(out.get('detail'))[:300]}"]
 
 
@@ -190,14 +197,26 @@ def preview_intent(account_id: str, px: float, now: datetime):
     return OrderIntent(
         client_order_id=now.strftime("preview%Y%m%d%H%M%S"), account_id=account_id, symbol=SYMBOL, side=Side.BUY,
         qty=1, order_type=OrderType.LIMIT, limit_price=tick(px * 1.002, up=True), tif=TimeInForce.DAY,
-        extended_hours=False, strategy_id="pilot-preview", reason="order preview, places nothing", created_at=now)
+        extended_hours=False, strategy_id="pilot-preview", reason="order preview request", created_at=now)
+
+
+def preview_refusal() -> str | None:
+    """Why the preview may not run, or None. Its effect at Schwab is unverified, so it sits behind the same activation
+    switch as an order and never turns that switch on itself (owner brief #71, 2026-12-19)."""
+    if runtime.enabled():
+        return None
+    return (f"refusing: --preview sends an order body to Schwab in a POST whose effect is unverified (no official "
+            f"specification text held). It is treated as able to create an order and runs only after the activation "
+            f"decision ({runtime.ENV}=1). Use --check for the GET-only preparation.")
 
 
 async def preview() -> int:
+    why = preview_refusal()
+    if why is not None:
+        print(why, file=sys.stderr)
+        return 2
     db = OpsStore()
     handle = runtime.PilotHandle(db, print)
-    import os
-    os.environ.setdefault(runtime.ENV, "1")
     pilot = await handle.get()
     if pilot is None:
         print("Schwab not connected (see message above)")
@@ -221,11 +240,11 @@ def main() -> int:
     ap.add_argument("--check", action="store_true",
                     help="read-only preparation: build the order body locally, GET requests only (usable now)")
     ap.add_argument("--preview", action="store_true",
-                    help="POST the first order body to Schwab's preview endpoint (assumed to place nothing; only "
-                         "when the owner has allowed this step by name)")
+                    help="POST the first order body to Schwab's preview endpoint (effect unverified: runs only "
+                         "after the activation decision, like an order)")
     args = ap.parse_args()
     if sum(map(bool, (args.check, args.preview, args.real_money))) > 1:
-        print("choose one: --check (GET only), --preview (one POST, assumed to place nothing) or --real-money "
+        print("choose one: --check (GET only), --preview (one POST, effect unverified) or --real-money "
               "(buys and sells 1 IEF)", file=sys.stderr)
         return 2
     if args.check:

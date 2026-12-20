@@ -392,8 +392,9 @@ class SchwabBroker(BrokerAdapter):
     async def preview(self, intent: OrderIntent) -> dict[str, Any]:
         """Ask Schwab to CHECK an order body (2026-12-19, owner briefs #69 / #70). Sends the exact body ``submit``
         would send to the preview endpoint: a POST, so not a read-only request. That Schwab places nothing for it
-        is an ASSUMPTION pending venue confirmation (third-party description only); the owner allows this call by
-        name before it is first run. It needs no funding and no order authorization. Here it writes nothing to the
+        is an ASSUMPTION pending venue confirmation (third-party description only). Correction 2026-12-19 (owner
+        brief #71): its effect is unverified, so it is treated as able to create an order and its only caller
+        (``schwab_smoke.py --preview``) runs it behind the activation switch. Here it writes nothing to the
         order ledger, applies no position rule, and never raises for a refusal: the answer is the finding.
 
         The endpoint is known from third-party client libraries only, never from the official specification and

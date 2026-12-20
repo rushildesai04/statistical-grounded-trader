@@ -80,7 +80,7 @@ venue fills partially at random and none occurred. Neither result establishes Sc
 ## What only the official specification or the first real order can show (OPEN)
 
 1. Whether Schwab accepts our exact order body (items 11–12). First check after activation, in this order:
-   `scripts/schwab_smoke.py --preview` (places nothing), then `scripts/schwab_smoke.py --real-money`
+   `scripts/schwab_smoke.py --preview` (effect unverified: behind activation, see the 2026-12-19 correction), then `scripts/schwab_smoke.py --real-money`
    (one share of IEF, about $95, bought and sold).
 2. The real order record: field names, the status sequence an order passes through, the execution-leg fields our
    fill accounting reads (item 9). The first order's raw record is compared with the stand-in, field by field.
@@ -102,7 +102,7 @@ The first-order preparation is now three steps, separated by what each can do at
 | Step | What it sends | Can it create an order? | Needs |
 |---|---|---|---|
 | `schwab_smoke.py --check` | Builds the 1-share IEF order body locally; GET requests only (quote, account type, cash yes / no, order count). It runs through the connection layer's client, which refuses anything but a GET | No, by construction | Nothing beyond the weekly read-only sign-in. No funding, no chosen account, no activation |
-| `schwab_smoke.py --preview` | One POST of that body to the order-preview address | By its third-party description no; this is an ASSUMPTION pending venue confirmation (no official text held, never called) | The owner allowing this one call by name. No funding and no order authorization |
+| `schwab_smoke.py --preview` | One POST of that body to the order-preview address | By its third-party description no; this is an ASSUMPTION pending venue confirmation (no official text held, never called) | CORRECTED 2026-12-19 (owner brief #71): the activation decision, like an order. Its effect is unverified, so it is treated as able to create an order and the script refuses it while the activation switch is off |
 | `schwab_smoke.py --real-money` | A 1-share buy, then a sell | **Yes. This is the only step that creates an order** | The activation decision and a funded account |
 
 Read-only check run on the runner, 2026-12-19 18:03 ET (GET only; `.claude/work/real/chk70_1803.txt`, yes / no and
@@ -113,4 +113,21 @@ counts, no amounts):
 | Schwab's quote service lists IEF and SPY as `EQUITY` (sub-type `ETF`), real-time, status Normal | CONFIRMED: the order body's `assetType: EQUITY` matches Schwab's own listing |
 | Both linked accounts: type `CASH`, not closing-only, 0 orders in 59 days | CONFIRMED (unchanged from 12-18) |
 | The linked account with no positions holds neither IEF nor SPY | CONFIRMED: the pilot's shares could not be confused with an existing holding there |
-| Available cash covers one IEF share (about $95) | No, on either account. Relevant only to the order step; the check and the preview do not need it |
+| Available cash covers one IEF share (about $95) | No, on either account. Relevant only to the order step; the check does not need it |
+
+## Correction, 2026-12-19 night (owner brief #71): the preview call
+
+An earlier version of this note and of the access list said the preview POST "needs no funding and no order
+authorization". That was wrong to state: the call is an undocumented POST of an order body and its effect at Schwab
+is unverified.
+
+| Question | What is held | Source grade |
+|---|---|---|
+| Exact endpoint | `POST /trader/v1/accounts/{account hash}/previewOrder` | Third-party client libraries only |
+| Documented purpose | "Preview an order without placing it"; returns projected fees, buying-power effect, alerts or rejects | Third-party client libraries only |
+| Effects (order created, buying power held, record in the order list) | Not known | No authoritative text held |
+| Schwab's own specification | Not read. Two public searches on 2026-12-19 returned third-party libraries only; the specification sits behind the developer portal's sign-in | Open |
+
+Until Schwab's own text is read, the call is treated as able to create an order: `schwab_smoke.py --preview` refuses
+to run while the activation switch is off and never turns that switch on itself. It is off the owner's access list.
+The GET-only `--check` is unchanged and independent of it.

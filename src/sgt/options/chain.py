@@ -81,6 +81,21 @@ class Chain:
     non_standard_count: int             # parseable calls that are not standard (refused, counted, never dropped silently)
 
 
+# A fetch that returned no chain at all (no sign-in, the broker did not answer, an unusable body) is recorded with this
+# prefix, so "the data was unavailable" is never read as "the strategy declined" (owner brief #71, 2026-12-19). The
+# report grades such an entry / exit session a problem, which reaches the nightly "needs you" block.
+UNAVAILABLE = "data unavailable: "
+
+
+def unavailable(reason: str | None) -> str:
+    r = (reason or "no chain").strip()
+    return r if r.startswith(UNAVAILABLE) else UNAVAILABLE + r
+
+
+def is_unavailable(reason: object) -> bool:
+    return isinstance(reason, str) and reason.startswith(UNAVAILABLE)
+
+
 @dataclass(frozen=True)
 class Fetched:
     """The result of one fetch attempt: the parsed chain or a reason, with the request/receipt stamps for the record."""

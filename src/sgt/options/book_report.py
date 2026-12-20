@@ -11,6 +11,7 @@ from typing import Any
 
 from sgt.intraday.calendar import default_calendar
 from sgt.options import book as bk
+from sgt.options import chain as ch
 from sgt.options import tom_call as tc
 
 # Included verbatim (owner brief #68): the book is simulated and a quote is never a fill.
@@ -117,6 +118,8 @@ def _entry_verdict(o: dict | None, passed: bool) -> tuple[str, str]:
     status, reason = o.get("status"), o.get("reason")
     if status in ("open", "closed"):
         return "verified", "entry recorded (priced)"
+    if status == "not_opened" and ch.is_unavailable(reason):
+        return "problem", f"entry not opened, {reason}"      # no data is a problem to report, never a clean refusal
     if status == "not_opened" and reason:
         return "verified", f"entry not opened: {reason}"
     return "problem", f"entry record present but no reason (status {status})"
@@ -133,6 +136,8 @@ def _exit_verdict(ev: dict | None, o: dict | None, passed: bool) -> tuple[str, s
         return "verified", "exit recorded (closed)"
     if o is not None and o.get("status") == "closed":
         return "verified", "exit recorded (closed)"
+    if o is not None and o.get("status") == "not_closed" and ch.is_unavailable(o.get("reason")):
+        return "problem", f"exit not closed, retried next session, {o['reason']}"
     if o is not None and o.get("status") == "not_closed" and o.get("reason"):
         return "verified", f"exit not closed, retried next session: {o['reason']}"
     return "problem", "the position is still held but no exit record was written for this session"
