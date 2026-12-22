@@ -25,10 +25,27 @@ LIMITATIONS = [
 ]
 
 
-def _orders(db: OpsStore, n: int = MAX_ORDERS) -> list[dict]:
+# Why an order exists (owner brief #72, 2026-12-22). The rehearsal starts flat while the book may already hold
+# positions, and it resizes drifted shares: neither is a decision the book made that day. Derived from the book's own
+# order record (never deleted), so it holds for orders recorded before this label existed.
+STRATEGY = "strategy order (the book wrote its own order for this symbol on this session)"
+CATCH_UP = "catch-up to a holding the book already had (initialization / resize, not a signal of this session)"
+
+
+def order_kind(ops: OpsStore, symbol: str, session: str) -> str:
+    with ops.read() as c:
+        own = c.execute("SELECT 1 FROM book_orders WHERE strategy=? AND symbol=? AND fill_session=? LIMIT 1",
+                        (lp.BOOK, symbol, session)).fetchone()
+    return STRATEGY if own is not None else CATCH_UP
+
+
+def _orders(db: OpsStore, n: int = MAX_ORDERS, ops: OpsStore | None = None) -> list[dict]:
     with db.read() as c:
         rows = c.execute("SELECT * FROM lp_orders ORDER BY intended_at DESC LIMIT ?", (n,)).fetchall()
-    return [{k: r[k] for k in r.keys()} for r in rows]
+    out = [{k: r[k] for k in r.keys()} for r in rows]
+    for o in out:
+        o["kind"] = order_kind(ops, o["symbol"], o["session"]) if ops is not None else None
+    return out
 
 
 def compare(db: OpsStore, ops: OpsStore) -> dict:
@@ -56,10 +73,7 @@ def compare(db: OpsStore, ops: OpsStore) -> dict:
                           "fill_session=? AND status='filled' AND fill_price IS NOT NULL ORDER BY id DESC LIMIT 1",
                           (lp.BOOK, o["symbol"], o["session"])).fetchone()
         if b is None or not b["fill_price"]:
-            with ops.read() as c:
-                any_order = c.execute("SELECT 1 FROM book_orders WHERE strategy=? AND symbol=? AND fill_session=? "
-                                      "LIMIT 1", (lp.BOOK, o["symbol"], o["session"])).fetchone()
-            if any_order is None:
+            if order_kind(ops, o["symbol"], o["session"]) == CATCH_UP:
                 no_book += 1                             # the book did not trade this symbol on this session
             else:
                 pending += 1
@@ -80,14 +94,20 @@ def compare(db: OpsStore, ops: OpsStore) -> dict:
         "book_assumed_cost_bp": 5.0,
     }
     if navs:
+        # Common starting point (owner brief #72, 2026-12-22): the CLOSE of the rehearsal's first session, when its
+        # catch-up orders have brought it to the book's holdings. Both returns run from that close. The first
+        # session itself is initialization and is in neither figure: the book held its positions all that day, the
+        # rehearsal only from minutes before the close, and no earlier fill is invented for it.
         first, last = navs[0], navs[-1]
         with ops.read() as c:
-            b0 = c.execute("SELECT nav FROM book_nav WHERE strategy=? AND session<? ORDER BY session DESC LIMIT 1",
+            b0 = c.execute("SELECT nav FROM book_nav WHERE strategy=? AND session=?",
                            (lp.BOOK, first["session"])).fetchone()
             b1 = c.execute("SELECT nav, session FROM book_nav WHERE strategy=? AND session<=? ORDER BY session DESC "
                            "LIMIT 1", (lp.BOOK, last["session"])).fetchone()
         out["since"] = first["session"]
-        out["paper_return"] = round(last["equity"] / lp.BASE - 1, 6)
+        out["start"] = f"close of {first['session']} (initialization session, in neither return)"
+        out["sessions_since_start"] = max(len(navs) - 1, 0)
+        out["paper_return"] = round(last["equity"] / first["equity"] - 1, 6) if first["equity"] else None
         out["book_return"] = (round(b1["nav"] / b0["nav"] - 1, 6) if b0 and b1 and b0["nav"] else None)
         out["book_through"] = b1["session"] if b1 else None
         out["paper_through"] = last["session"]
@@ -109,7 +129,7 @@ def state(db: OpsStore, ops: OpsStore | None, *, mode: str, account: str, marks:
     out = {
         "rule": lp.RULE, "generated_at": iso(utcnow()), "strategy": lp.BOOK, "mode": mode, "account": account,
         "base": lp.BASE, "equity": round(lp.equity(db, marks), 2), "cash": round(lp.cash(db), 2),
-        "positions": pos, "orders": _orders(db), "order_counts": counts,
+        "positions": pos, "orders": _orders(db, ops=ops), "order_counts": counts,
         "passes": [{k: r[k] for k in r.keys()} for r in last],
         "reconcile": ({"at": recon["at"], "ok": bool(recon["ok"]), "problems": json.loads(recon["problems"]),
                        "other_symbols_in_account": recon["others"]} if recon else None),

@@ -72,3 +72,20 @@ The same account also serves the turn-of-month rehearsal (it trades SPY and IEF 
   lower bound on attention, not an estimate of real slippage.
 - Whether a marketable limit in the last eight minutes fills in all 21 names every session is what the first weeks
   will show.
+
+## Initialization and the comparison's starting point (2026-12-22, owner brief #72)
+
+First production pass, Mon 2026-12-21, plan mode: one intended order, buy 13 UNH. The book wrote no order that day; it
+already held UNH from an earlier session. The rehearsal starts flat, so the order **caught up to an existing target
+holding. It was not a new signal of that session.**
+
+| Rule | Definition |
+|---|---|
+| Strategy order | The book wrote its own order for that symbol on that session. Only these are compared with the book's print |
+| Catch-up order | No book order for that symbol on that session: initialization, or a resize of drifted shares. Counted apart, never compared, never "awaiting settlement" |
+| Common starting point | The close of the rehearsal's first session. Both returns run from that close |
+| The first session itself | In neither return. The book held its positions all day, the rehearsal only from minutes before the close. No earlier fill is invented for the rehearsal |
+
+The kind is derived from the book's own order record, so it also labels orders recorded before this rule. When the
+rehearsal moves from plan mode to its own paper account, that ledger starts flat again: its first orders are catch-up
+orders and its first session is the new starting point.

@@ -348,6 +348,8 @@ def long_paper_section(root: Path) -> dict:
                             "symbol": _s(o.get("symbol"), 16), "side": _s(o.get("side"), 8), "qty": _i(o.get("qty")),
                             "mark": _n(o.get("mark")), "limit_price": _n(o.get("limit_price")),
                             "mode": _s(o.get("mode"), 8), "status": _s(o.get("status"), 24),
+                            "kind": ("catch-up" if str(o.get("kind") or "").startswith("catch-up") else
+                                     "strategy" if str(o.get("kind") or "").startswith("strategy") else None),
                             "ack_status": _s(o.get("ack_status"), 60), "filled_qty": _i(o.get("filled_qty")),
                             "avg_price": _n(o.get("avg_price")), "intended_at": _t(o.get("intended_at")),
                             "ack_at": _t(o.get("ack_at")), "reason": _s(o.get("reason"))}
@@ -363,7 +365,8 @@ def long_paper_section(root: Path) -> dict:
                             "not_filled": _i(cmp_.get("not_filled")),
                             "cost_bp_weighted": _n(cmp_.get("cost_bp_weighted")),
                             "book_assumed_cost_bp": _n(cmp_.get("book_assumed_cost_bp")),
-                            "since": _s(cmp_.get("since"), 12), "paper_return": _n(cmp_.get("paper_return")),
+                            "since": _s(cmp_.get("since"), 12), "start": _s(cmp_.get("start"), 80),
+                            "sessions_since_start": _i(cmp_.get("sessions_since_start")), "paper_return": _n(cmp_.get("paper_return")),
                             "book_return": _n(cmp_.get("book_return")),
                             "paper_through": _s(cmp_.get("paper_through"), 12),
                             "book_through": _s(cmp_.get("book_through"), 12)},
