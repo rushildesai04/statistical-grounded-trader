@@ -292,3 +292,30 @@ async def test_an_order_that_catches_up_to_a_holding_the_book_already_had_is_not
         c.execute("UPDATE book_orders SET fill_session='2026-01-02'")          # the book's order was an earlier session's
     out = report.compare(db, ops)
     assert out["no_book_order"] == 1 and out["awaiting_book_settlement"] == 0 and out["compared_orders"] == 0
+
+
+async def test_initialization_is_labelled_and_both_returns_start_at_the_first_close(stores):
+    """Owner brief #72 (2026-12-22): a catch-up order is initialization, not a signal; the comparison starts at the
+    close of the rehearsal's first session for BOTH sides and no earlier fill is invented."""
+    ops, db = stores
+    book_orders(ops, D1, {"AAPL": 0.0476, "MSFT": 0.0476})
+    p = lp.LongPaper(db, Venue(), clock=lambda: NOW)
+    await p.run_pass(ops, lambda s: MARKS, "close", D1)
+    await p.sync()
+    with ops.tx() as c:                                     # AAPL was the book's earlier holding; MSFT its order of D1
+        c.execute("UPDATE book_orders SET fill_session='2026-12-18' WHERE symbol='AAPL'")
+        c.execute("UPDATE book_orders SET status='filled', fill_price=400.0 WHERE symbol='MSFT'")
+        for day, nav in (("2026-12-18", 100_000.0), (D1.isoformat(), 101_000.0), (D2.isoformat(), 102_010.0)):
+            c.execute("INSERT INTO book_nav(strategy, session, nav, ret, holdings) VALUES (?,?,?,?,?)",
+                      (lp.BOOK, day, nav, 0.0, "{}"))
+    p.mark_nav(D1, MARKS, "test")
+    kinds = {o["symbol"]: o["kind"] for o in report.state(db, ops, mode="venue", account="x", marks=MARKS)["orders"]}
+    assert kinds == {"AAPL": report.CATCH_UP, "MSFT": report.STRATEGY}
+    one = report.compare(db, ops)
+    assert one["no_book_order"] == 1 and one["compared_orders"] == 1 and one["awaiting_book_settlement"] == 0
+    assert one["sessions_since_start"] == 0 and one["paper_return"] == 0.0 and one["book_return"] == 0.0
+    p.mark_nav(D2, {k: v * 1.01 for k, v in MARKS.items()}, "test")
+    two = report.compare(db, ops)
+    assert two["sessions_since_start"] == 1 and D1.isoformat() in two["start"]
+    assert two["book_return"] == pytest.approx(0.01)        # from the D1 close, not from the session before it
+    assert 0 < two["paper_return"] < 0.01                   # about 9.5% invested, up 1%
