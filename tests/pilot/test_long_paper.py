@@ -278,3 +278,17 @@ async def test_comparison_with_the_simulated_book_and_the_state_contract(stores)
     assert report.needs_lines(st, D1.isoformat()) == []
     assert "no close pass" in report.needs_lines(st, D2.isoformat())[0]
     assert report.needs_lines(None, None) == ["megacap long paper rehearsal: no state file was written"]
+
+
+async def test_an_order_that_catches_up_to_a_holding_the_book_already_had_is_not_awaiting_settlement(stores):
+    """First production pass, 2026-12-21: the book held UNH from an earlier session and wrote no order that day. The
+    rehearsal's buy was counted as awaiting a settlement that could never come."""
+    ops, db = stores
+    book_orders(ops, D1, {"AAPL": 0.0476})
+    p = lp.LongPaper(db, Venue(), clock=lambda: NOW)
+    await p.run_pass(ops, lambda s: MARKS, "close", D1)
+    await p.sync()
+    with ops.tx() as c:
+        c.execute("UPDATE book_orders SET fill_session='2026-01-02'")          # the book's order was an earlier session's
+    out = report.compare(db, ops)
+    assert out["no_book_order"] == 1 and out["awaiting_book_settlement"] == 0 and out["compared_orders"] == 0
