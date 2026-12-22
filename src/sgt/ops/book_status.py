@@ -359,6 +359,7 @@ def long_paper_section(root: Path) -> dict:
                               if isinstance(rec, dict) else None),
                 "compare": {"compared_orders": _i(cmp_.get("compared_orders")),
                             "awaiting": _i(cmp_.get("awaiting_book_settlement")),
+                            "no_book_order": _i(cmp_.get("no_book_order")),
                             "not_filled": _i(cmp_.get("not_filled")),
                             "cost_bp_weighted": _n(cmp_.get("cost_bp_weighted")),
                             "book_assumed_cost_bp": _n(cmp_.get("book_assumed_cost_bp")),

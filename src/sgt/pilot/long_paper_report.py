@@ -36,12 +36,17 @@ def compare(db: OpsStore, ops: OpsStore) -> dict:
 
     ``cost_bp`` > 0 = the paper fill was worse than the book's close print (bought higher / sold lower). Orders of
     the open slot are compared with the book's open-exit price. An order the book has not settled yet (no fill
-    price) is counted as pending, never guessed."""
+    price) is counted as pending, never guessed.
+
+    2026-12-22 (first production pass, 12-21): the rehearsal starts flat while the book already holds positions, so
+    its first orders bring it up to holdings the book bought on EARLIER sessions. The book has no order of its own for
+    that symbol and session, so there is no print to compare with and there never will be: such an order is counted
+    as ``no_book_order`` (not comparable), not as awaiting a settlement that cannot come."""
     with db.read() as c:
         orders = c.execute("SELECT * FROM lp_orders ORDER BY session, symbol").fetchall()
         navs = c.execute("SELECT session, equity FROM lp_nav ORDER BY session").fetchall()
     rows: list[dict] = []
-    pending = unfilled = 0
+    pending = unfilled = no_book = 0
     for o in orders:
         if not o["filled_qty"] or not o["avg_price"]:
             unfilled += o["status"] in ("canceled", "rejected", "expired")
@@ -51,7 +56,13 @@ def compare(db: OpsStore, ops: OpsStore) -> dict:
                           "fill_session=? AND status='filled' AND fill_price IS NOT NULL ORDER BY id DESC LIMIT 1",
                           (lp.BOOK, o["symbol"], o["session"])).fetchone()
         if b is None or not b["fill_price"]:
-            pending += 1
+            with ops.read() as c:
+                any_order = c.execute("SELECT 1 FROM book_orders WHERE strategy=? AND symbol=? AND fill_session=? "
+                                      "LIMIT 1", (lp.BOOK, o["symbol"], o["session"])).fetchone()
+            if any_order is None:
+                no_book += 1                             # the book did not trade this symbol on this session
+            else:
+                pending += 1
             continue
         ref = float(b["fill_price"])
         sign = 1 if o["side"] == "BUY" else -1
@@ -62,7 +73,8 @@ def compare(db: OpsStore, ops: OpsStore) -> dict:
                      "partial": o["filled_qty"] < o["qty"]})
     notional = sum(r["qty"] * r["book_price"] for r in rows)
     out: dict[str, Any] = {
-        "compared_orders": len(rows), "awaiting_book_settlement": pending, "not_filled": unfilled, "rows": rows[-40:],
+        "compared_orders": len(rows), "awaiting_book_settlement": pending, "no_book_order": no_book,
+        "not_filled": unfilled, "rows": rows[-40:],
         "cost_bp_weighted": (round(sum(r["cost_bp"] * r["qty"] * r["book_price"] for r in rows) / notional, 2)
                              if notional else None),
         "book_assumed_cost_bp": 5.0,
