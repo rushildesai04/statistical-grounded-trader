@@ -315,6 +315,7 @@ footer b { color: var(--ink); font-weight: 600; }
     <button type="button" role="tab" id="tab-models" aria-selected="false" aria-controls="pane-models">Models</button>
     <button type="button" role="tab" id="tab-notes" aria-selected="false" aria-controls="pane-notes">Notes</button>
     <a id="books-link" class="lablink" hidden>Books: positions and history &#8599;</a>
+    <a id="desk-link" class="lablink" hidden>Desk: every alert step by step &#8599;</a>
     <a id="lab-link" class="lablink" hidden>Lab: replay any alert &#8599;</a>
   </nav>
 
@@ -1649,6 +1650,9 @@ function boot() {
 // 2026-12-05: the books page (every book's positions and history), a third page under the same secret path.
 (() => { const a = document.getElementById("books-link");
   if (a && location.protocol.startsWith("http")) { a.href = location.pathname.replace(/\/+$/, "") + "/books"; a.hidden = false; } })();
+// 2026-12-23: the desk (every alert followed step by step), a page under the same secret path.
+(() => { const a = document.getElementById("desk-link");
+  if (a && location.protocol.startsWith("http")) { a.href = location.pathname.replace(/\/+$/, "") + "/desk"; a.hidden = false; } })();
 if (window.LightweightCharts && DATA) boot();
 else {      // 2026-12-05: said at the top, where the figures are; the tiles keep their dash (no "$0", no "0 trades")
   const why = DATA ? "The chart library did not load, so this page could not draw: no figure above is a result. Reload the page; the Books page does not need the library."

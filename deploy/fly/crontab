@@ -94,6 +94,10 @@
 2-52/10 9-16 * * 1-5 /app/deploy/entrypoint.sh job books
 59 20 * * 1-5  /app/deploy/entrypoint.sh job books
 31 21 * * 1-5  /app/deploy/entrypoint.sh job books
+# Desk page (2026-12-23): the alerts step by step; same rhythm as the Books page, three minutes later.
+5-55/10 9-16 * * 1-5 /app/deploy/entrypoint.sh job desk
+2 21 * * 1-5   /app/deploy/entrypoint.sh job desk
+34 21 * * 1-5  /app/deploy/entrypoint.sh job desk
 # Read-only broker links (owner 2026-12-05): twice a day, every day (a Schwab sign-in lasts 7 days whatever the day
 # is; Webull's token lives while it is used at least every 15 days). 08:20 and 18:20 ET: away from the open, the
 # close, the 20:25-20:56 and 21:00-23:05 windows and every other job's minute. No link = two lines in a log.

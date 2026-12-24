@@ -269,6 +269,9 @@ if [ "${1:-}" = "job" ]; then
     # Books page (owner 2026-12-05): what every book holds now, what it traded, how each position changed; served by
     # sgt.ops.chartserver at /<token>/books. Read-only on the operations database, no network: one file out.
     books)     run reports/charts/run.log python /app/scripts/books_page.py --out reports/charts/books.html ;;
+    # Desk page (owner 2026-12-23): every recent alert step by step (heard, rules, quote, traded, result) with the
+    # recorded reason where it stopped; served at /<token>/desk. Read-only on the operations database, no network.
+    desk)      run reports/charts/run.log python /app/scripts/desk_page.py --out reports/charts/desk.html ;;
     # Read-only broker links (owner 2026-12-05): verify, and so renew, every link handed to this machine; write what
     # was found (no secret) for the site and the nightly report. With no link it writes "not linked" and asks no
     # broker anything. It sends GET requests and a broker's own token request only: no order call exists in it.

@@ -37,6 +37,7 @@ PAGE = Path("reports/charts/fade_tape.html")
 LAB = Path("reports/charts/lab.html")
 REPORT = Path("reports/charts/report.html")        # 2026-12-08: the full nightly texts (sgt.ops.report_page)
 BOOKS = Path("reports/charts/books.html")          # 2026-12-05: positions and history of every book (sgt.ops.books_page)
+DESK = Path("reports/charts/desk.html")            # 2026-12-23: every alert step by step (sgt.ops.desk)
 PORT = 8080
 MIN_TOKEN = 32
 MAX_PAGE = 8 * 1024 * 1024
@@ -53,6 +54,9 @@ EMPTY = (b"<!doctype html><meta charset=utf-8><title>Fade Tape</title>"
 
 EMPTY_LAB = (b"<!doctype html><meta charset=utf-8><title>SGT Lab</title>"
              b"<p style='font-family:system-ui'>No lab page yet. It is rebuilt every 10 minutes during market hours.</p>")
+EMPTY_DESK = (b"<!doctype html><meta charset=utf-8><title>SGT Desk</title>"
+              b"<p style='font-family:system-ui'>No desk page yet. It is rebuilt every 10 minutes during market hours "
+              b"and after the nightly settle.</p>")
 EMPTY_BOOKS = (b"<!doctype html><meta charset=utf-8><title>SGT Books</title>"
                b"<p style='font-family:system-ui'>No books page yet. It is rebuilt every 10 minutes during market hours "
                b"and after the nightly settle.</p>")
@@ -93,13 +97,14 @@ def valid_token(token: str | None) -> bool:
 
 
 def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | None = None, lab: Path = LAB,
-                 books: Path = BOOKS, report: Path = REPORT):
+                 books: Path = BOOKS, report: Path = REPORT, desk: Path = DESK):
     if not valid_token(token):
         raise ValueError(f"charts_token must be >= {MIN_TOKEN} URL-safe characters")
     want = f"/{token}/".encode()
     bare = want[:-1]                                   # 2026-11-05: owner's pasted link dropped the trailing slash
     lab_path = f"/{token}/lab".encode()                # 2026-11-17: the replay lab, a second static page
     books_path = f"/{token}/books".encode()            # 2026-12-05: positions and history, a third static page
+    desk_path = f"/{token}/desk".encode()              # 2026-12-23: the desk, a fifth static page
     report_path = f"/{token}/report".encode()          # 2026-12-08: the full report, a fourth static page
     api = f"/{token}/api/notes".encode()
     allowed_origin = (origin or os.environ.get("SGT_CHARTS_BASE", "https://sgt-runner.fly.dev")).rstrip("/")
@@ -136,6 +141,8 @@ def make_handler(token: str, page: Path = PAGE, db_factory=None, origin: str | N
                 src, empty = books, EMPTY_BOOKS
             elif hmac.compare_digest(path, report_path) | hmac.compare_digest(path, report_path + b"/"):
                 src, empty = report, EMPTY_REPORT
+            elif hmac.compare_digest(path, desk_path) | hmac.compare_digest(path, desk_path + b"/"):
+                src, empty = desk, EMPTY_DESK
             else:
                 self._send(404, b"not found")
                 return
