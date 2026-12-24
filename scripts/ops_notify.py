@@ -101,6 +101,7 @@ JOBS = {
     "charts": ("chart page refresh", "Trades are unaffected; the chart page shows the previous version."),
     "lab": ("replay lab page refresh", "Trades are unaffected; the lab page shows the previous version."),
     "books": ("books page refresh", "Trades are unaffected; the books page shows the previous version."),
+    "desk": ("desk page refresh", "Trades are unaffected; the desk page shows the previous version."),
     "brokerlink": ("read-only broker link check", "Trades are unaffected: no book reads a broker. The links were not "
                    "verified or renewed in this run; the next run retries."),
     "schwabdata": ("Schwab market-data measurement", "Trades are unaffected: no book reads Schwab. This run's "
