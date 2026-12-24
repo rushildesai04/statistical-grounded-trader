@@ -1,0 +1,472 @@
+<title>SGT Desk</title>
+<!--SGT-FONTS-->
+<style>
+/*SGT-TOKENS*/
+/* Desk page (2026-12-23): every alert followed through five steps, with the recorded reason where it stopped.
+   Colours, type and surfaces come from the shared design system (theme.css); this file holds its own layout only. */
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 18px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 18px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mark { flex: none; }
+.mark path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.who { display: grid; line-height: 1.05; }
+.who span { font: 500 11px var(--mono); text-transform: uppercase; color: var(--muted); }
+.status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font: 500 12px var(--mono); padding: 6px 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.tabs { display: flex; flex-wrap: wrap; }
+h1 { font-size: clamp(34px, 6vw, 52px); line-height: 1; margin: 0; text-wrap: balance; }
+h1 em { font-style: normal; }
+h2 { margin: 0; font-weight: 700; font-size: clamp(17px, 4.2vw, 21px); line-height: 1.1; }
+.lede { margin: 8px 0 0; max-width: 76ch; }
+.small { font: 400 12.5px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sec { display: grid; gap: 14px; padding: 18px; min-width: 0; border: 1px solid var(--rule); border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--panel-2), var(--panel)); box-shadow: var(--lift); }
+.sec-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; justify-content: space-between; }
+.warn { border-color: var(--down); }
+[hidden] { display: none !important; }
+.plain { margin: 0; padding-left: 18px; }
+
+/* the alert channel's state: one line, loud only when something is wrong */
+.feed { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 12px 16px; border-radius: var(--radius);
+  border: 1px solid var(--rule); background: var(--panel); }
+.feed.bad { border-color: var(--down); background: color-mix(in srgb, var(--down) 10%, var(--panel)); animation: pulse 2.4s ease-in-out infinite; }
+.feed b { font: 700 15px var(--display); }
+.feed .lamp { width: 12px; height: 12px; border-radius: 50%; background: var(--up); box-shadow: 0 0 14px var(--up); flex: none; }
+.feed.bad .lamp { background: var(--down); box-shadow: 0 0 16px var(--down); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--down) 22%, transparent); } }
+
+/* session strip */
+.strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(46px, 1fr); gap: 5px; align-items: end; overflow-x: auto; padding-bottom: 4px; }
+.day { all: unset; cursor: pointer; display: grid; gap: 4px; justify-items: center; padding: 6px 2px 5px; border-radius: var(--radius-s);
+  border: 1px solid transparent; transition: background .2s var(--ease), border-color .2s var(--ease), transform .2s var(--ease); }
+.day:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); transform: translateY(-2px); }
+.day:focus-visible { outline: 2px solid var(--accent); }
+.day[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.day .col { width: 16px; height: 62px; display: flex; flex-direction: column-reverse; border-radius: 4px; overflow: hidden; background: var(--grid); }
+.day .col i { display: block; width: 100%; transform-origin: bottom; animation: grow .7s var(--ease) both; }
+.day .col .t { background: var(--accent-2); } .day .col .q { background: var(--alert); } .day .col .r { background: color-mix(in srgb, var(--muted) 55%, transparent); }
+.day.silent .col { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--down) 55%, transparent) 0 4px, transparent 4px 8px); outline: 1px solid var(--down); }
+.day .d { font: 500 10.5px var(--mono); color: var(--muted); }
+.day .p { font: 600 10.5px var(--mono); font-variant-numeric: tabular-nums; }
+@keyframes grow { from { transform: scaleY(0); } }
+
+/* the five steps */
+.pipe { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding-top: 22px; }
+.pipe canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.step { all: unset; cursor: pointer; position: relative; display: grid; gap: 3px; padding: 14px 12px 12px; border-radius: var(--radius);
+  border: 1px solid var(--rule); background: color-mix(in srgb, var(--panel-2) 78%, transparent); min-width: 0;
+  transition: border-color .2s var(--ease), transform .2s var(--ease), box-shadow .2s var(--ease); }
+.step:hover { transform: translateY(-3px); border-color: var(--accent); box-shadow: var(--glow); }
+.step:focus-visible { outline: 2px solid var(--accent); }
+.step[aria-pressed="true"] { border-color: var(--accent); box-shadow: var(--glow); }
+.step .k { font: 600 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.step .n { font: 700 clamp(24px, 5vw, 38px) var(--display); line-height: 1; font-variant-numeric: tabular-nums; }
+.step .s { font: 400 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.step .s b { color: var(--ink); font-weight: 600; }
+.step.good .n { color: var(--up); } .step.bad .n { color: var(--down); }
+
+.two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.colm { display: grid; gap: 18px; min-width: 0; align-content: start; }
+.orb { position: relative; }
+.orb canvas { width: 100%; height: clamp(380px, 58vh, 600px); display: block; cursor: grab; touch-action: none; border-radius: var(--radius-s);
+  background: radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%); }
+.orb canvas:active { cursor: grabbing; }
+.tip { position: absolute; pointer-events: none; padding: 7px 10px; border-radius: var(--radius-s); border: 1px solid var(--rule);
+  background: var(--bg-2); font: 500 12px var(--mono); max-width: 260px; box-shadow: var(--lift); z-index: 2; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.key span { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); color: var(--muted); }
+.key i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+.bars { display: grid; gap: 8px; }
+.bar { all: unset; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
+.bar:focus-visible { outline: 2px solid var(--accent); }
+.bar .l { font: 500 13px var(--body); overflow-wrap: anywhere; }
+.bar .v { font: 600 12.5px var(--mono); font-variant-numeric: tabular-nums; }
+.bar .m { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: var(--grid); overflow: hidden; }
+.bar .m i { display: block; height: 100%; border-radius: 4px; background: var(--signal); transform-origin: left; animation: slide .8s var(--ease) both; }
+.bar.neg .m i { background: var(--down); } .bar.pos .m i { background: var(--up); } .bar.dim .m i { background: color-mix(in srgb, var(--muted) 60%, transparent); }
+.bar:hover .l { color: var(--accent); }
+@keyframes slide { from { transform: scaleX(0); } }
+
+.detail { display: grid; gap: 10px; }
+.detail .head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
+.detail .sym { font: 700 26px var(--display); }
+.track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.track span { padding: 6px 4px; text-align: center; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase;
+  border-radius: 6px; background: var(--grid); color: var(--muted); }
+.track span.on { background: color-mix(in srgb, var(--up) 22%, var(--grid)); color: var(--ink); }
+.track span.stop { background: color-mix(in srgb, var(--down) 30%, var(--grid)); color: var(--ink); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; }
+.facts div { padding: 8px 10px; border-radius: var(--radius-s); background: var(--bg-2); border: 1px solid var(--rule); min-width: 0; }
+.facts dt { font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 2px 0 0; font: 500 14px var(--mono); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px var(--mono); border: 1px solid var(--rule); }
+.badge.rules { color: var(--muted); } .badge.quote { color: var(--alert); border-color: var(--alert); }
+.badge.traded { color: var(--accent-2); border-color: var(--accent-2); }
+.badge.win { color: var(--up); border-color: var(--up); } .badge.loss { color: var(--down); border-color: var(--down); }
+.scroll { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+table { width: 100%; border-collapse: collapse; font: 400 13px var(--mono); font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; background: var(--panel); text-align: left; font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted); padding: 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+td { padding: 7px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.r, th.r { text-align: right; }
+tbody tr { cursor: pointer; transition: background .15s var(--ease); }
+tbody tr:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+tbody tr.sel { background: var(--accent-soft); }
+.up { color: var(--up); } .down { color: var(--down); }
+.pill { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--rule); font: 500 12px var(--mono); color: var(--muted); }
+.pill[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); background: var(--accent-soft); }
+.pill:focus-visible { outline: 2px solid var(--accent); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 860px) { .two { grid-template-columns: minmax(0, 1fr); } .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pipe canvas { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/*SGT-POLISH*/
+</style>
+<script>/*SGT-THEME-EARLY*/</script>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 42 42" aria-hidden="true">
+      <defs><linearGradient id="sgt-signal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6f86ff"/><stop offset="1" stop-color="#2fd6e6"/></linearGradient></defs>
+      <rect width="42" height="42" rx="10"></rect>
+      <path d="M8 30 L15 24 L19 26 L24 11 L28 22 L34 31"></path>
+      <circle cx="24" cy="11" r="2.4"></circle>
+    </svg>
+    <div class="who"><b>Rushil's Agent</b><span>SGT · statistically grounded trader</span></div>
+    <div class="status"><span class="dot"></span><span id="generated">paper books</span></div>
+    <button type="button" id="theme-toggle" class="tbtn">Light</button>
+  </div>
+
+  <nav class="tabs" aria-label="Pages">
+    <a id="nav-tape" href="#">Fade Tape</a>
+    <a id="nav-books" href="#">Books</a>
+    <a id="nav-desk" href="#top" aria-current="page">Desk</a>
+    <a id="nav-lab" href="#">Lab</a>
+  </nav>
+
+  <div id="top">
+    <h1>The <em>desk</em></h1>
+    <p class="lede">Every alert, followed through the same five steps. Where one stopped, the recorded reason is shown.
+      All of it is paper: a simulated short priced from quotes, never a broker fill. Nothing is hidden: refused and
+      skipped alerts are here beside the trades.</p>
+  </div>
+
+  <section class="sec warn" id="problems" hidden aria-label="Problems with this page"><h2>This page is incomplete</h2><ul class="plain" id="problem-list"></ul></section>
+
+  <div class="feed" id="feed" role="status"><span class="lamp"></span><b id="feed-title"></b><span class="small" id="feed-text"></span></div>
+
+  <section class="sec" aria-label="Sessions">
+    <div class="sec-head"><h2>Sessions</h2><span class="small">bar = alerts heard (blue traded, amber no quote, grey refused) · number = booked result, % of the book · <a href="#" id="all-days">show all</a></span></div>
+    <div class="strip" id="strip"></div>
+  </section>
+
+  <section class="sec" aria-label="The five steps">
+    <div class="sec-head"><h2>Where alerts stopped</h2><span class="small" id="scope"></span></div>
+    <div class="pipe" id="pipe"><canvas id="flow" aria-hidden="true"></canvas></div>
+  </section>
+
+  <div class="two">
+    <div class="colm">
+      <section class="sec" aria-label="Every alert as a point">
+        <div class="sec-head"><h2>Every alert</h2><span class="small">drag to turn · point at one to read it · click to open it</span></div>
+        <div class="orb" id="orb-box"><canvas id="orb" aria-label="Each alert of the selection as a point: outer shell refused, middle no quote, core traded"></canvas><div class="tip" id="tip" hidden></div></div>
+        <div class="key"><span><i style="background:var(--up)"></i>won</span><span><i style="background:var(--down)"></i>lost</span>
+          <span><i style="background:var(--accent-2)"></i>open, not booked</span><span><i style="background:var(--alert)"></i>no quote</span>
+          <span><i style="background:var(--muted)"></i>refused by a rule</span></div>
+      </section>
+      <section class="sec" aria-label="How trades ended">
+        <div class="sec-head"><h2>How trades ended</h2><span class="small">booked trades · result as % of the book</span></div>
+        <div class="bars" id="exits"></div>
+      </section>
+    </div>
+    <div class="colm">
+      <section class="sec" aria-label="The selected alert">
+        <div class="sec-head"><h2>Selected alert</h2><span class="small">what was recorded, step by step</span></div>
+        <div class="detail" id="detail"><p class="small">Pick a point or a row.</p></div>
+      </section>
+      <section class="sec" aria-label="Why alerts were stopped">
+        <div class="sec-head"><h2>Why alerts stopped</h2><span class="small">click a reason to list its alerts</span></div>
+        <div class="bars" id="reasons"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="sec" aria-label="Decision log">
+    <div class="sec-head"><h2>Decision log</h2><div class="pills" id="pills"></div></div>
+    <span class="small" id="log-note"></span>
+    <div class="scroll"><table><thead><tr><th>Time ET</th><th>Symbol</th><th>Alert</th><th>Stopped at</th><th>Recorded reason</th>
+      <th class="r">Entry</th><th class="r">Exit</th><th class="r">Result</th></tr></thead><tbody id="log"></tbody></table></div>
+  </section>
+
+  <section class="sec" aria-label="All books over the same sessions">
+    <div class="sec-head"><h2>All books, same sessions</h2><span class="small">simulated books, each on its own capital, never one account</span></div>
+    <div class="bars" id="books"></div>
+  </section>
+</div>
+<script>
+"use strict";
+const DATA = /*DESK*/null;
+/*SGT-THEME-JS*/
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const clear = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
+const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const STAGE_NAME = { heard: "Heard", rules: "Rules", quote: "Quote", traded: "Traded", result: "Result" };
+const STAGE_HELP = { heard: "alerts arrived", rules: "stopped by a rule", quote: "no usable quote", traded: "paper short opened", result: "booked by the settle" };
+const state = { day: null, stage: null, reason: null, pick: null };
+
+const pct = (v, d) => v == null ? "" : (v > 0 ? "+" : "") + (v * 100).toFixed(d == null ? 1 : d) + "%";
+const px = (v) => v == null ? "" : (v >= 10 ? v.toFixed(2) : v.toFixed(4).replace(/0{1,2}$/, ""));
+const etFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const et = (iso) => { const t = Date.parse(iso || ""); return isFinite(t) ? etFmt.format(new Date(t)) : ""; };
+const shortDay = (s) => s.slice(5);
+const won = (a) => a.stage === "result" && a.net > 0;
+const kind = (a) => a.stage === "rules" ? "rules" : a.stage === "quote" ? "quote" : a.stage === "traded" ? "traded" : won(a) ? "win" : "loss";
+const kindText = { rules: "refused", quote: "no quote", traded: "open", win: "won", loss: "lost" };
+// one reason for many prices: "price 0.78 outside $1-50" and "price 0.95 outside $1-50" are the same rule
+const reasonKey = (a) => (a.reason || "no reason recorded").replace(/price [0-9.]+ /, "price ");
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+let COL = {};
+const readColours = () => { COL = { win: css("--up"), loss: css("--down"), traded: css("--accent-2"), quote: css("--alert"), rules: css("--muted"), accent: css("--accent"), ink: css("--ink"), rule: css("--rule") }; };
+
+const inDay = (a) => state.day == null || a.session === state.day;
+const scoped = () => DATA.alerts.filter(inDay);
+const listed = () => scoped().filter((a) => (state.stage == null || state.stage === "heard" || a.stage === state.stage || (state.stage === "traded" && a.stage === "result"))
+  && (state.reason == null || reasonKey(a) === state.reason));
+
+function feed() {
+  const f = DATA.feed || {}, box = $("feed"), silent = f.silent || [];
+  const last = DATA.sessions[DATA.sessions.length - 1], recent = silent.filter((s) => DATA.sessions.indexOf(s) >= DATA.sessions.length - 3);
+  const bad = recent.length > 0 || f.catchup_ok === false;
+  box.classList.toggle("bad", bad);
+  const lastAlert = Date.parse(f.last_alert || ""), age = sgtAge(f.last_alert);
+  $("feed-title").textContent = bad ? (f.catchup_ok === false ? "Alert channel: the last catch-up failed" : "No alerts arrived on " + recent.map(shortDay).join(", "))
+    : "Alert channel: alerts arriving";
+  const parts = [];
+  if (isFinite(lastAlert)) parts.push("last alert " + (age ? age.text : "") + " (" + new Date(lastAlert).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " ET)");
+  const hb = sgtAge(f.heartbeat); if (hb) parts.push("listener last seen " + hb.text);
+  if (f.catchup_ok != null) parts.push("hourly catch-up " + (f.catchup_ok ? "ok" : "FAILED"));
+  if (bad && f.catchup_ok !== false) parts.push("the listener was running, so either the channel posted nothing or it is no longer readable: check the channel itself");
+  if (silent.length && !bad) parts.push("silent earlier: " + silent.map(shortDay).join(", "));
+  $("feed-text").textContent = parts.join(" · ") + (last ? "" : " no session on record");
+}
+
+function strip() {
+  const box = $("strip"); clear(box);
+  const top = Math.max(1, ...DATA.days.map((d) => d.heard));
+  DATA.days.forEach((d, i) => {
+    const b = el("button", "day" + (d.heard === 0 ? " silent" : "")); b.type = "button";
+    b.setAttribute("aria-pressed", String(state.day === d.session));
+    b.title = d.session + ": " + d.heard + " heard, " + d.rules + " refused, " + d.quote + " no quote, " + d.traded + " traded" + (d.heard === 0 ? " (no alert arrived)" : "");
+    const col = el("span", "col");
+    [["t", d.traded], ["q", d.quote], ["r", d.rules]].forEach(([c, n]) => { if (!n) return; const seg = el("i", c); seg.style.height = (n / top * 100) + "%"; seg.style.animationDelay = (i * 25) + "ms"; col.appendChild(seg); });
+    b.appendChild(col); b.appendChild(el("span", "d", shortDay(d.session)));
+    const p = el("span", "p " + (d.book_pct > 0 ? "up" : d.book_pct < 0 ? "down" : ""), d.heard === 0 ? "none" : d.result ? pct(d.book_pct, 2) : "·");
+    b.appendChild(p);
+    b.addEventListener("click", () => { state.day = state.day === d.session ? null : d.session; state.stage = state.reason = null; draw(); });
+    box.appendChild(b);
+  });
+  box.scrollLeft = box.scrollWidth;
+}
+
+function pipe() {
+  const box = $("pipe"), canvas = $("flow"); clear(box); box.appendChild(canvas);
+  const rows = scoped(), n = { heard: rows.length, rules: 0, quote: 0, traded: 0, result: 0 };
+  let wins = 0, sum = 0;
+  rows.forEach((a) => { if (a.stage === "rules") n.rules++; else if (a.stage === "quote") n.quote++; else { n.traded++; if (a.stage === "result") { n.result++; wins += a.net > 0; sum += a.net * (a.weight || 0); } } });
+  const sub = { heard: [n.heard ? "into the rules" : "nothing arrived", ""], rules: ["refused here", n.heard ? Math.round(n.rules / n.heard * 100) + "% of heard" : ""],
+    quote: ["skipped here", "no print within 5 min"], traded: ["paper shorts", n.traded - n.result ? (n.traded - n.result) + " not booked yet" : "all booked"],
+    result: [n.result ? wins + " won, " + (n.result - wins) + " lost" : "nothing booked", n.result ? pct(sum, 2) + " of the book" : ""] };
+  DATA.stages.forEach((s) => {
+    const b = el("button", "step" + (s === "result" && n.result ? (sum > 0 ? " good" : " bad") : "")); b.type = "button";
+    b.setAttribute("aria-pressed", String(state.stage === s)); b.title = STAGE_HELP[s];
+    b.appendChild(el("span", "k", STAGE_NAME[s])); b.appendChild(el("span", "n", String(n[s])));
+    const line = el("span", "s"); line.appendChild(el("b", null, sub[s][0])); if (sub[s][1]) line.appendChild(document.createTextNode(" · " + sub[s][1]));
+    b.appendChild(line);
+    b.addEventListener("click", () => { state.stage = state.stage === s ? null : s; state.reason = null; draw(); });
+    box.appendChild(b);
+  });
+  $("scope").textContent = (state.day || (DATA.sessions.length + " sessions, " + (DATA.sessions[0] || "") + " to " + (DATA.sessions[DATA.sessions.length - 1] || ""))) + " · click a step to list its alerts";
+  flowReset(rows);
+}
+
+// --- the flow: each moving dot is one alert of the selection, leaving the line at the step where it stopped ---
+let flowDots = [];
+function flowReset(rows) {
+  const pool = rows.length ? rows : [];
+  flowDots = pool.slice(-90).map((a, i) => ({ k: kind(a), stop: { rules: 1, quote: 2, traded: 3, result: 4 }[a.stage], t: -i * 0.035, y: (i * 37 % 100) / 100 }));
+}
+function flowFrame(dt) {
+  const c = $("flow"), box = $("pipe"); if (!c.offsetParent) return;
+  const w = box.clientWidth, h = box.clientHeight, r = devicePixelRatio || 1;
+  if (c.width !== Math.round(w * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  flowDots.forEach((d) => {
+    d.t += dt * 0.16; if (d.t > 1.25) d.t = -0.1 - Math.random() * 0.3;
+    if (d.t < 0) return;
+    const reach = (d.stop + 0.5) / 5, x = Math.min(d.t, reach) * w, past = Math.max(0, d.t - reach);
+    const y = 4 + d.y * 13 + past * 300, a = Math.max(0, 1 - past * 4);
+    if (a <= 0) return;
+    g.globalAlpha = a; g.fillStyle = COL[d.k]; g.shadowColor = COL[d.k]; g.shadowBlur = d.k === "rules" ? 0 : 8;
+    g.beginPath(); g.arc(x, y, d.k === "rules" ? 2 : 3.4, 0, 6.3); g.fill(); g.shadowBlur = 0;
+  });
+  g.globalAlpha = 1;
+}
+
+// --- every alert as a point on three shells: refused outside, no quote in the middle, traded at the core ---
+const orb = { yaw: 0.6, pitch: -0.25, pts: [], drag: null, hover: null, spin: !CALM };
+function orbBuild() {
+  const rows = scoped(), n = rows.length, gold = Math.PI * (3 - Math.sqrt(5));
+  orb.pts = rows.map((a, i) => {
+    const y = n > 1 ? 1 - (i / (n - 1)) * 2 : 0, rad = Math.sqrt(Math.max(0, 1 - y * y)), th = i * gold;
+    const shell = a.stage === "rules" ? 1 : a.stage === "quote" ? 0.74 : 0.46;
+    return { a, k: kind(a), x: Math.cos(th) * rad * shell, y: y * shell, z: Math.sin(th) * rad * shell,
+      size: a.stage === "rules" ? 1.7 : a.stage === "quote" ? 2.6 : 4 + Math.min(7, Math.abs(a.net || 0) * 28), core: shell < 0.5 };
+  });
+}
+function orbFrame(dt, now) {
+  const c = $("orb"), w = c.clientWidth, h = c.clientHeight, r = devicePixelRatio || 1; if (!w) return;
+  if (c.width !== Math.round(w * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  if (orb.spin && !orb.drag) orb.yaw += dt * 0.12;
+  const g = c.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.43, cyaw = Math.cos(orb.yaw), syaw = Math.sin(orb.yaw), cp = Math.cos(orb.pitch), sp = Math.sin(orb.pitch);
+  const beat = 1 + (CALM ? 0 : Math.sin(now / 520) * 0.06);
+  for (let i = 5; i >= 1; i--) { g.globalAlpha = 0.07 * (6 - i); g.fillStyle = COL.accent; g.beginPath(); g.arc(cx, cy, R * 0.065 * i * beat, 0, 6.3); g.fill(); }
+  g.globalAlpha = 1;
+  [1, 0.74, 0.46].forEach((s) => { g.strokeStyle = COL.rule; g.lineWidth = 1; g.beginPath(); g.ellipse(cx, cy, R * s, R * s * Math.abs(sp) + 0.5, 0, 0, 6.3); g.stroke(); });
+  const view = orb.pts.map((p) => {
+    const x1 = p.x * cyaw + p.z * syaw, z1 = -p.x * syaw + p.z * cyaw, y1 = p.y * cp - z1 * sp, z2 = p.y * sp + z1 * cp, f = 2.6 / (2.6 + z2);
+    return { p, sx: cx + x1 * R * f, sy: cy + y1 * R * f, z: z2, f };
+  }).sort((a, b) => b.z - a.z);
+  view.forEach((v) => {
+    const p = v.p, sel = state.pick === p.a.id, hot = orb.hover === p.a.id, dim = (state.stage && state.stage !== "heard" && !(p.a.stage === state.stage || (state.stage === "traded" && p.a.stage === "result"))) || (state.reason && reasonKey(p.a) !== state.reason);
+    const alpha = (dim ? 0.12 : 1) * Math.max(0.25, Math.min(1, 0.95 - v.z * 0.45));
+    if (p.core && !dim) { g.globalAlpha = alpha * 0.35; g.strokeStyle = COL[p.k]; g.lineWidth = 1; g.beginPath(); g.moveTo(cx, cy); g.lineTo(v.sx, v.sy); g.stroke(); }
+    g.globalAlpha = alpha; g.fillStyle = COL[p.k];
+    const size = p.size * v.f * (hot || sel ? 1.6 : 1);
+    if (p.core && !dim) { g.shadowColor = COL[p.k]; g.shadowBlur = 12; }
+    g.beginPath(); g.arc(v.sx, v.sy, size, 0, 6.3); g.fill(); g.shadowBlur = 0;
+    if (sel || hot) { g.globalAlpha = 1; g.strokeStyle = COL.ink; g.lineWidth = 1.5; g.beginPath(); g.arc(v.sx, v.sy, size + 4, 0, 6.3); g.stroke(); }
+    v.r = size;
+  });
+  g.globalAlpha = 1; orb.view = view;
+}
+function orbAt(ev) {
+  const b = $("orb").getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top; let best = null, bd = 14 * 14;
+  (orb.view || []).forEach((v) => { const d = (v.sx - x) ** 2 + (v.sy - y) ** 2; if (d < bd || (d === bd && best && v.z < best.z)) { bd = d; best = v; } });
+  return best ? { v: best, x, y } : null;
+}
+function orbWire() {
+  const c = $("orb"), tip = $("tip");
+  c.addEventListener("pointerdown", (e) => { orb.drag = { x: e.clientX, y: e.clientY, moved: 0 }; c.setPointerCapture(e.pointerId); });
+  c.addEventListener("pointermove", (e) => {
+    if (orb.drag) { const dx = e.clientX - orb.drag.x, dy = e.clientY - orb.drag.y; orb.yaw += dx * 0.008; orb.pitch = Math.max(-1.4, Math.min(1.4, orb.pitch + dy * 0.008));
+      orb.drag.moved += Math.abs(dx) + Math.abs(dy); orb.drag.x = e.clientX; orb.drag.y = e.clientY; tip.hidden = true; return; }
+    const hit = orbAt(e); orb.hover = hit ? hit.v.p.a.id : null;
+    if (!hit) { tip.hidden = true; return; }
+    const a = hit.v.p.a; tip.hidden = false;
+    tip.textContent = a.symbol + " · " + shortDay(a.session) + " " + et(a.posted_at) + " · " + kindText[kind(a)] + (a.stage === "result" ? " " + pct(a.net) : "") + (a.reason ? " · " + a.reason : "");
+    tip.style.left = Math.min(hit.x + 14, c.clientWidth - 250) + "px"; tip.style.top = (hit.y + 14) + "px";
+  });
+  c.addEventListener("pointerup", (e) => { const d = orb.drag; orb.drag = null; if (d && d.moved < 5) { const hit = orbAt(e); if (hit) { state.pick = hit.v.p.a.id; detail(); log(); } } });
+  c.addEventListener("pointerleave", () => { orb.hover = null; tip.hidden = true; });
+}
+
+function bars(box, rows, onClick) {
+  clear(box);
+  if (!rows.length) { box.appendChild(el("p", "small", "Nothing in this selection.")); return; }
+  const top = Math.max(...rows.map((r) => Math.abs(r.size))) || 1;
+  rows.forEach((r, i) => {
+    const b = el(onClick ? "button" : "div", "bar " + (r.cls || "")); if (onClick) { b.type = "button"; b.addEventListener("click", () => onClick(r)); }
+    b.appendChild(el("span", "l", r.label)); b.appendChild(el("span", "v " + (r.vcls || ""), r.value));
+    const m = el("span", "m"), fill = el("i"); fill.style.width = Math.max(2, Math.abs(r.size) / top * 100) + "%"; fill.style.animationDelay = (i * 40) + "ms"; m.appendChild(fill); b.appendChild(m);
+    box.appendChild(b);
+  });
+}
+function reasons() {
+  const by = new Map();
+  scoped().filter((a) => a.stage === "rules" || a.stage === "quote").forEach((a) => { const k = reasonKey(a); by.set(k, (by.get(k) || 0) + 1); });
+  const rows = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, value: String(n), size: n, key: k, cls: state.reason === k ? "" : "dim" }));
+  bars($("reasons"), rows, (r) => { state.reason = state.reason === r.key ? null : r.key; state.stage = null; draw(); });
+}
+function exits() {
+  const by = new Map();
+  scoped().filter((a) => a.stage === "result").forEach((a) => { const k = (a.reason || "no exit reason recorded").replace(/ \(.*\)$/, ""); const e = by.get(k) || { n: 0, w: 0, sum: 0 }; e.n++; e.w += a.net > 0; e.sum += a.net * (a.weight || 0); by.set(k, e); });
+  const rows = [...by.entries()].sort((a, b) => a[1].sum - b[1].sum).map(([k, e]) => ({ label: "exit: " + k + " · " + e.n + " trades, " + e.w + " won", value: pct(e.sum, 2), size: e.sum, cls: e.sum >= 0 ? "pos" : "neg", vcls: e.sum >= 0 ? "up" : "down" }));
+  bars($("exits"), rows, null);
+}
+function books() {
+  const rows = (DATA.books || []).map((b) => ({ label: b.name + " · " + b.sessions + " sessions", value: pct(b.ret, 2), size: b.ret, cls: b.ret >= 0 ? "pos" : "neg", vcls: b.ret >= 0 ? "up" : "down" }));
+  bars($("books"), rows, null);
+}
+
+function detail() {
+  const box = $("detail"), a = DATA.alerts.find((x) => x.id === state.pick); clear(box);
+  if (!a) { box.appendChild(el("p", "small", "Pick a point or a row.")); return; }
+  const head = el("div", "head"); head.appendChild(el("span", "sym", a.symbol)); head.appendChild(el("span", "badge " + kind(a), kindText[kind(a)] + (a.stage === "result" ? " " + pct(a.net) : "")));
+  head.appendChild(el("span", "small", a.session + " " + et(a.posted_at) + " ET · " + (a.alert_type || "").replace(/_/g, " "))); box.appendChild(head);
+  const order = DATA.stages, at = order.indexOf(a.stage), track = el("div", "track");
+  order.forEach((s, i) => track.appendChild(el("span", i < at ? "on" : i === at ? (a.stage === "result" ? (a.net > 0 ? "on" : "stop") : a.stage === "traded" ? "on" : "stop") : "", STAGE_NAME[s]))); box.appendChild(track);
+  const facts = el("dl", "facts"), add = (k, v) => { if (v == null || v === "") return; const d = el("div"); d.appendChild(el("dt", null, k)); d.appendChild(el("dd", null, String(v))); facts.appendChild(d); };
+  add(a.stage === "rules" ? "Rule that refused it" : a.stage === "quote" ? "Why no trade" : "Exit reason", a.reason);
+  add("Size, share of book", a.weight != null && a.stage !== "rules" ? (a.weight * 100).toFixed(2) + "%" : null);
+  add("Quote at entry look", a.est_entry != null ? px(a.est_entry) + " at " + et(a.est_entry_at) : null);
+  add("Quote at exit look", a.est_exit != null ? px(a.est_exit) + " at " + et(a.est_exit_at) : null);
+  add("Booked entry", a.entry != null ? px(a.entry) + (a.entry_ts ? " at " + et(a.entry_ts) : "") : null);
+  add("Booked cover", a.cover != null ? px(a.cover) : null);
+  add("Before costs", a.gross != null ? pct(a.gross, 2) : null);
+  add("Cost, round trip", a.cost_rt != null ? (a.cost_rt * 100).toFixed(2) + "%" : null);
+  add("After costs", a.net != null ? pct(a.net, 2) : null);
+  add("Effect on the book", a.net != null && a.weight != null ? pct(a.net * a.weight, 3) : null);
+  add("Booked by the settle", a.settled_at ? a.settled_at.slice(0, 16).replace("T", " ") + " UTC" : a.stage === "traded" ? "not yet" : null);
+  add("Alert edited after posting", a.edited ? "yes" : null);
+  box.appendChild(facts);
+  box.appendChild(el("p", "small", "Prices are the books' paper record from quotes: none is a broker fill."));
+}
+
+function pills() {
+  const box = $("pills"); clear(box);
+  [[null, "all"], ["rules", "refused"], ["quote", "no quote"], ["traded", "traded"], ["result", "booked"]].forEach(([s, label]) => {
+    const b = el("button", "pill", label); b.type = "button"; b.setAttribute("aria-pressed", String(state.stage === s || (s == null && (state.stage == null || state.stage === "heard"))));
+    b.addEventListener("click", () => { state.stage = s; state.reason = null; draw(); }); box.appendChild(b);
+  });
+}
+function log() {
+  const body = $("log"), rows = listed().slice().reverse(), cap = 400; clear(body);
+  $("log-note").textContent = rows.length + " alerts" + (state.day ? " on " + state.day : "") + (state.reason ? " · reason: " + state.reason : "") + (rows.length > cap ? " · newest " + cap + " shown" : "") + " · newest first · click a row";
+  rows.slice(0, cap).forEach((a) => {
+    const tr = el("tr", state.pick === a.id ? "sel" : ""), k = kind(a);
+    tr.appendChild(el("td", null, shortDay(a.session) + " " + et(a.posted_at))); tr.appendChild(el("td", null, a.symbol));
+    tr.appendChild(el("td", null, (a.alert_type || "").replace(/_/g, " ")));
+    const st = el("td"); st.appendChild(el("span", "badge " + k, kindText[k])); tr.appendChild(st);
+    tr.appendChild(el("td", null, a.reason || "")); tr.appendChild(el("td", "r", px(a.entry != null ? a.entry : a.est_entry)));
+    tr.appendChild(el("td", "r", px(a.cover != null ? a.cover : a.est_exit)));
+    tr.appendChild(el("td", "r " + (a.net > 0 ? "up" : a.net != null ? "down" : ""), a.net != null ? pct(a.net) : ""));
+    tr.addEventListener("click", () => { state.pick = a.id; detail(); log(); });
+    body.appendChild(tr);
+  });
+}
+
+function draw() { strip(); pipe(); orbBuild(); reasons(); exits(); pills(); log(); detail(); }
+function boot() {
+  sgtTheme(); readColours();
+  new MutationObserver(readColours).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  sgtStamp($("generated"), "built ", new Date(Date.parse(DATA.generated)).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }) + " ET", DATA.generated);
+  const base = /\/desk\/?$/.test(location.pathname) ? location.pathname.replace(/\/desk\/?$/, "") : null;
+  if (base != null) { $("nav-tape").href = base + "/"; $("nav-books").href = base + "/books"; $("nav-lab").href = base + "/lab"; }
+  else { ["nav-tape", "nav-books", "nav-lab"].forEach((id) => { $(id).hidden = true; }); }
+  if ((DATA.errors || []).length) { $("problems").hidden = false; DATA.errors.forEach((e) => $("problem-list").appendChild(el("li", null, e))); }
+  $("all-days").addEventListener("click", (e) => { e.preventDefault(); state.day = state.stage = state.reason = null; draw(); });
+  const traded = DATA.alerts.filter((a) => a.stage === "result"); if (traded.length) state.pick = traded[traded.length - 1].id;
+  feed(); books(); orbWire(); draw();
+  let last = performance.now();
+  const tick = (now) => { const dt = Math.min(0.05, (now - last) / 1000); last = now; if (!document.hidden) { if (!CALM) flowFrame(dt); orbFrame(dt, now); } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+boot();
+</script>
+</body>
+</html>

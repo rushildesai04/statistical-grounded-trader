@@ -177,6 +177,7 @@ ul.plain li { font: 400 12.5px var(--mono); color: var(--muted); overflow-wrap: 
   <nav class="tabs" aria-label="Pages">
     <a id="nav-tape" href="#">Fade Tape</a>
     <a id="nav-books" href="#top" aria-current="page">Books</a>
+    <a id="nav-desk" href="#">Desk</a>
     <a id="nav-lab" href="#">Lab</a>
   </nav>
 
@@ -848,7 +849,7 @@ function route() {
 function boot() {
   sgtTheme();
   const base = location.protocol.startsWith("http") ? location.pathname.replace(/\/books\/?$/, "") : null;   // the secret path is never written into the page
-  if (base != null) { $("nav-tape").href = base + "/"; $("nav-lab").href = base + "/lab"; } else { $("nav-tape").hidden = true; $("nav-lab").hidden = true; }
+  if (base != null) { $("nav-tape").href = base + "/"; $("nav-lab").href = base + "/lab"; $("nav-desk").href = base + "/desk"; } else { $("nav-tape").hidden = true; $("nav-lab").hidden = true; $("nav-desk").hidden = true; }
   const problems = [];
   if (!DATA) problems.push("The page was built without its data. The next build replaces it.");
   else {
