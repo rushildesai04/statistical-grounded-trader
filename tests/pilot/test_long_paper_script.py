@@ -293,3 +293,47 @@ def test_a_venue_that_was_sent_orders_and_lost_its_connection_is_not_plan_mode(p
     assert st["mode"] == "venue (not connected)" and st["venue"] == "webull_paper" and not (d / "plan.db").exists()
     assert any("not stored" in e and "AAPL: 5 shares" in e for e in st["errors"])
     assert [p["symbol"] for p in st["positions"]] == ["AAPL"] and st["last_pass"] is None
+
+
+def test_ibkr_with_its_account_stored_but_no_gateway_sends_nothing_and_says_so(paths, monkeypatch):
+    """2026-12-25: the IBKR venue exists. With the paper account id stored and no gateway answering, the pass is NOT
+    a plan pass: nothing is sent, nothing is booked at a decision mark, and the state names the missing connection."""
+    d, ops = paths
+    _book(ops)
+    monkeypatch.setenv("SGT_SECRET_IBKR_PAPER_ACCOUNT", "DU111")
+    built = []
+
+    class Down:
+        def __init__(self, *a, **k):
+            built.append((a, k))
+            raise ConnectionError("no gateway")
+    monkeypatch.setattr(script, "IBKRBroker", Down)
+    assert script.cmd_run() == 0
+    st = json.loads((d / "state.json").read_text())
+    assert built and built[0][1] == {"paper": True}
+    assert st["venue"] == "ibkr_paper" and st["mode"] != "plan" and st["orders"] == []
+    assert any("ibkr paper venue not available" in e for e in st["errors"])
+    assert "DU111" not in (d / "state.json").read_text()                  # the account id is never written out
+
+
+def test_ibkr_refuses_a_gateway_that_answers_for_another_account(paths, monkeypatch):
+    d, ops = paths
+    _book(ops)
+    monkeypatch.setenv("SGT_SECRET_IBKR_PAPER_ACCOUNT", "DU111")
+    closed = []
+
+    class V:
+        account_id = "ibkr_paper"
+
+        async def close(self):
+            closed.append(1)
+
+    async def opened(adapter, **k):
+        return V()
+    monkeypatch.setattr(script, "IBKRBroker", lambda *a, **k: object())
+    monkeypatch.setattr(script.IBKRPaperVenue, "open", staticmethod(opened))
+    db = OpsStore(d / "x.db")
+    d.mkdir(parents=True, exist_ok=True)
+    db.set_flag(script.VERIFIED, "someone-else")
+    got = asyncio.run(script._ibkr_venue(db))
+    assert got[:2] == (None, None) and "different account" in got[2] and closed == [1]
