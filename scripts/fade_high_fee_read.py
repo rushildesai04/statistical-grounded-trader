@@ -12,11 +12,13 @@ import json
 import sys
 from pathlib import Path
 
+from sgt.fast import high_fee_pit as pit
 from sgt.fast import high_fee_read as hf
 
 FORWARD = Path("reports/alert_fade/forward.csv")
 OPS_DB = Path("reports/ops/ops.db")
 OUT = Path("reports/alert_fade")
+BORROW = Path("data/borrow")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -25,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--forward", type=Path, default=FORWARD)
     ap.add_argument("--ops-db", type=Path, default=OPS_DB)
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--borrow", type=Path, default=BORROW)
     a = ap.parse_args(argv)
     for p in (a.forward, a.ops_db):
         if not p.exists():
@@ -33,6 +36,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "reproduce":
             print(json.dumps(hf.reproduce(a.forward, a.ops_db), indent=2))
+            if a.borrow.exists():                    # the same sample, cohorts rebuilt from the lists in hand
+                ev = hf.events(a.forward, a.ops_db, after=None, until=hf.AFTER)
+                print(json.dumps(pit.summary(a.forward, a.ops_db, a.borrow, ev), indent=2))
             return 0
         st = hf.read(a.forward, a.ops_db, a.out)
     except hf.NotReadable as exc:
@@ -48,6 +54,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"high-fee read at {point}{new}: {r['result']['verdict']}; cut session {r['cut_session']}")
         for chk in r["result"]["checks"]:
             print(f"  {'ok  ' if chk['ok'] else 'FAIL'} {chk['name']}: {chk['value']}")
+    if st["stored"]:                                 # 2026-12-25: the companion never changes or delays the read above
+        try:
+            done = pit.write_companion(a.forward, a.ops_db, a.borrow, a.out, st["stored"]) if a.borrow.exists() else None
+            if done is not None:
+                print(f"point-in-time companion written (not the registered evaluation): {done.name}")
+            elif not a.borrow.exists():
+                print("point-in-time companion: the stored lists are missing; not computed")
+        except Exception as exc:  # noqa: BLE001 - a companion failure is reported, the registered read stands
+            print(f"point-in-time companion: NOT COMPUTED ({type(exc).__name__})")
     return 0
 
 
