@@ -82,7 +82,11 @@ class WebullPaperVenue:
         order = stock_order(client_order_id=webull_id(intent.client_order_id), symbol=intent.symbol,
                             side="BUY" if intent.side is Side.BUY else "SELL", quantity=str(int(intent.qty)),
                             order_type="LIMIT", limit_price=f"{float(intent.limit_price):.2f}")
-        await self._c.place(self.account_id, order)            # an error raises; the answer's shape is not relied on
+        body = await self._c.place(self.account_id, order)
+        if not _names(body, order["client_order_id"]):
+            # 2026-12-25 (brief #76): HTTP 200 alone is not an acceptance. An answer that does not name this order
+            # is an unknown outcome: the rehearsal keeps the order open and looks it up, and never resends it.
+            raise BrokerError("webull place: the answer does not name the order; outcome unknown")
         return OrderAck(client_order_id=intent.client_order_id, broker_order_id=order["client_order_id"],
                         status=OrderStatus.WORKING, ts=utcnow(), message="accepted", symbol=intent.symbol,
                         side=intent.side, remaining_qty=int(intent.qty))
@@ -109,7 +113,13 @@ class WebullPaperVenue:
     async def order_snapshot(self, broker_order_id: str, cid: str) -> tuple[OrderAck, int, float | None]:
         """One order -> (ack, cumulative filled quantity, average fill price or None)."""
         wid = webull_id(cid)
-        leg = _leg(await self._c.order(self.account_id, wid), wid)
+        try:
+            leg = _leg(await self._c.order(self.account_id, wid), wid)
+        except BrokerRejectedError as exc:
+            # a refused detail read must not stop every other order's update: this one stays open, said as such
+            log.warning("webull venue detail for %s refused (%s)", cid, type(exc).__name__)
+            return (OrderAck(client_order_id=cid, broker_order_id=wid, status=OrderStatus.WORKING, ts=utcnow(),
+                             message="detail refused by the broker: kept open"), 0, None)
         status, cum, avg, note = OrderStatus.WORKING, 0, None, "answer not understood: kept open"
         if leg is not None:
             word = next((str(leg[k]).upper() for k in _STATUS_KEYS if isinstance(leg.get(k), str)), "")
@@ -119,6 +129,26 @@ class WebullPaperVenue:
                 # "filled" with no readable quantity and price is not booked and not closed: reconciliation decides
                 status, note = OrderStatus.WORKING, f"{word} without a readable quantity and price: kept open"
         return (OrderAck(client_order_id=cid, broker_order_id=wid, status=status, ts=utcnow(), message=note), cum, avg)
+
+    async def working_orders(self) -> list[str]:
+        """Our orders the broker still shows as open. An answer that cannot be read raises: an unreadable list must
+        never be taken for "nothing is working"."""
+        body = await self._c.open_orders(self.account_id)
+        if isinstance(body, dict):
+            body = next((body[k] for k in ("data", "orders", "items") if isinstance(body.get(k), list)), None)
+        if not isinstance(body, list):
+            raise BrokerError("webull open orders: the answer is not a list")
+        out: list[str] = []
+        for o in body:
+            if not isinstance(o, dict):
+                raise BrokerError("webull open orders: an item is not an object")
+            ids = [o.get("client_order_id")] + [i.get("client_order_id") for i in o.get("orders") or o.get("items") or []
+                                                if isinstance(i, dict)]
+            ids = [i for i in ids if isinstance(i, str)]
+            if not ids:
+                raise BrokerError("webull open orders: an item names no order id")
+            out += [i for i in ids if i.startswith("lp")]
+        return sorted(set(out))
 
     async def signed_positions(self) -> dict[str, int]:
         """Every position of the account as a signed share count. An item that cannot be read raises: an unreadable
@@ -153,16 +183,32 @@ def _leg(body: Any, wid: str) -> dict[str, Any] | None:
     return body if body.get("client_order_id") == wid else None
 
 
+def _names(body: Any, wid: str, depth: int = 0) -> bool:
+    """Does a place answer name the order ``wid`` as its ``client_order_id`` (anywhere within three levels)?"""
+    if depth > 3:
+        return False
+    if isinstance(body, dict):
+        return body.get("client_order_id") == wid or any(_names(v, wid, depth + 1) for v in body.values()
+                                                         if isinstance(v, (dict, list)))
+    if isinstance(body, list):
+        return any(_names(v, wid, depth + 1) for v in body[:20])
+    return False
+
+
 def _first(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return next((d[k] for k in keys if d.get(k) not in (None, "")), None)
 
 
 def _whole(v: Any) -> int:
+    if isinstance(v, bool):
+        return 0
     try:
         n = float(v)
     except (TypeError, ValueError):
         return 0
-    return int(n) if math.isfinite(n) and n > 0 else 0
+    # whole shares only: 4.7 is not "4 filled" (2026-12-25, brief #76); an unreadable quantity reads as none, and
+    # the caller then keeps the order open instead of booking a guess
+    return int(n) if math.isfinite(n) and n > 0 and n == int(n) else 0
 
 
 def _price(v: Any) -> float | None:
