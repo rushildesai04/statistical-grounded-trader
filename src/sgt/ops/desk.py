@@ -23,11 +23,17 @@ from datetime import datetime
 from pathlib import Path
 
 from sgt.ops import theme
-from sgt.ops.charts import DOC_HEAD, finite
+from sgt.ops.charts import DOC_HEAD, STOP, finite
 from sgt.ops.store import OpsStore
 
 log = logging.getLogger(__name__)
 TEMPLATE = Path(__file__).with_name("templates") / "desk.html"
+SCRIPT = Path(__file__).with_name("templates") / "desk.js"      # the page's own script, put in at build time
+# Borrow groups (prereg_fade_high_fee_2026-12-23): the fact recorded AT the alert from IBKR's stock-loan list.
+HF_FEE = 100.0                # % a year; fixed by that registration, not tuned here
+# Results by borrow group are shown for the sample the idea was found in only. Later alerts are counted, and their
+# results are held for the registered read at 60 (nothing is computed before it).
+HOLD_AFTER = "2026-12-18"
 SESSIONS = 20                 # sessions on the page: about one month
 MAX_ALERTS = 2500             # bound on rows sent to the browser (a busy session has about 40)
 MAX_TEXT = 160
@@ -38,7 +44,7 @@ BOOK_NAMES = {"megacap": "Megacap long / short", "megacap_ext": "Megacap extende
               "etf:F1_dual_momentum": "ETF dual momentum", "etf:F2_6040_trend": "ETF 60 / 40 trend"}
 ALERT_COLS = ("id", "symbol", "session", "alert_type", "posted_at", "status", "reason", "weight", "est_entry",
               "est_entry_at", "est_exit", "est_exit_at", "entry_ts", "entry", "cover", "cost_rt", "gross", "net",
-              "settled_at", "edited")
+              "settled_at", "edited", "ib_avail", "ib_fee")
 
 
 def stage_of(status: str, net) -> str:
@@ -48,6 +54,16 @@ def stage_of(status: str, net) -> str:
     if status == "skipped":
         return "quote"
     return "result" if net is not None else "traded"
+
+
+def cohort_of(avail, fee) -> str:
+    """The borrow group of an alert: ``hf`` shares on offer at HF_FEE or more, ``lf`` shares on offer below it (a fee
+    that was not published counts as below), ``none`` no shares, ``unknown`` no fact recorded."""
+    if avail is None:
+        return "unknown"
+    if avail <= 0:
+        return "none"
+    return "hf" if fee is not None and fee >= HF_FEE else "lf"
 
 
 def _text(v, n: int = MAX_TEXT):
@@ -69,6 +85,7 @@ def _alerts(c, first: str) -> list[dict]:
     for r in rows:
         d = dict(zip(ALERT_COLS, r))
         d["stage"] = stage_of(d["status"], d["net"])
+        d["cohort"] = cohort_of(d["ib_avail"], d["ib_fee"])
         for k in ("symbol", "alert_type", "status", "reason"):
             d[k] = _text(d[k], 24 if k == "symbol" else MAX_TEXT)
         out.append(d)
@@ -122,6 +139,14 @@ def _books(c, first: str, days: list[dict]) -> list[dict]:
         cum += d["book_pct"]
         curve.append([d["session"], cum])
     out.append({"key": "fade", "name": "Alert shorts", "sessions": n, "ret": cum, "curve": curve})
+    # the alert longs: their booked trades, each at its own share of the book (measurement book)
+    per = dict(c.execute("SELECT session, SUM(net * COALESCE(weight, 0)) FROM long_trades WHERE net IS NOT NULL "
+                         "AND session >= ? GROUP BY session", (first,)).fetchall())
+    cum, curve = 0.0, []
+    for d in days:
+        cum += per.get(d["session"]) or 0.0
+        curve.append([d["session"], cum])
+    out.append({"key": "long", "name": "Alert longs", "sessions": len(per), "ret": cum, "curve": curve})
     return sorted(out, key=lambda b: -b["ret"])
 
 
@@ -156,12 +181,13 @@ def data(db: OpsStore, now: datetime) -> dict:
     if len(alerts) >= MAX_ALERTS:
         errors.append(f"only the last {MAX_ALERTS} alerts are shown")
     return {"generated": now.isoformat(), "sessions": sessions, "stages": list(STAGES), "alerts": alerts, "days": days,
-            "books": books, "feed": feed, "errors": errors}
+            "books": books, "feed": feed, "errors": errors, "stop": STOP, "hf_fee": HF_FEE, "hold_after": HOLD_AFTER}
 
 
 def render(payload: dict) -> str:
     js = json.dumps(finite(payload), allow_nan=False).replace("<", "\\u003c")   # untrusted text can never end the script
-    return DOC_HEAD + theme.apply(TEMPLATE.read_text()).replace("/*DESK*/null", js, 1)   # theme first
+    page = theme.apply(TEMPLATE.read_text()).replace("/*DESK-JS*/", SCRIPT.read_text(), 1)   # theme, then the script
+    return DOC_HEAD + page.replace("/*DESK*/null", js, 1)                                       # the data last
 
 
 def build(db: OpsStore, now: datetime) -> str:
