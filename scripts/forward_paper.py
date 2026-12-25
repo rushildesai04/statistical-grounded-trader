@@ -293,8 +293,13 @@ def diagnose(bad: list[str]) -> str:
         except Exception as exc:  # noqa: BLE001 - a wording: the check's result stands whatever happens here
             parts.append(f"{s}: {where}; cause not determined (the dividend record could not be read: {type(exc).__name__})")
             continue
+        # 2026-12-25 (DBC, $0.86433 on 2026-12-21): the cross-check source's closes are adjusted ("adjustment": "all"),
+        # so its previous close is already LOWER by the distribution. The one-day disagreement is the distribution
+        # over the close as it traded (adjusted close + distribution), not over the adjusted close: for DBC 296.3 bp
+        # against a measured 296.4, where the old ratio gave 305.3 and called a posted distribution "not explained".
+        # Superseded line: abs(abs(d["diff"]) - rate / d["prev_close"]) * 1e4 <= EXPLAIN_BP
         if (rate is not None and d["prev_close"] > 0 and d["corr_without"] >= MIN_CORR
-                and abs(abs(d["diff"]) - rate / d["prev_close"]) * 1e4 <= EXPLAIN_BP):
+                and abs(abs(d["diff"]) - rate / (d["prev_close"] + rate)) * 1e4 <= EXPLAIN_BP):
             parts.append(f"{s}: {where}, the ex-dividend date of a ${rate:.5f} distribution that the cross-check "
                          f"source has applied and the primary source has not; without that day the two agree "
                          f"({d['corr_without']:.4f}). A publication lag at the primary source, not a market halt")
