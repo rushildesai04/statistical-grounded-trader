@@ -127,6 +127,8 @@ def test_stored_keys_but_unverified_account_sends_nothing(paths, monkeypatch):
         return {"verified": False, "why": "it is the SAME account as the 60/40 paper record's"}
     monkeypatch.setattr(script, "_account", acct)
     monkeypatch.setattr(script, "account_check", chk)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "venue").write_text("alpaca_paper\n")           # the default venue is IBKR since 2026-12-25
     assert script.cmd_run() == 0
     st = json.loads((d / "state.json").read_text())
     assert st["orders"] == [] and any("SAME account" in e for e in st["errors"]) and st["mode"] != "plan"
@@ -154,3 +156,45 @@ def test_the_nightly_check_is_silent_before_the_first_state_file_and_when_switch
     assert any("no close pass" in x for x in digest.long_paper_needs(ops, day, root=tmp_path))
     (d / "OFF").write_text("")
     assert digest.long_paper_needs(ops, day, root=tmp_path) == []
+
+
+def test_the_default_venue_is_ibkr_and_with_no_connection_nothing_is_sent(paths, monkeypatch, capsys):
+    """Owner 2026-12-25: IBKR is the default venue. It has no connection yet, so stored Alpaca keys change nothing:
+    the pass stays in plan mode and never builds a broker."""
+    d, ops = paths
+    _book(ops)
+    monkeypatch.setenv("SGT_SECRET_ALPACA_PILOT_KEY_ID", "k")
+    monkeypatch.setenv("SGT_SECRET_ALPACA_PILOT_SECRET_KEY", "s")
+
+    def boom(*a, **k):
+        raise AssertionError("no broker may be built for a venue that has no connection")
+    monkeypatch.setattr(script, "AlpacaBroker", boom)
+    monkeypatch.setattr(script, "WebullClient", boom)
+    assert script.cmd_run() == 0
+    st = json.loads((d / "state.json").read_text())
+    assert st["mode"] == "plan" and st["venue"] == "ibkr_paper" and not (d / "ledger_ibkr_paper.db").exists()
+    assert script.main(["venue"]) == 0 and "ibkr_paper" in capsys.readouterr().out
+
+
+def test_the_venue_command_switches_and_refuses_while_shares_are_held(paths, monkeypatch, capsys):
+    from sgt.pilot import long_paper as lp
+    from sgt.pilot import venues
+    d, ops = paths
+    assert script.main(["venue", "webull_paper"]) == 0 and venues.chosen(d) == "webull_paper"
+    db = OpsStore(venues.ledger_path(d, "webull_paper"))
+    lp.init(db)
+    with db.tx() as c:
+        c.execute("INSERT INTO lp_orders(client_order_id, session, slot, symbol, side, qty, mark, limit_price, weight, "
+                  "mode, status, intended_at, updated_at) VALUES ('lp:20261221:close:AAPL','2026-12-21','close','AAPL',"
+                  "'BUY',5,200,201,0.05,'venue','working','2026-12-21T20:55:00+00:00','2026-12-21T20:55:00+00:00')")
+    assert script.main(["venue", "ibkr_paper"]) == 1 and venues.chosen(d) == "webull_paper"
+    assert "NOT changed" in capsys.readouterr().out
+    with db.tx() as c:
+        c.execute("UPDATE lp_orders SET status='canceled'")
+    assert script.main(["venue", "ibkr_paper"]) == 0 and venues.chosen(d) == "ibkr_paper"
+    (d / "venue").write_text("somewhere_else\n")
+    try:
+        venues.chosen(d)
+        raise AssertionError("an unknown venue name was accepted")
+    except ValueError:
+        pass

@@ -25,6 +25,7 @@ reconciliation mismatch stops entries (exits continue). The venue class itself r
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -240,7 +241,8 @@ def plan(targets: dict[str, float], held: dict[str, int], marks: dict[str, float
 
 # --------------------------------------------------------------------------- the rehearsal
 class LongPaper:
-    """``venue`` = ``sgt.pilot.paper_venue.AlpacaPaperVenue`` (or None: plan mode, nothing is sent)."""
+    """``venue`` = a paper venue (``paper_venue.AlpacaPaperVenue``, ``webull_venue.WebullPaperVenue``) or None: plan
+    mode, nothing is sent. Which one is chosen in ``sgt.pilot.venues``."""
 
     def __init__(self, db: OpsStore, venue: Any | None, *, clock: Callable[[], datetime] = utcnow) -> None:
         self.db, self.venue, self.clock = db, venue, clock
@@ -349,6 +351,8 @@ class LongPaper:
             cid, now, bid = row["client_order_id"], self.clock(), row["broker_order_id"]
             if not bid:
                 prior = self.venue.lookup(cid)
+                if inspect.isawaitable(prior):              # 2026-12-25: a venue may answer the lookup async
+                    prior = await prior
                 if prior is not None and prior[1]:
                     bid = prior[1]
                     with self.db.tx() as c:
