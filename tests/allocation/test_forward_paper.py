@@ -290,6 +290,20 @@ def test_the_diagnosis_recognises_a_dividend_the_primary_source_has_not_posted_a
     assert fp.diagnose(["TLT"]) == "TLT: cause not determined"
 
 
+def test_a_large_yearly_distribution_is_sized_against_the_close_as_it_traded(monkeypatch):
+    """DBC 2026-12-21 as measured on the runner: the sources differ by 296.4 bp on the ex-date of the $0.86433
+    yearly distribution (the fund's own page: ex-date 12/21/2026). The check source's previous close is adjusted
+    (28.31); the fund traded at 29.17, and 0.86433 / 29.17 = 296.3 bp. Over the adjusted close the same distribution
+    reads 305.3 bp, which the first version called unexplained for four nights."""
+    fp._DETAIL.clear()
+    fp._DETAIL["DBC"] = {"day": "2026-12-21", "diff": -0.02964, "prev_close": 28.31, "corr_without": 0.9999}
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-12-21": 0.86433})
+    line = fp.diagnose(["DBC"])
+    assert "the ex-dividend date of a $0.86433 distribution" in line and "not a market halt" in line
+    monkeypatch.setattr(fp, "_dividends", lambda s, around: {"2026-12-21": 0.95})           # 0.09 more: 30 bp away
+    assert "not explained" in fp.diagnose(["DBC"])
+
+
 def test_the_cross_check_notes_where_a_halted_fund_differs_most(monkeypatch):
     px = _prices(end="2026-12-02")
     rng = np.random.default_rng(7)
