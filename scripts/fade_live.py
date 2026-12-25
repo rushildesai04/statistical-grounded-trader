@@ -494,6 +494,32 @@ class ScanState:
         self.universe: list[str] = []
         self.at: datetime | None = None
         self.beta: dict[str, float | None] = {}
+        self.borrow = None                      # 2026-12-25: BorrowBook.lookup, for the record at detection
+
+
+def scan_evidence(client: httpx.Client, state: ScanState, sym: str, ev: dict, now: datetime) -> dict:
+    """What was known when a spike was detected (owner brief #76): the borrow fact in hand, the move, the feed's bar
+    coverage and the quote. Each part is read on its own; a part that fails is named in ``evidence_note`` and left
+    empty. Nothing here can refuse, delay or change a spike: it is called after the spike is on record."""
+    out, notes = {k: ev.get(k) for k in ("runup", "vol_x", "bars_seen", "bars_expected")}, []
+    if state.borrow is not None:
+        try:
+            out.update({k: v for k, v in state.borrow(sym, now).items() if k.startswith("ib_")})
+        except Exception as exc:  # noqa: BLE001 - evidence only
+            notes.append(f"borrow: {type(exc).__name__}")
+    else:
+        notes.append("borrow: no list reader")
+    try:                                         # ONE exchange's standing quote (IEX), not the national best
+        q = iex_book(client, role=live_feed.CONTEXT)(sym)
+        if "why" in q:
+            notes.append("quote: " + str(q["why"])[:60])
+        else:
+            out["bid"], out["ask"] = q.get("bid"), q.get("ask")
+            out["quote_at"] = q.get("at")
+    except Exception as exc:  # noqa: BLE001 - evidence only
+        notes.append(f"quote: {type(exc).__name__}")
+    out["evidence_note"] = "; ".join(notes)[:200] or None
+    return out
 
 
 def daily_for_beta(symbols: list[str]) -> dict[str, pd.DataFrame]:
@@ -620,6 +646,10 @@ def _scan_detect(client: httpx.Client, db: OpsStore, state: ScanState, now: date
                 if ev is not None and scanner.record(db, sym, ev, now, state.beta.get(sym)):
                     new += 1
                     log.info("scanner %s spike at %s", sym, ev["bar_ts"])
+                    try:                         # 2026-12-25: evidence for the record, after the spike is stored
+                        scanner.stamp(db, sym, session, scan_evidence(client, state, sym, ev, now))
+                    except Exception:  # noqa: BLE001 - the spike stays on record without its evidence; logged
+                        log.exception("scanner evidence for %s not stored", sym)
     except Exception:  # noqa: BLE001 - detection failing must never skip the open trades' stop/exit checks
         log.exception("scanner detection failed")
     return new
@@ -1008,6 +1038,7 @@ async def run() -> int:
     log.info("listening on %s", CHANNEL)
     sc = data_client()                          # scanner: own connection, own loop (never delays the fade's stops)
     scan_quote, scan_state = iex_quote(sc), ScanState()
+    scan_state.borrow = book.lookup
     scan_send = CappedSms(db, "scanner_text", MAX_SCAN_TEXTS_DAY, "scanner")   # owner 2026-11-09: text every trade, all books
 
     async def scan_loop():

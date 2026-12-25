@@ -44,7 +44,7 @@ def after(f):
 def test_detect_the_tested_spike_only_on_complete_bars():
     f = tape()
     ev = scanner.detect(f, after(f))
-    assert ev == {"bar_ts": f.ts.iloc[-1], "signal_px": 5.3}
+    assert (ev["bar_ts"], ev["signal_px"]) == (f.ts.iloc[-1], 5.3)     # 2026-12-25: evidence fields ride along
     assert scanner.detect(f, f.ts.iloc[-1].to_pydatetime() + timedelta(seconds=30)) is None    # bar still open
     assert scanner.detect(tape(spike=False), after(tape(spike=False))) is None
     weak = tape()
@@ -217,3 +217,43 @@ def test_paused_scanner_records_and_scores_spikes_but_never_trades(db, monkeypat
         assert scanner.book(db, int(rid), "filtered", res, later)
     assert scanner.due(db, later).empty and scanner.nav(db) == scanner.NAV0
     assert scanner.record_line(db) == "scanner 0 trades; paused (longs first): 2 spikes, would have avg +8.50%"
+
+
+def test_a_spike_is_stamped_with_what_was_known_at_detection_and_evidence_never_blocks_it(db):
+    """Owner brief #76: record-only capture. The borrow fact in hand, the size of the move, the feed's bar coverage
+    and the quote are written once, after the spike is on record; a part that cannot be read is named, not guessed."""
+    f = tape()
+    now = after(f)
+    ev = scanner.detect(f, now)
+    assert abs(ev["runup"] - 0.06) < 1e-9 and abs(ev["vol_x"] - 10.0) < 1e-9
+    assert ev["bars_seen"] == 30 and ev["bars_expected"] == 30          # every minute since the open was there
+    gappy = f.drop(index=[3, 4, 5]).reset_index(drop=True)
+    assert scanner.detect(gappy, now)["bars_seen"] == 27 and scanner.detect(gappy, now)["bars_expected"] == 30
+
+    def handler(req):
+        if req.url.path.endswith("/quotes/latest"):
+            return httpx.Response(200, json={"quote": {"bp": 5.28, "ap": 5.33, "bs": 2, "as": 3,
+                                                       "t": "2026-11-09T15:00:01Z"}})
+        return httpx.Response(500)
+    client = httpx.Client(base_url="https://x", transport=httpx.MockTransport(handler))
+    st = fl.ScanState()
+    st.borrow = lambda sym, at: {"ib_avail": 8000, "ib_fee": 390.0, "ib_snap": "2026-11-09T14:47:00+00:00",
+                                 "ib_received": None, "ib_read_at": at.isoformat(), "alp_etb": 0, "alp_shortable": 1}
+    assert scanner.record(db, "ABCD", ev, now)
+    scanner.stamp(db, "ABCD", "2026-11-09", fl.scan_evidence(client, st, "ABCD", ev, now))
+    with db.tx() as c:
+        r = dict(c.execute("SELECT * FROM scan_trades WHERE symbol='ABCD'").fetchone())
+    assert (r["ib_avail"], r["ib_fee"], r["bars_seen"], r["bars_expected"]) == (8000, 390.0, 30, 30)
+    assert (r["bid"], r["ask"]) == (5.28, 5.33) and r["quote_at"].startswith("2026-11-09T15:00:01")
+    assert r["evidence_note"] is None and r["status"] == "pending"      # nothing about the trade itself changed
+    # a later stamp never rewrites what was known at detection
+    scanner.stamp(db, "ABCD", "2026-11-09", {"ib_avail": 0, "ib_fee": 1.0, "bid": 9.0})
+    with db.tx() as c:
+        assert tuple(c.execute("SELECT ib_avail, ib_fee, bid FROM scan_trades WHERE symbol='ABCD'").fetchone()) == (8000, 390.0, 5.28)
+
+    def boom(sym, at):
+        raise OSError("list unreadable")
+    st.borrow = boom
+    dead = httpx.Client(base_url="https://x", transport=httpx.MockTransport(lambda rq: httpx.Response(500)))
+    e = fl.scan_evidence(dead, st, "WXYZ", ev, now)
+    assert "borrow: OSError" in e["evidence_note"] and "quote:" in e["evidence_note"] and e.get("bid") is None

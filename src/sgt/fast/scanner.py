@@ -64,8 +64,28 @@ def detect(bars: pd.DataFrame, now: datetime) -> dict | None:
     burst = last.volume >= VOL_X * prior.volume.mean() and prior.volume.mean() > 0
     new_high = last.high > b.high.iloc[:t].max()
     if runup and burst and new_high:
-        return {"bar_ts": last.ts, "signal_px": float(last.close)}
+        # 2026-12-25: the size of the move and how complete the feed's bars were, for the record (never a rule)
+        opened = last.ts.tz_convert(ET).normalize() + pd.Timedelta(hours=9, minutes=30)
+        return {"bar_ts": last.ts, "signal_px": float(last.close),
+                "runup": float(last.close / b.close.iloc[t - LOOKBACK] - 1),
+                "vol_x": float(last.volume / prior.volume.mean()), "bars_seen": int(len(b)),
+                "bars_expected": int((last.ts.tz_convert(ET) - opened) / pd.Timedelta(minutes=1)) + 1}
     return None
+
+
+EVIDENCE = ("ib_avail", "ib_fee", "ib_snap", "ib_received", "ib_read_at", "runup", "vol_x", "bars_seen",
+            "bars_expected", "bid", "ask", "quote_at", "evidence_note")
+
+
+def stamp(db: OpsStore, symbol: str, session: str, evidence: dict) -> None:
+    """Write the detection-time evidence onto a spike that was just recorded. Only named columns, only where the
+    row has none yet (a later pass never rewrites what was known at detection). Record only: no status changes."""
+    cols = [k for k in EVIDENCE if evidence.get(k) is not None]
+    if not cols:
+        return
+    with db.tx() as c:
+        c.execute(f"UPDATE scan_trades SET {', '.join(f'{k}=COALESCE({k}, ?)' for k in cols)} WHERE symbol=? AND session=?",
+                  [evidence[k] for k in cols] + [symbol, session])
 
 
 def nav(db: OpsStore) -> float:
