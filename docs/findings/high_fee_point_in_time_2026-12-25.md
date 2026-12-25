@@ -36,20 +36,26 @@ the market, and not a price. Measured without any broker, on the 69:
 | Listed shares after the alert (stored lists) | at +15 min median 1.00 of the listing at the alert, but under half in 17%; at +30 min under half in 33%; fell to ZERO within 30 min in 14 of 69 | others borrow the same shares within minutes; the list we read is itself up to 15+ minutes old at the alert |
 | Entry-minute dollar volume (official tape) | median $612,000; lowest tenth $83,000; 4 events had no entry-minute bar | $5,000 is over 5% of the minute in 8 of 65; $10,000 in 19 of 65, over 20% in 3 |
 | Price range inside the entry minute (official tape) | median 7.0% of the open; top quarter over 9.3% | the recorded entry (the bar's open) is one point in a range as large as the whole edge; the recorded 0.9% cost cannot be assumed to cover it |
-| Short-sale restriction at the event (derived from daily and minute bars) | **in force in 32 of 67** (carried from the day before 23, triggered that day 9; 2 unknown) | while in force a short may not be sold at the bid: the modelled marketable sale is not allowed as modelled |
+| Short-sale restriction at the event (derived from daily and minute bars) | **in force in 27 of 67** (carried from the day before 23, triggered earlier that day 4; 2 unknown) | while in force a short may not be sold at the bid: the modelled marketable sale is not allowed as modelled |
 
 **Where the paper profit sits:**
 
 | Point-in-time high fee | Alerts | Mean net | Sum (points) |
 |---|---|---|---|
-| Restriction in force | 32 | +11.47% | +367 |
-| Restriction not in force | 35 | +1.80% | +63 |
+| Restriction in force | 27 | +14.98% | +404 |
+| Restriction not in force | 40 | +0.64% | +26 |
 | Listing at +15 min still at least half | 57 | +7.83% | +446 |
 | Listing at +15 min under half | 12 | +1.40% | +17 |
 
-About four fifths of the cohort's paper profit comes from alerts where the short-sale restriction was in force.
-Where the modelled sale was allowed, the high-fee cohort made +1.80% a trade on 35 alerts, which is not
-distinguishable from nothing. (The borrow split conditions on later lists: it is a description, not a rule, and it
+Nearly nine tenths of the cohort's paper profit (404 of 463 points) comes from alerts where the short-sale
+restriction was in force. Where the modelled sale was allowed, the high-fee cohort made +0.64% a trade on 40
+alerts, which is not distinguishable from nothing.
+
+This split must be read against the one registered test of the same flag (`prereg_fade_price_test_2026-11-21`,
+training data, 1,335 no-news fades): flagged +1.37%, unflagged +1.76%, difference NOT SHOWN. The fade as a whole
+did not depend on the restriction there. So the split above is one retrospective observation on 67 events of a
+much-cut sample and may be noise. What does not depend on that: the 27 restricted events cannot be priced as the
+result assumes, so the part of this cohort's evidence that is executable as modelled is 40 alerts at +0.64%. (The borrow split conditions on later lists: it is a description, not a rule, and it
 says the profit is not concentrated in the names whose listing vanished.)
 
 ## 3. What this means
@@ -61,5 +67,7 @@ says the profit is not concentrated in the names whose listing vanished.)
    future event (now stamped on scanner spikes; not yet on alert rows); the borrow list's draw-down after each
    alert; entry-minute liquidity and range. What cannot: whether a locate is granted, and the fill price.
 3. Limits of the derivation: the restriction state is derived from the consolidated tape, not the listing
-   market's notice; "triggered that day" used the day's minute bars before the event including pre-market prints
-   (9 events), which can overcount; a split between two days would distort it.
+   market's notice ("triggered earlier that day" = a regular-hours minute completed before the event with a low
+   10% or more under the previous close, the definition of `sgt.fast.exec_model.ssr`); a split between two days
+   would distort it. A first pass that also counted pre-market prints gave 32 of 67 (+11.47% against +1.80%); the
+   regular-hours figures above replace it.

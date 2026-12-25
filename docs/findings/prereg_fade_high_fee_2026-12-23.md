@@ -87,5 +87,5 @@ verdict and the point-in-time figure is the one that says what could have been s
 
 To be stated beside the read (by hand, from the nightly execution ledger's own restriction flag; no code computes
 it yet): how many high-fee alerts fell under the short-sale restriction and their share of the total. On the
-discovery sample that share was about four fifths, and a short under the restriction cannot be sold at the bid as
+discovery sample that share was nearly nine tenths (27 of 67 alerts), and a short under the restriction cannot be sold at the bid as
 the result assumes.
