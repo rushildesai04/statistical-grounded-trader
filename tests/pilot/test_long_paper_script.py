@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +35,8 @@ def paths(tmp_path, monkeypatch):
     monkeypatch.setattr(script, "_marks", lambda syms: {s: 200.0 for s in syms})
     monkeypatch.delenv("SGT_SECRET_ALPACA_PILOT_KEY_ID", raising=False)
     monkeypatch.delenv("SGT_SECRET_ALPACA_PILOT_SECRET_KEY", raising=False)
+    # the developer's keychain must never decide a test (a stored Webull key would reach the network)
+    monkeypatch.setattr(script, "get_secret", lambda n, required=True: os.environ.get("SGT_SECRET_" + n.upper()))
     return d, ops
 
 
@@ -176,25 +179,117 @@ def test_the_default_venue_is_ibkr_and_with_no_connection_nothing_is_sent(paths,
     assert script.main(["venue"]) == 0 and "ibkr_paper" in capsys.readouterr().out
 
 
-def test_the_venue_command_switches_and_refuses_while_shares_are_held(paths, monkeypatch, capsys):
+class _Venue:
+    """A broker stand-in for the switch check: its positions and working orders are what the test says."""
+    account_id = "acct"
+
+    def __init__(self, pos=None, working=None, fail=False):
+        self.pos, self.working, self.fail, self.closed = pos or {}, working or [], fail, False
+
+    async def signed_positions(self):
+        if self.fail:
+            raise OSError("connection lost")
+        return dict(self.pos)
+
+    async def working_orders(self):
+        return list(self.working)
+
+    async def close(self):
+        self.closed = True
+
+
+def _sent_ledger(d, name, status="canceled", shares=0):
     from sgt.pilot import long_paper as lp
     from sgt.pilot import venues
-    d, ops = paths
-    assert script.main(["venue", "webull_paper"]) == 0 and venues.chosen(d) == "webull_paper"
-    db = OpsStore(venues.ledger_path(d, "webull_paper"))
+    db = OpsStore(venues.ledger_path(d, name))
     lp.init(db)
     with db.tx() as c:
         c.execute("INSERT INTO lp_orders(client_order_id, session, slot, symbol, side, qty, mark, limit_price, weight, "
                   "mode, status, intended_at, updated_at) VALUES ('lp:20261221:close:AAPL','2026-12-21','close','AAPL',"
-                  "'BUY',5,200,201,0.05,'venue','working','2026-12-21T20:55:00+00:00','2026-12-21T20:55:00+00:00')")
+                  "'BUY',5,200,201,0.05,'venue',?,'2026-12-21T20:55:00+00:00','2026-12-21T20:55:00+00:00')", (status,))
+        if shares:
+            c.execute("INSERT INTO lp_positions(symbol, qty, cost, updated_at) VALUES ('AAPL',?,200,'x')", (shares,))
+    return db
+
+
+def _with_venue(monkeypatch, venue, why="not reachable"):
+    async def fake(db, name=None):
+        return (venue, venue, None) if venue is not None else (None, None, why)
+    monkeypatch.setattr(script, "_venue", fake)
+
+
+def test_a_switch_is_refused_while_the_ledger_holds_an_order_and_allowed_once_the_broker_confirms(paths, monkeypatch, capsys):
+    from sgt.pilot import venues
+    d, ops = paths
+    assert script.main(["venue", "webull_paper"]) == 0 and venues.chosen(d) == "webull_paper"   # never sent: free
+    db = _sent_ledger(d, "webull_paper", status="working")
+    _with_venue(monkeypatch, _Venue())
     assert script.main(["venue", "ibkr_paper"]) == 1 and venues.chosen(d) == "webull_paper"
     assert "NOT changed" in capsys.readouterr().out
     with db.tx() as c:
         c.execute("UPDATE lp_orders SET status='canceled'")
     assert script.main(["venue", "ibkr_paper"]) == 0 and venues.chosen(d) == "ibkr_paper"
     (d / "venue").write_text("somewhere_else\n")
-    try:
+    with pytest.raises(ValueError):
         venues.chosen(d)
-        raise AssertionError("an unknown venue name was accepted")
-    except ValueError:
+
+
+@pytest.mark.parametrize("venue, said", [
+    (_Venue(pos={"AAPL": 5}), "disagree"),                       # stale ledger: closed as canceled, the broker filled it
+    (_Venue(working=["lp:20261221:close:AAPL"]), "working order"),   # closed here, still open at the broker
+    (_Venue(fail=True), "cannot ask"),                           # the broker did not answer
+    (None, "cannot ask"),                                        # the venue could not be opened at all
+])
+def test_a_stale_ledger_cannot_carry_a_switch_the_broker_is_asked(paths, monkeypatch, capsys, venue, said):
+    """Owner brief #76: the ledger says nothing is held, the broker says otherwise (or cannot say). No switch."""
+    from sgt.pilot import venues
+    d, ops = paths
+    (d).mkdir(parents=True, exist_ok=True)
+    (d / "venue").write_text("webull_paper\n")
+    _sent_ledger(d, "webull_paper")
+    _with_venue(monkeypatch, venue)
+    assert script.main(["venue", "ibkr_paper"]) == 1 and venues.chosen(d) == "webull_paper"
+    assert said in capsys.readouterr().out
+    with pytest.raises(venues.SwitchRefused):                    # and the guard itself, without the command around it
+        venues.choose(d, "ibkr_paper")
+
+
+def test_a_switch_and_a_pass_never_run_at_the_same_time(paths, monkeypatch, capsys):
+    """Owner brief #76: replacing the file atomically is not enough; a pass that already read the old venue must
+    finish before the venue can change, and a second pass skips instead of running beside the first."""
+    from sgt.pilot import venues
+    d, ops = paths
+    monkeypatch.setattr(script, "LOCK_WAIT", 0.0)
+    monkeypatch.setattr(venues.time, "sleep", lambda s: None)
+    with venues.locked(d):                                       # a pass is running
+        monkeypatch.setattr(venues.time, "monotonic", iter(range(0, 1000, 10)).__next__)
+        assert script.main(["venue", "webull_paper"]) == 1 and venues.chosen(d) == "ibkr_paper"
+        assert script.cmd_run() == 0 and script.cmd_state() == 0 and not (d / "state.json").exists()
+    out = capsys.readouterr().out
+    assert "NOT changed" in out and out.count("skipped") == 2
+    monkeypatch.undo()
+    with venues.locked(d):                                       # the lock is free again once the holder is done
         pass
+
+
+def test_the_new_default_never_walks_away_from_an_alpaca_ledger_that_was_sent_orders(paths):
+    from sgt.pilot import venues
+    d, ops = paths
+    assert venues.chosen(d) == "ibkr_paper"
+    _sent_ledger(d, "alpaca_paper", status="filled", shares=5)
+    assert venues.chosen(d) == "alpaca_paper" and venues.holding(venues.ledger_path(d, "alpaca_paper"))
+
+
+def test_a_venue_that_was_sent_orders_and_lost_its_connection_is_not_plan_mode(paths, monkeypatch):
+    """Owner brief #76: plan mode on purpose and a lost venue are different. With the keys gone, the venue's own
+    ledger stays on the page with the error and what it holds; nothing is planned or sent behind it."""
+    d, ops = paths
+    _book(ops)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "venue").write_text("webull_paper\n")
+    _sent_ledger(d, "webull_paper", status="filled", shares=5)
+    assert script.cmd_run() == 0
+    st = json.loads((d / "state.json").read_text())
+    assert st["mode"] == "venue (not connected)" and st["venue"] == "webull_paper" and not (d / "plan.db").exists()
+    assert any("not stored" in e and "AAPL: 5 shares" in e for e in st["errors"])
+    assert [p["symbol"] for p in st["positions"]] == ["AAPL"] and st["last_pass"] is None

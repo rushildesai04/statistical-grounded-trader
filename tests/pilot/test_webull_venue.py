@@ -25,7 +25,7 @@ def client(handler, **kw) -> WebullClient:
     return WebullClient(http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), write_min_interval_s=0.0, **kw)
 
 
-def server(detail=None, positions=None, seen=None, accounts=ACCOUNTS):
+def server(detail=None, positions=None, seen=None, accounts=ACCOUNTS, placed="echo", open_orders=None):
     def handle(rq: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append((rq.url.path, json.loads(rq.content) if rq.content else dict(rq.url.params)))
@@ -33,7 +33,12 @@ def server(detail=None, positions=None, seen=None, accounts=ACCOUNTS):
         if path.endswith("/accounts/list"):
             return httpx.Response(200, json=accounts)
         if path.endswith("/orders/place"):
-            return httpx.Response(200, json={"anything": 1})
+            if placed == "echo":
+                return httpx.Response(200, json={"data": [{"client_order_id": json.loads(rq.content)["new_orders"][0]
+                                                           ["client_order_id"], "order_id": "W1"}]})
+            return placed if isinstance(placed, httpx.Response) else httpx.Response(200, json=placed)
+        if path.endswith("/open-orders/list"):
+            return httpx.Response(200, json=open_orders)
         if path.endswith("/orders/get"):
             return detail if isinstance(detail, httpx.Response) else httpx.Response(200, json=detail)
         if path.endswith("/positions/list"):
@@ -72,7 +77,7 @@ def test_an_order_is_sent_once_under_a_fixed_id_inside_webulls_limit():
     seen: list = []
     v = WebullPaperVenue(client(server(seen=seen)), "C1")
     ack = run(v.submit(intent()))
-    path, body = seen[-1]
+    path, body = next(x for x in seen if x[0].endswith("/orders/place"))
     order = body["new_orders"][0]
     assert path.endswith("/orders/place") and body["account_id"] == "C1"
     assert order["client_order_id"] == webull_id(CID) == ack.broker_order_id and len(webull_id(CID)) == 32
@@ -125,3 +130,44 @@ def test_positions_are_signed_shares_and_an_unreadable_list_raises():
     for bad in ({"nothing": 1}, [{"symbol": "AAPL"}], [{"symbol": "AAPL", "quantity": "1.5"}], ["x"], "text"):
         with pytest.raises(BrokerError):
             run(v(bad).signed_positions())
+
+
+def test_http_200_that_does_not_name_the_order_is_an_unknown_outcome_never_an_acceptance():
+    """Owner brief #76: an application-level refusal or an ambiguous answer inside HTTP 200 must not become a
+    working order. It is neither accepted nor rejected: the rehearsal marks it unknown and looks it up."""
+    for answer in ({"anything": 1}, {"code": "FAILED", "msg": "no"}, [], {"client_order_id": "someone-else"}, "text"):
+        v = WebullPaperVenue(client(server(placed=answer)), "C1")
+        with pytest.raises(BrokerError) as e:
+            run(v.submit(intent()))
+        assert not isinstance(e.value, BrokerRejectedError), answer
+    with pytest.raises(BrokerRejectedError):                        # a refusal the broker states as one stays one
+        run(WebullPaperVenue(client(server(placed=httpx.Response(417, json={"error_code": "X", "message": "closed"}))),
+                             "C1").submit(intent()))
+
+
+def test_a_fractional_or_malformed_filled_quantity_is_never_rounded_into_a_fill():
+    wid = webull_id(CID)
+    for qty in ("4.7", "0.5", "1e400", "-3", "five", None, True):
+        d = {"client_order_id": wid, "status": "PARTIAL_FILLED", "filled_quantity": qty, "filled_price": "200.5"}
+        ack, cum, avg = run(WebullPaperVenue(client(server(detail=d)), "C1").order_snapshot(wid, CID))
+        assert cum == 0 and ack.status is OrderStatus.WORKING, qty
+    d = {"client_order_id": wid, "status": "PARTIAL_FILLED", "filled_quantity": "3.0", "filled_price": "200.5"}
+    assert run(WebullPaperVenue(client(server(detail=d)), "C1").order_snapshot(wid, CID))[1] == 3
+
+
+def test_a_refused_detail_read_keeps_that_order_open_and_does_not_raise():
+    wid = webull_id(CID)
+    refused = httpx.Response(417, json={"error_code": "X", "message": "no"})
+    ack, cum, avg = run(WebullPaperVenue(client(server(detail=refused)), "C1").order_snapshot(wid, CID))
+    assert ack.status is OrderStatus.WORKING and (cum, avg) == (0, None) and "kept open" in ack.message
+
+
+def test_working_orders_lists_ours_and_an_unreadable_answer_raises():
+    wid = webull_id(CID)
+    v = lambda o: WebullPaperVenue(client(server(open_orders=o)), "C1")          # noqa: E731
+    assert run(v({"data": []}).working_orders()) == []
+    assert run(v({"data": [{"client_order_id": wid}, {"client_order_id": "manual-1"},
+                           {"orders": [{"client_order_id": wid}]}]}).working_orders()) == [wid]
+    for bad in ({"nothing": 1}, "text", {"data": ["x"]}, {"data": [{"symbol": "AAPL"}]}):
+        with pytest.raises(BrokerError):
+            run(v(bad).working_orders())

@@ -27,6 +27,7 @@ import hashlib
 import json
 import logging
 import os
+import socket
 import subprocess
 import time
 from datetime import datetime
@@ -59,6 +60,7 @@ STATE = DIR / "state.json"
 KEYS = ("alpaca_pilot_key_id", "alpaca_pilot_secret_key")
 SHARED = ("alpaca_key_id", "alpaca_secret_key")
 VERIFIED = "lp_account_fp"           # flag in the ledger: fingerprint of the verified rehearsal account
+LOCK_WAIT = 90.0                     # seconds a pass waits for another long_paper command to finish, then skips
 FILL_WAIT = 20.0                     # seconds a pass waits for the venue's fills before it writes the state
 ACCOUNT_PLAN = "none yet: plan mode, nothing is sent (the rehearsal's own paper account key pair is not stored)"
 ACCOUNT_VENUE = "a paper account of the rehearsal's own (verified different from the 60/40 record's account)"
@@ -146,9 +148,11 @@ async def _webull_venue(db: OpsStore) -> tuple[WebullPaperVenue | None, WebullPa
     return venue, venue, None
 
 
-async def _venue(db: OpsStore) -> tuple[object | None, object | None, str | None]:
-    """The venue in force as (the object to close, the venue, None), or (None, None, why)."""
-    name = venues.chosen(DIR)
+async def _venue(db: OpsStore, name: str | None = None) -> tuple[object | None, object | None, str | None]:
+    """The venue in force (or ``name``) as (the object to close, the venue, None), or (None, None, why)."""
+    name = name or venues.chosen(DIR)
+    if not _stored(name):
+        return None, None, f"{venues.LABELS[name]}: connection details are not stored"
     if name == venues.WEBULL:
         return await _webull_venue(db)
     if name == venues.ALPACA:
@@ -201,19 +205,26 @@ async def _go(send: bool) -> dict:
     broker = venue = None
     why = None
     name = venues.chosen(DIR)
-    if _stored(name):
-        db = OpsStore(venues.ledger_path(DIR, name))
+    ledger = venues.ledger_path(DIR, name)
+    # Plan mode is only for a venue that was never sent an order. A venue that WAS, and cannot be reached now (its
+    # connection details gone, or the broker not answering), keeps its own ledger on the page with the error: what
+    # it holds or owes must never disappear behind a fresh plan ledger (2026-12-25, brief #76).
+    expected = _stored(name) or venues.ever_sent(ledger)
+    if expected:
+        db = OpsStore(ledger)
         lp.init(db)
-        broker, venue, why = await _venue(db)
+        broker, venue, why = await _venue(db, name)
         if venue is None:
-            errors.append(why or "paper venue not available")
+            held = venues.holding(ledger)
+            errors.append((why or "paper venue not available")
+                          + (": nothing is sent; this venue's ledger still holds " + "; ".join(held[:6]) if held else ""))
     else:
         db = OpsStore(PLAN_DB)
-    mode = "venue" if venue is not None else ("plan" if not _stored(name) else "venue (not connected)")
+    mode = "venue" if venue is not None else ("plan" if not expected else "venue (not connected)")
     try:
         runner = lp.LongPaper(db, venue)
         result = None
-        if send and slot is not None and (venue is not None or not _stored(name)):
+        if send and slot is not None and (venue is not None or not expected):
             result = await runner.run_pass(ops, _marks, slot, session)
             deadline = time.monotonic() + FILL_WAIT
             while venue is not None and result["sent"] and time.monotonic() < deadline:
@@ -248,9 +259,13 @@ def cmd_run() -> int:
     _refuse_root()
     if OFF.exists():
         return 0
-    DIR.mkdir(parents=True, exist_ok=True)
-    st = asyncio.run(_go(send=True))
-    _write(STATE, st)
+    try:
+        with venues.locked(DIR, wait_s=LOCK_WAIT):
+            st = asyncio.run(_go(send=True))
+            _write(STATE, st)
+    except venues.Busy as exc:                     # the pass that holds the lock is doing this slot's work
+        print("long_paper run: skipped;", exc)
+        return 0
     print("long_paper run:", (st.get("last_pass") or {}).get("outcome", "outside the order slots: state refreshed"))
     return 0
 
@@ -259,9 +274,13 @@ def cmd_state() -> int:
     _refuse_root()
     if OFF.exists():
         return 0
-    DIR.mkdir(parents=True, exist_ok=True)
-    st = asyncio.run(_go(send=False))
-    _write(STATE, st)
+    try:
+        with venues.locked(DIR, wait_s=LOCK_WAIT):
+            st = asyncio.run(_go(send=False))
+            _write(STATE, st)
+    except venues.Busy as exc:
+        print("long_paper state: skipped;", exc)
+        return 0
     print(f"long_paper state: mode {st['mode']}, {len(st['positions'])} positions, errors {len(st['errors'])}")
     return 0
 
@@ -331,7 +350,12 @@ def cmd_resume() -> int:
         finally:
             await broker.close()
 
-    problems = asyncio.run(go())
+    try:
+        with venues.locked(DIR, wait_s=LOCK_WAIT):
+            problems = asyncio.run(go())
+    except venues.Busy as exc:
+        print("long_paper resume: NOT cleared;", exc)
+        return 1
     if problems is None or problems:
         print("long_paper resume: NOT cleared;", "; ".join(problems or ["venue not available"]))
         return 1
@@ -341,18 +365,49 @@ def cmd_resume() -> int:
     return 0
 
 
+async def _broker_clear(name: str) -> tuple[bool, str]:
+    """Ask the BROKER whether anything is left at ``name``: this ledger must equal its positions (two looks with a
+    sync between) and it must show no working order of ours. Could not ask = not clear."""
+    db = OpsStore(venues.ledger_path(DIR, name))
+    lp.init(db)
+    closer, venue, why = await _venue(db, name)
+    if venue is None:
+        return False, f"cannot ask {name}: {why}"
+    try:
+        problems = await lp.LongPaper(db, venue).reconcile()
+        if problems:
+            return False, "this ledger and the broker disagree: " + "; ".join(problems[:6])
+        working = await venue.working_orders()
+        if working:
+            return False, f"the broker still shows {len(working)} working order(s) of ours"
+        return True, "the broker confirms nothing is left"
+    except Exception as exc:  # noqa: BLE001 - could not ask is the answer; the switch is refused
+        return False, f"cannot ask {name}: {type(exc).__name__}"
+    finally:
+        await closer.close()
+
+
 def cmd_venue(name: str | None = None) -> int:
-    """Show the venue in force, or set it. A change is refused while the venue being left holds shares or an order."""
+    """Show the venue in force, or set it. The setting is this machine's (the runner and the Mac each have their
+    own directory and ledgers). A change is refused while the venue being left holds shares or an order, by the
+    ledger AND, when that venue was ever sent to, by the broker's own answer; and while a pass is running."""
     _refuse_root()
     if name is None:
         now = venues.chosen(DIR)
-        print(f"long_paper venue: {now} ({venues.LABELS[now]}); "
-              + ("connection details stored" if _stored(now) else "not connected: plan mode, nothing is sent")
+        print(f"long_paper venue on {socket.gethostname()[:40]}: {now} ({venues.LABELS[now]}); "
+              + ("connection details stored" if _stored(now) else "not connected: nothing is sent")
               + f"; known: {', '.join(venues.NAMES)}")
         return 0
     try:
-        before = venues.choose(DIR, name)
-    except venues.SwitchRefused as exc:
+        with venues.locked(DIR, wait_s=5.0):
+            before, clear = venues.chosen(DIR), None
+            if before != name and venues.ever_sent(venues.ledger_path(DIR, before)):
+                clear, why = asyncio.run(_broker_clear(before))
+                if not clear:
+                    print("long_paper venue: NOT changed;", why)
+                    return 1
+            venues.choose(DIR, name, broker_clear=clear)
+    except (venues.SwitchRefused, venues.Busy) as exc:
         print("long_paper venue: NOT changed;", exc)
         return 1
     if before != name:

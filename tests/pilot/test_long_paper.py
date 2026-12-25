@@ -319,3 +319,48 @@ async def test_initialization_is_labelled_and_both_returns_start_at_the_first_cl
     assert two["sessions_since_start"] == 1 and D1.isoformat() in two["start"]
     assert two["book_return"] == pytest.approx(0.01)        # from the D1 close, not from the session before it
     assert 0 < two["paper_return"] < 0.01                   # about 9.5% invested, up 1%
+
+
+async def test_a_fill_that_lands_after_the_order_was_recorded_closed_stops_entries(stores):
+    """Cancel / fill race (owner brief #76): the ledger closed the order with 11 shares, the broker then filled the
+    rest. The ledger is stale; reconciliation against the broker's positions is what catches it."""
+    ops, db = stores
+    book_orders(ops, D1, {"AAPL": 0.0476})
+    v = Venue()
+    v.fill_frac, v.final = 0.5, "expired"
+    p = lp.LongPaper(db, v, clock=lambda: NOW)
+    await p.run_pass(ops, lambda s: MARKS, "close", D1)
+    await p.sync()
+    assert rows(db)["lp:20261221:close:AAPL"]["status"] == "expired"
+    v.pos["AAPL"] = 23                                             # the remainder filled after all
+    assert await p.reconcile() == ["AAPL: this ledger 11, broker 23"] and db.flag(lp.KILL) == "1"
+
+
+async def test_a_cumulative_quantity_above_the_order_is_capped_and_then_caught_by_reconciliation(stores):
+    ops, db = stores
+    book_orders(ops, D1, {"AAPL": 0.0476})
+    v = Venue()
+    p = lp.LongPaper(db, v, clock=lambda: NOW)
+    await p.run_pass(ops, lambda s: MARKS, "close", D1)
+    o = next(iter(v.orders.values()))
+    o["cum"], v.pos["AAPL"] = o["qty"] + 4, o["qty"] + 4            # the broker reports more than was ordered
+    o["qty"] = o["cum"]
+    await p.sync()
+    assert lp.positions(db)["AAPL"][0] == 23                        # never more than this ledger ordered
+    assert await p.reconcile() == ["AAPL: this ledger 23, broker 27"] and db.flag(lp.KILL) == "1"
+
+
+async def test_a_venue_may_answer_the_lookup_asynchronously(stores):
+    ops, db = stores
+    book_orders(ops, D1, {"AAPL": 0.0476})
+
+    class AsyncLookup(Venue):
+        async def lookup(self, cid):                                # the Webull venue's lookup is a coroutine
+            return Venue.lookup(self, cid)
+    v = AsyncLookup()
+    v.unavailable = True
+    p = lp.LongPaper(db, v, clock=lambda: NOW)
+    await p.run_pass(ops, lambda s: MARKS, "close", D1)
+    assert rows(db)["lp:20261221:close:AAPL"]["status"] == "unknown"
+    await p.sync()
+    assert rows(db)["lp:20261221:close:AAPL"]["status"] == "filled" and len(v.orders) == 1

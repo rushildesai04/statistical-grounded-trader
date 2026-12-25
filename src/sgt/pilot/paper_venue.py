@@ -80,6 +80,17 @@ class AlpacaPaperVenue:
                 out[ack.broker_order_id] = (ack, cum, avg)
         return out
 
+    async def working_orders(self) -> list[str]:
+        """The long rehearsal's orders (ids starting ``lp:``) that the broker still shows as open."""
+        resp = await self._alpaca._request("GET", "/v2/orders", retry=True,
+                                           params={"status": "open", "limit": _COUNT_LIMIT, "nested": "false"})
+        self._alpaca._raise_for_status(resp, "working_orders")
+        body = resp.json()
+        if not isinstance(body, list):
+            raise ValueError("open orders: the answer is not a list")
+        return sorted(str(o.get("client_order_id")) for o in body
+                      if isinstance(o, dict) and str(o.get("client_order_id", "")).startswith("lp:"))
+
     async def signed_positions(self) -> dict[str, int]:
         """Every account position as a signed share count (long > 0, short < 0)."""
         resp = await self._alpaca._request("GET", "/v2/positions", retry=True)
