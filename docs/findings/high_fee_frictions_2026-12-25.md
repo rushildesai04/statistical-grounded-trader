@@ -14,7 +14,7 @@ the listed fee (F / 360) charged on every trade.
 
 ## Result
 
-| Position size | Fully fillable from the listed shares (of 54) | Size-weighted mean net | Share of the unconstrained +7.78% |
+| Position size | Alerts where the LISTED share count is at least the size (of 54) | Mean net weighted by listed coverage | Share of the unconstrained +7.78% |
 |---|---|---|---|
 | $1,000 | 54 | +7.78% | 100% |
 | $2,500 | 50 | +7.78% | 100% |
@@ -29,8 +29,17 @@ median shares listed 35,000 (lowest quarter under 9,250; minimum 300). Delay fro
 the record used: median 53 seconds, 90th percentile 64 seconds, on the 18 alerts where the record holds an entry
 time (the other 36 were not traded and carry none).
 
+## Correction (2026-12-25, later the same day; owner's review)
+The first version of this note called these alerts "fully fillable" and the weighted figure "capturable". That was
+wrong wording. A listed share count is an indicative inventory published to every client: it is not a secured
+borrow, not market liquidity, and not an obtainable price. The table only says that the listed count would not be
+the first thing to bind. What was then measured on the official tape and the stored lists (borrow draw-down after
+the alert, entry-minute liquidity and price range, the short-sale restriction) is in
+`high_fee_point_in_time_2026-12-25.md`, and it changes the reading: most of the paper profit sits in events where
+the modelled sale was not allowed as modelled.
+
 ## Reading
-1. The listed share count is not what limits this. At $10,000 a trade, nine tenths of the paper figure remains.
+1. The listed share count is not the first limit. At $10,000 a trade the listed count covers the size in 46 of 54.
 2. A day of borrow fee costs under one point. It does not decide the result either.
 3. So if the edge is not real at the account, the cause will be something this record cannot show:
    - a listed share is not a locate (IBKR can hold the order: their code 404);
