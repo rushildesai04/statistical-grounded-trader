@@ -74,7 +74,7 @@ def detect(bars: pd.DataFrame, now: datetime) -> dict | None:
 
 
 EVIDENCE = ("ib_avail", "ib_fee", "ib_snap", "ib_received", "ib_read_at", "runup", "vol_x", "bars_seen",
-            "bars_expected", "bid", "ask", "quote_at", "evidence_note")
+            "bars_expected", "bid", "ask", "quote_at", "evidence_note", "ssr", "ssr_note")
 
 
 def stamp(db: OpsStore, symbol: str, session: str, evidence: dict) -> None:

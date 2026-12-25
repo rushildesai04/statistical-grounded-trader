@@ -234,6 +234,11 @@ def test_a_spike_is_stamped_with_what_was_known_at_detection_and_evidence_never_
         if req.url.path.endswith("/quotes/latest"):
             return httpx.Response(200, json={"quote": {"bp": 5.28, "ap": 5.33, "bs": 2, "as": 3,
                                                        "t": "2026-11-09T15:00:01Z"}})
+        if req.url.path.endswith("/ABCD/bars"):                          # official daily bars, unadjusted, 16 min old
+            assert dict(req.url.params)["feed"] == "sip" and dict(req.url.params)["adjustment"] == "raw"
+            return httpx.Response(200, json={"bars": [{"t": "2026-11-05T05:00:00Z", "l": 4.4, "c": 4.5},
+                                                      {"t": "2026-11-06T05:00:00Z", "l": 4.3, "c": 5.0},
+                                                      {"t": "2026-11-09T05:00:00Z", "l": 4.9, "c": 5.2}]})
         return httpx.Response(500)
     client = httpx.Client(base_url="https://x", transport=httpx.MockTransport(handler))
     st = fl.ScanState()
@@ -246,6 +251,7 @@ def test_a_spike_is_stamped_with_what_was_known_at_detection_and_evidence_never_
     assert (r["ib_avail"], r["ib_fee"], r["bars_seen"], r["bars_expected"]) == (8000, 390.0, 30, 30)
     assert (r["bid"], r["ask"]) == (5.28, 5.33) and r["quote_at"].startswith("2026-11-09T15:00:01")
     assert r["evidence_note"] is None and r["status"] == "pending"      # nothing about the trade itself changed
+    assert r["ssr"] == "off" and "15 minutes old" in r["ssr_note"]       # neither day fell 10% under the close before
     # a later stamp never rewrites what was known at detection
     scanner.stamp(db, "ABCD", "2026-11-09", {"ib_avail": 0, "ib_fee": 1.0, "bid": 9.0})
     with db.tx() as c:
@@ -257,3 +263,43 @@ def test_a_spike_is_stamped_with_what_was_known_at_detection_and_evidence_never_
     dead = httpx.Client(base_url="https://x", transport=httpx.MockTransport(lambda rq: httpx.Response(500)))
     e = fl.scan_evidence(dead, st, "WXYZ", ev, now)
     assert "borrow: OSError" in e["evidence_note"] and "quote:" in e["evidence_note"] and e.get("bid") is None
+    assert "restriction: OSError" in e["evidence_note"] and e.get("ssr") is None    # unreadable is never a state
+
+
+def test_restriction_state_is_derived_from_daily_lows_and_unknown_is_said():
+    """SEC Rule 201 as derived here: a low 10% or more under the previous close restricts short sales for the rest
+    of that day and all of the next. Anything that cannot be read is "unknown", never "off"."""
+    from sgt.fast import ssr_state as ss
+    d = lambda day, low, close: {"d": day, "l": low, "c": close}  # noqa: E731
+    base = [d("2026-12-21", 9.8, 10.0), d("2026-12-22", 9.5, 9.9)]
+    assert ss.state(base + [d("2026-12-23", 9.6, 9.7)], "2026-12-23")["ssr"] == "off"
+    assert ss.state(base + [d("2026-12-23", 8.91, 9.0)], "2026-12-23")["ssr"] == "today"         # 8.91 <= 9.9 * 0.9
+    assert ss.state(base + [d("2026-12-23", 8.92, 9.0)], "2026-12-23")["ssr"] == "off"           # one cent short of it
+    fell = [d("2026-12-21", 9.8, 10.0), d("2026-12-22", 9.0, 9.4), d("2026-12-23", 9.3, 9.5)]
+    assert ss.state(fell, "2026-12-23")["ssr"] == "carried"                                      # triggered the day before
+    assert ss.state(fell[:2], "2026-12-23")["ssr"] == "carried"                                  # today's bar not needed
+    assert ss.state(base, "2026-12-23") == {"ssr": "unknown",
+                                            "ssr_note": "not carried over; today's official low is not served yet"}
+    assert ss.state(base[1:] + [d("2026-12-23", 9.6, 9.7)], "2026-12-23")["ssr"] == "unknown"    # one earlier bar only
+    assert ss.state([], "2026-12-23")["ssr"] == "unknown" and ss.state("x", "2026-12-23")["ssr"] == "unknown"
+    hostile = [d("2026-12-21", "9.8", 10.0), d("2026-12-22", True, float("nan")), {"d": 5}, None, d("2026-12-23", 1, 1)]
+    assert ss.state(hostile, "2026-12-23")["ssr"] == "unknown"                                   # strings, bools, NaN
+    assert ss.state(fell + [d("2026-12-24", 9.4, 9.5)], "2026-12-24")["ssr"] == "off"            # the carry lasts one day
+
+
+def test_the_daily_bar_read_refuses_anything_but_a_readable_answer():
+    now = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    seen = {}
+
+    def handler(req):
+        seen.update(dict(req.url.params))
+        return httpx.Response(200, json={"bars": [{"t": "2026-12-22T05:00:00Z", "l": 9.5, "c": 9.9}, "junk", {"t": 7}]})
+    ok = httpx.Client(base_url="https://x", transport=httpx.MockTransport(handler))
+    assert fl.daily_lows(ok, "ABCD", now) == [{"d": "2026-12-22", "l": 9.5, "c": 9.9}]
+    assert seen["end"].startswith("2026-12-23T14:44") and seen["timeframe"] == "1Day"            # 16 minutes back
+    for bad in (httpx.Response(403), httpx.Response(200, json={"bars": None}), httpx.Response(200, json=[1])):
+        c = httpx.Client(base_url="https://x", transport=httpx.MockTransport(lambda rq, bad=bad: bad))
+        with pytest.raises((OSError, ValueError)):
+            fl.daily_lows(c, "ABCD", now)
+    with pytest.raises(ValueError):
+        fl.daily_lows(ok, "../x", now)

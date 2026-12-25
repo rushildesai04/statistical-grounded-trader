@@ -39,7 +39,7 @@ from sgt.core.secrets import get_secret
 from sgt.crowd.telegram_parser import ParsedAlert, ParsedNews, parse_message
 from sgt.crowd.telegram_collector import SourceMessage, TelegramCollector
 from sgt.fast import borrow as borrow_mod
-from sgt.fast import fade, filings, live_feed, news, reddit, scanner, signals, social, xsocial
+from sgt.fast import fade, filings, live_feed, news, reddit, scanner, signals, social, ssr_state, xsocial
 from sgt.intraday.sources import AlpacaHistoricalBars
 from sgt.intraday.store import ParquetBarStore
 from sgt.ops import vendor_budget
@@ -518,7 +518,35 @@ def scan_evidence(client: httpx.Client, state: ScanState, sym: str, ev: dict, no
             out["quote_at"] = q.get("at")
     except Exception as exc:  # noqa: BLE001 - evidence only
         notes.append(f"quote: {type(exc).__name__}")
+    try:                                         # 2026-12-25: would a short at the bid have been executable at all?
+        out.update(ssr_state.state(daily_lows(client, sym, now), now.astimezone(ET).date().isoformat()))
+    except Exception as exc:  # noqa: BLE001 - evidence only
+        notes.append(f"restriction: {type(exc).__name__}")
     out["evidence_note"] = "; ".join(notes)[:200] or None
+    return out
+
+
+def daily_lows(client: httpx.Client, symbol: str, now: datetime) -> list[dict]:
+    """The official tape's last daily bars of one symbol, unadjusted, as [{"d", "l", "c"}] (at most 10). One bounded
+    request for data at least 16 minutes old (what the free plan serves). Raises on anything but a readable answer:
+    the caller records the failure, it never becomes a state."""
+    if not _SYMBOL.match(symbol):
+        raise ValueError("not a symbol")
+    end = now - timedelta(minutes=16)
+    r = client.get(f"/v2/stocks/{symbol}/bars", params={
+        "timeframe": "1Day", "feed": "sip", "adjustment": "raw", "limit": 10,
+        "start": (end - timedelta(days=12)).date().isoformat(), "end": end.isoformat()}, timeout=SCAN_TIMEOUT)
+    if r.status_code != 200:
+        raise OSError(f"HTTP {r.status_code}")
+    body = r.json()
+    rows = body.get("bars") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("the answer carries no bars")
+    out = []
+    for b in rows[:10]:
+        if isinstance(b, dict) and isinstance(b.get("t"), str):
+            day = pd.Timestamp(b["t"]).tz_convert(ET).date().isoformat() if pd.Timestamp(b["t"]).tzinfo else b["t"][:10]
+            out.append({"d": day, "l": b.get("l"), "c": b.get("c")})
     return out
 
 

@@ -205,7 +205,8 @@ COLUMNS = {
                     "ib_avail": "INTEGER", "ib_fee": "REAL", "ib_snap": "TEXT", "ib_received": "TEXT",
                     "ib_read_at": "TEXT", "runup": "REAL", "vol_x": "REAL", "bars_seen": "INTEGER",
                     "bars_expected": "INTEGER", "bid": "REAL", "ask": "REAL", "quote_at": "TEXT",
-                    "evidence_note": "TEXT"},
+                    "evidence_note": "TEXT",
+                    "ssr": "TEXT", "ssr_note": "TEXT"},      # 2026-12-25: derived restriction state at detection
     "long_trades": {                         # 2026-11-11: official result = the live order replayed on SIP bars
         "entry": "REAL", "fill_ts": "TEXT", "exit": "REAL", "exit_ts": "TEXT", "exit_reason": "TEXT", "gross": "REAL",
         "cost_rt": "REAL", "settled_at": "TEXT",
