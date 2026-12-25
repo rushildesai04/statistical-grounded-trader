@@ -5,9 +5,10 @@ The choice is one small file beside the rehearsal's ledgers. Each venue keeps it
 one venue is never mixed with another's and a switch can be refused while the venue being left still holds shares or
 an open order. Nothing here talks to a broker: this module only names venues and guards the switch.
 
-A venue being named here does not make it connected. ``ibkr_paper`` has no venue class yet (the account does not
-exist and IBKR's retail access needs a logged-in gateway: decision pending), so choosing it leaves the rehearsal in
-plan mode, where nothing is sent.
+A venue being named here does not make it connected. ``ibkr_paper`` has a venue class since 2026-12-25
+(``sgt.pilot.ibkr_venue``, tested offline only), but the account does not exist yet and IBKR needs a gateway signed in
+on a machine with a screen: until the paper account id is stored, choosing it leaves the rehearsal in plan mode, where
+nothing is sent.
 """
 from __future__ import annotations
 

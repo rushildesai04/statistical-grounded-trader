@@ -46,11 +46,14 @@ names relied on, confirmed against ib_async 2.1.0 source:
   ``MarketOrder(action, qty, ...)``, ``StopOrder(action, qty, stop, ...)`` accepting
   ``tif``/``outsideRth``/``orderRef``/``account`` kwargs.
 - ``OrderStatus.DoneStates`` terminal set includes ``Inactive`` / ``ApiCancelled`` /
-  ``Cancelled`` / ``Filled``; a rejection presents as ``Inactive`` / ``ApiCancelled``
-  with a non-zero ``errorCode`` in ``Trade.log``.
+  ``Cancelled`` / ``Filled``. A refusal reaches the library as an error callback AFTER ``placeOrder`` has
+  returned: 2.1.0's ``wrapper.error`` sets the status to ``Cancelled`` and appends a log entry with the
+  ``errorCode`` (read from the installed source 2026-12-25). So ``submit`` only catches a refusal that is
+  already on the trade; ``sgt.pilot.ibkr_venue`` waits a bounded moment for the acknowledgement.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Protocol
@@ -84,7 +87,11 @@ _PAPER_PORTS = {4002, 7497}  # IB Gateway paper, TWS paper
 _LIVE_PORTS = {4001, 7496}   # IB Gateway live, TWS live
 
 _TIF_MAP = {TimeInForce.DAY: "DAY", TimeInForce.IOC: "IOC", TimeInForce.GTC: "GTC"}
-_REJECT_STATES = {"Inactive", "ApiCancelled"}
+# 2026-12-25: ib_async 2.1.0 (wrapper.error) marks an order the server refused as "Cancelled" and writes the
+# error code to the trade log; "Inactive" / "ApiCancelled" alone were never produced by that path. Code 202 is
+# the broker confirming a cancel, not a refusal.
+_REJECT_STATES = {"Inactive", "ApiCancelled", "Cancelled"}
+_CANCEL_CONFIRMED = 202
 
 _STATUS_MAP = {
     "PendingSubmit": OrderStatus.PENDING,
@@ -97,6 +104,7 @@ _STATUS_MAP = {
     "Cancelled": OrderStatus.CANCELED,
     "ApiCancelled": OrderStatus.CANCELED,
     "Inactive": OrderStatus.REJECTED,
+    "ValidationError": OrderStatus.WORKING,      # a warning on a live order (library status); never terminal
 }
 
 
@@ -177,6 +185,31 @@ class IBKRBroker(BrokerAdapter):
             self._ib = _import_ib_async().IB()
         return self._ib
 
+    async def _bounded(self, awaitable: Any, what: str) -> Any:
+        """2026-12-25: ib_async waits for an answer without limit (``RequestTimeout`` 0). A gateway that stops
+        answering must surface as unavailable, never hold the caller (and the caller's lock) forever."""
+        try:
+            return await asyncio.wait_for(awaitable, self._timeout)
+        except (asyncio.TimeoutError, TimeoutError) as exc:
+            raise BrokerUnavailableError(f"IB gateway gave no answer to {what} within {self._timeout:g} s") from exc
+        except (ConnectionError, OSError) as exc:
+            raise BrokerUnavailableError(f"IB gateway connection failed during {what}: {type(exc).__name__}") from exc
+
+    async def open_trades_all(self) -> list[Any]:
+        """Open orders of EVERY client id on the account, this session's first. IBKR binds an order to the client
+        id that sent it and ``openTrades`` shows only this id's (TWS API: Open Orders), so a restart under another
+        id would not see its own earlier order. A client without the all-clients request answers with its own."""
+        ib = self._require_connected()
+        own = list(ib.openTrades())
+        ask = getattr(ib, "reqAllOpenOrdersAsync", None)
+        if ask is None:
+            return own
+        seen = {id(t) for t in own} | {_broker_id(t.order) for t in own if _broker_id(t.order)}
+        for t in await self._bounded(ask(), "all open orders"):
+            if id(t) not in seen and _broker_id(t.order) not in seen:
+                own.append(t)
+        return own
+
     def _require_connected(self) -> IBClient:
         ib = self._client()
         if not ib.isConnected():
@@ -202,7 +235,7 @@ class IBKRBroker(BrokerAdapter):
 
     async def account_state(self) -> AccountState:
         ib = self._require_connected()
-        values = await ib.accountSummaryAsync(self._ib_account)
+        values = await self._bounded(ib.accountSummaryAsync(self._ib_account), "account summary")
         tags: dict[str, float] = {}
         for v in values:
             if getattr(v, "account", self._ib_account) not in (self._ib_account, "", "All"):
@@ -213,7 +246,7 @@ class IBKRBroker(BrokerAdapter):
                 tags[v.tag] = float(v.value)
             except (TypeError, ValueError):
                 continue
-        positions = await ib.reqPositionsAsync()
+        positions = await self._bounded(ib.reqPositionsAsync(), "positions")
         pos = tuple(
             Position(symbol=p.contract.symbol, qty=int(p.position), avg_price=float(p.avgCost))
             for p in positions
@@ -269,7 +302,7 @@ class IBKRBroker(BrokerAdapter):
 
     async def fills(self) -> AsyncIterator[Fill]:
         ib = self._require_connected()
-        for f in await ib.reqExecutionsAsync():
+        for f in await self._bounded(ib.reqExecutionsAsync(), "executions"):
             execution = f.execution
             fill_id = str(execution.execId)
             if fill_id in self._seen_fill_ids:
@@ -307,13 +340,13 @@ class IBKRBroker(BrokerAdapter):
     # ------------------------------------------------------------------ idempotency
     async def _find_existing(self, client_order_id: str) -> OrderAck | None:
         ib = self._client()
-        for trade in ib.openTrades():
+        for trade in await self.open_trades_all():          # 2026-12-25: every client id, not only this one
             if trade.order.orderRef == client_order_id:
                 return self._ack_from_trade(trade)
-        for trade in await ib.reqCompletedOrdersAsync(False):
+        for trade in await self._bounded(ib.reqCompletedOrdersAsync(False), "completed orders"):
             if trade.order.orderRef == client_order_id:
                 return self._ack_from_trade(trade)
-        for f in await ib.reqExecutionsAsync():
+        for f in await self._bounded(ib.reqExecutionsAsync(), "executions"):
             if str(f.execution.orderRef or "") == client_order_id:
                 return self._ack_from_execution(f)
         return None
@@ -327,7 +360,7 @@ class IBKRBroker(BrokerAdapter):
         """
         ib = self._client()
         held = 0
-        for p in await ib.reqPositionsAsync():
+        for p in await self._bounded(ib.reqPositionsAsync(), "positions"):
             if (getattr(p, "account", self._ib_account) == self._ib_account
                     and p.contract.symbol == intent.symbol):
                 held += int(p.position)
@@ -361,7 +394,7 @@ class IBKRBroker(BrokerAdapter):
         status = getattr(trade.orderStatus, "status", "")
         if status not in _REJECT_STATES:
             return
-        err = next((e for e in getattr(trade, "log", []) if getattr(e, "errorCode", 0)), None)
+        err = rejection(trade)
         if err is None and not getattr(trade, "advancedError", ""):
             return
         detail = getattr(err, "message", "") or getattr(trade, "advancedError", "") or status
@@ -407,6 +440,17 @@ def _import_ib_async() -> Any:
             "extra with `pip install .[ibkr]`"
         ) from exc
     return ib_async
+
+
+def rejection(trade: Any) -> Any | None:
+    """The log entry that refused this order, or None. An error code on the trade's log is a refusal unless it is
+    the broker confirming a cancel (202) or a warning that left the order live (the library logs those under the
+    status ``ValidationError``, e.g. 404 "held while we attempt to locate the shares")."""
+    for e in getattr(trade, "log", None) or []:
+        code = getattr(e, "errorCode", 0) or 0
+        if code and code != _CANCEL_CONFIRMED and getattr(e, "status", "") != "ValidationError":
+            return e
+    return None
 
 
 def _map_status(order_status: Any) -> OrderStatus:

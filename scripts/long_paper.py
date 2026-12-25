@@ -35,6 +35,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sgt.brokers.alpaca import AlpacaBroker
+from sgt.brokers.ibkr import IBKRBroker
 from sgt.brokers.webull_client import WebullClient
 from sgt.core import runas
 from sgt.core.secrets import get_secret, set_secret
@@ -44,6 +45,7 @@ from sgt.pilot import long_paper as lp
 from sgt.pilot import long_paper_report as report
 from sgt.pilot import runtime as pilot_runtime
 from sgt.pilot import venues
+from sgt.pilot.ibkr_venue import IBKRPaperVenue
 from sgt.pilot.paper_venue import AlpacaPaperVenue
 from sgt.pilot.webull_venue import WebullPaperVenue
 
@@ -66,7 +68,8 @@ ACCOUNT_PLAN = "none yet: plan mode, nothing is sent (the rehearsal's own paper 
 ACCOUNT_VENUE = "a paper account of the rehearsal's own (verified different from the 60/40 record's account)"
 ACCOUNT_WEBULL = "Webull's simulated cash account (their test environment; simulated orders and fills)"
 WEBULL_KEYS = ("webull_sandbox_app_key", "webull_sandbox_app_secret")
-STORED_KEYS = {venues.ALPACA: KEYS, venues.WEBULL: WEBULL_KEYS, venues.IBKR: ()}      # IBKR: no venue class yet
+IBKR_KEYS = ("ibkr_paper_account",)            # the paper account id; the gateway itself holds the sign-in
+STORED_KEYS = {venues.ALPACA: KEYS, venues.WEBULL: WEBULL_KEYS, venues.IBKR: IBKR_KEYS}
 
 
 def _refuse_root() -> None:
@@ -157,7 +160,26 @@ async def _venue(db: OpsStore, name: str | None = None) -> tuple[object | None, 
         return await _webull_venue(db)
     if name == venues.ALPACA:
         return await _alpaca_venue(db)
-    return None, None, f"{venues.LABELS[name]}: no connection yet"
+    return await _ibkr_venue(db)
+
+
+async def _ibkr_venue(db: OpsStore) -> tuple[IBKRPaperVenue | None, IBKRPaperVenue | None, str | None]:
+    """IBKR's paper account through a gateway running and signed in on THIS machine (2026-12-25; never exercised
+    against a gateway). Long side only: the short side stays off here. The account's fingerprint is stored on the
+    first run; a gateway that later answers for another account is refused."""
+    try:
+        account = get_secret(IBKR_KEYS[0])
+        venue = await IBKRPaperVenue.open(IBKRBroker(venues.IBKR, account, paper=True))   # the id stays in the adapter
+    except Exception as exc:  # noqa: BLE001 - not available is the answer; the type is enough to diagnose
+        return None, None, f"ibkr paper venue not available: {type(exc).__name__}"
+    fp, known = _fp(account), db.flag(VERIFIED)
+    if known is None:
+        db.set_flag(VERIFIED, fp)
+        db.audit("long_paper_account_verified", fingerprint=fp, venue=venues.IBKR)
+    elif known != fp:
+        await venue.close()
+        return None, None, "the gateway now answers for a different account than the one first seen; refused"
+    return venue, venue, None
 
 
 async def _alpaca_venue(db: OpsStore) -> tuple[AlpacaBroker | None, AlpacaPaperVenue | None, str | None]:
