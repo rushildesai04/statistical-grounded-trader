@@ -198,7 +198,14 @@ COLUMNS = {
         "event_q": "TEXT", "event_q_at": "TEXT", "event_q_px": "REAL", "event_q_print_at": "TEXT",
         "event_ref": "INTEGER", "event_rule": "TEXT", "event_official": "TEXT", "event_note": "TEXT",
     },
-    "scan_trades": {"beta": "REAL"},         # owner 2026-11-10 ground rule: beta >= 3 first (sgt.fast.beta)
+    "scan_trades": {"beta": "REAL",          # owner 2026-11-10 ground rule: beta >= 3 first (sgt.fast.beta)
+                    # 2026-12-25 (owner brief #76): evidence stamped AT detection, record only. The borrow fact in
+                    # hand, the size of the move, how complete the free feed's bars were, and the quote. NULL = a
+                    # row from before this, or evidence that could not be read; never read as a refusal.
+                    "ib_avail": "INTEGER", "ib_fee": "REAL", "ib_snap": "TEXT", "ib_received": "TEXT",
+                    "ib_read_at": "TEXT", "runup": "REAL", "vol_x": "REAL", "bars_seen": "INTEGER",
+                    "bars_expected": "INTEGER", "bid": "REAL", "ask": "REAL", "quote_at": "TEXT",
+                    "evidence_note": "TEXT"},
     "long_trades": {                         # 2026-11-11: official result = the live order replayed on SIP bars
         "entry": "REAL", "fill_ts": "TEXT", "exit": "REAL", "exit_ts": "TEXT", "exit_reason": "TEXT", "gross": "REAL",
         "cost_rt": "REAL", "settled_at": "TEXT",
