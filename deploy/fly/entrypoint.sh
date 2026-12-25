@@ -216,7 +216,9 @@ if [ "${1:-}" = "job" ]; then
     borrow)    run reports/fast/borrow.log python /app/scripts/fade_live.py borrow ;;
     # 2026-11-18 (prereg_early_alert_fade_forward): after the record, the early-alert test's count (decided once at 300).
     fadeforward) run reports/alert_fade/run.log python /app/scripts/alert_fade_forward.py --no-telegram
-               run reports/early_alert_forward/run.log python /app/scripts/early_alert_forward.py night ;;
+               run reports/early_alert_forward/run.log python /app/scripts/early_alert_forward.py night
+               # 2026-12-25 (prereg_fade_high_fee): counts only until 60 high-fee alerts; then the read, once.
+               run reports/alert_fade/high_fee_read.log python /app/scripts/fade_high_fee_read.py ;;
     # 2026-11-18 (prereg_borrow_scan_forward): the stock-loan list as a scanner; events of finished sessions, counts only.
     borrowscan) run reports/borrow_scan/run.log python /app/scripts/borrow_scan.py record ;;
     # 2026-11-19 (prereg_noise_area_forward; owner: "Record forward"): the frozen intraday trend rule on SPY and QQQ,
