@@ -53,3 +53,19 @@ marks the push that fails. A low fee marks an ordinary name where the alert carr
 The stock-loan list says shares were on offer, not that an order would have been filled at size; short-sale
 restriction days, halts and the free feed's prices apply as for the base rule. The channel must deliver alerts again
 for this test to run at all (silent since 2026-12-18).
+
+## Read infrastructure (added 2026-12-25; changes no criterion)
+`scripts/fade_high_fee_read.py` (logic: `src/sgt/fast/high_fee_read.py`) runs nightly after the forward record. Before a
+read point it prints counts only and does not load the result columns; a read is computed once and stored in
+`reports/alert_fade/high_fee_read_<60|120>.json`. Four readings the text above leaves open are stated in the module's
+header (whole sessions up to the one holding the 60th high-fee alert; the bootstrap resamples sessions that hold a
+high-fee alert; top-five share = five largest nets over the total; at 120 all four checks = PASS, otherwise FAIL).
+
+Pipeline check on the discovery sample (`reproduce`): 54 / 93 / 46 / 57 alerts, high-fee mean +7.78%, low-fee -2.55%,
+bootstrap +4.27% to +11.66%, top five 49.4%: equal to the figures above.
+
+Found while checking membership: 3 of the 54 high-fee alerts took their cohort from a LATER alert of the same session
+(no borrow fact was on record at the event itself), so a live selection could not have used it. Without them: 51
+alerts, +7.12%. The registered rule ("first recorded borrow fact for that symbol-session") is unchanged; each read also
+reports the mean on the alerts whose fact was on record at the event, as a sensitivity and not as a criterion.
+The alert channel announced a break (its last message, 2026-12-18) until Monday 2027-01-04, so counting starts then.
