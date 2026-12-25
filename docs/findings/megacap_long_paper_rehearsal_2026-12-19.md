@@ -89,3 +89,19 @@ holding. It was not a new signal of that session.**
 The kind is derived from the book's own order record, so it also labels orders recorded before this rule. When the
 rehearsal moves from plan mode to its own paper account, that ledger starts flat again: its first orders are catch-up
 orders and its first session is the new starting point.
+
+## Venues (added 2026-12-25, owner direction)
+
+The owner chose IBKR as the venue for shorts and longs, with the longs switchable between IBKR and Webull. The
+rehearsal now has one setting for it (`src/sgt/pilot/venues.py`):
+
+| Venue | State on 2026-12-25 |
+|---|---|
+| `ibkr_paper` (default) | Named only. No account and no venue class yet, so the rehearsal stays in plan mode: nothing is sent. IBKR's retail API access needs a logged-in gateway; where that runs is an open decision. |
+| `webull_paper` | Venue class built on Webull's test environment (`src/sgt/pilot/webull_venue.py`): simulated cash account, plain long limit orders only. Not yet exercised with an order: the test host refuses orders outside trading hours and 12-25 is a holiday, so its answer shapes are unverified and every read is strict (an answer it does not understand is never a fill, never "absent", never an empty account). |
+| `alpaca_paper` | As before (needs the dedicated paper account, parked). |
+
+`python scripts/long_paper.py venue` shows the venue in force; `python scripts/long_paper.py venue webull_paper`
+switches. A switch is refused while the venue being left still holds shares or an open order. Each venue has its own
+ledger file, so records are never mixed. The Webull keys are stored on the Mac only: Webull's own FAQ says not to
+store them on hosted services, so the Webull venue runs where those keys are until the owner decides otherwise.

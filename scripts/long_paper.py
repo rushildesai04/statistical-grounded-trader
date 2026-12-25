@@ -34,6 +34,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sgt.brokers.alpaca import AlpacaBroker
+from sgt.brokers.webull_client import WebullClient
 from sgt.core import runas
 from sgt.core.secrets import get_secret, set_secret
 from sgt.intraday.calendar import default_calendar
@@ -41,14 +42,16 @@ from sgt.ops.store import OpsStore, utcnow
 from sgt.pilot import long_paper as lp
 from sgt.pilot import long_paper_report as report
 from sgt.pilot import runtime as pilot_runtime
+from sgt.pilot import venues
 from sgt.pilot.paper_venue import AlpacaPaperVenue
+from sgt.pilot.webull_venue import WebullPaperVenue
 
 log = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
 
 DIR = Path("reports/long_paper")
 OFF = DIR / "OFF"
-LEDGER_DB = DIR / "ledger.db"
+LEDGER_DB = DIR / "ledger.db"          # the Alpaca venue's ledger; the venue in force: sgt.pilot.venues.ledger_path
 PLAN_DB = DIR / "plan.db"
 STATE = DIR / "state.json"
 # One paper account for the rehearsals (owner brief #69 named the pair for the turn-of-month rehearsal; the two never
@@ -59,6 +62,9 @@ VERIFIED = "lp_account_fp"           # flag in the ledger: fingerprint of the ve
 FILL_WAIT = 20.0                     # seconds a pass waits for the venue's fills before it writes the state
 ACCOUNT_PLAN = "none yet: plan mode, nothing is sent (the rehearsal's own paper account key pair is not stored)"
 ACCOUNT_VENUE = "a paper account of the rehearsal's own (verified different from the 60/40 record's account)"
+ACCOUNT_WEBULL = "Webull's simulated cash account (their test environment; simulated orders and fills)"
+WEBULL_KEYS = ("webull_sandbox_app_key", "webull_sandbox_app_secret")
+STORED_KEYS = {venues.ALPACA: KEYS, venues.WEBULL: WEBULL_KEYS, venues.IBKR: ()}      # IBKR: no venue class yet
 
 
 def _refuse_root() -> None:
@@ -74,8 +80,10 @@ def _write(path: Path, obj: dict) -> None:
     os.replace(tmp, path)
 
 
-def _stored() -> bool:
-    return all(get_secret(n, required=False) for n in KEYS)
+def _stored(name: str | None = None) -> bool:
+    """Does the venue in force have what it needs to connect? A venue with no class yet never has: plan mode."""
+    names = STORED_KEYS[name or venues.chosen(DIR)]
+    return bool(names) and all(get_secret(n, required=False) for n in names)
 
 
 def _fp(account_id: str) -> str:
@@ -118,7 +126,37 @@ async def account_check(own: AlpacaBroker | None = None, shared: AlpacaBroker | 
     return out
 
 
-async def _venue(db: OpsStore) -> tuple[AlpacaBroker | None, AlpacaPaperVenue | None, str | None]:
+async def _webull_venue(db: OpsStore) -> tuple[WebullPaperVenue | None, WebullPaperVenue | None, str | None]:
+    """Webull's simulated cash account. The account's fingerprint is stored on the first run; a key pair that later
+    answers for another account is refused."""
+    client = WebullClient(app_key=get_secret(WEBULL_KEYS[0]), app_secret=get_secret(WEBULL_KEYS[1]), sandbox=True,
+                          orders="sandbox")
+    try:
+        venue = await WebullPaperVenue.open(client)
+    except Exception as exc:  # noqa: BLE001 - not available is the answer; the type is enough to diagnose
+        await client.close()
+        return None, None, f"webull simulated venue not available: {type(exc).__name__}"
+    fp, known = _fp(venue.account_id), db.flag(VERIFIED)
+    if known is None:
+        db.set_flag(VERIFIED, fp)
+        db.audit("long_paper_account_verified", fingerprint=fp, venue=venues.WEBULL)
+    elif known != fp:
+        await venue.close()
+        return None, None, "the stored key pair now answers for a different account than the one first seen; refused"
+    return venue, venue, None
+
+
+async def _venue(db: OpsStore) -> tuple[object | None, object | None, str | None]:
+    """The venue in force as (the object to close, the venue, None), or (None, None, why)."""
+    name = venues.chosen(DIR)
+    if name == venues.WEBULL:
+        return await _webull_venue(db)
+    if name == venues.ALPACA:
+        return await _alpaca_venue(db)
+    return None, None, f"{venues.LABELS[name]}: no connection yet"
+
+
+async def _alpaca_venue(db: OpsStore) -> tuple[AlpacaBroker | None, AlpacaPaperVenue | None, str | None]:
     """The verified venue, or (None, None, why). The first run verifies against the shared account and stores the
     fingerprint; every later run only requires the same account to answer (a swapped key pair is refused)."""
     try:
@@ -162,19 +200,20 @@ async def _go(send: bool) -> dict:
     ops = OpsStore()
     broker = venue = None
     why = None
-    if _stored():
-        db = OpsStore(LEDGER_DB)
+    name = venues.chosen(DIR)
+    if _stored(name):
+        db = OpsStore(venues.ledger_path(DIR, name))
         lp.init(db)
         broker, venue, why = await _venue(db)
         if venue is None:
             errors.append(why or "paper venue not available")
     else:
         db = OpsStore(PLAN_DB)
-    mode = "venue" if venue is not None else ("plan" if not _stored() else "venue (not connected)")
+    mode = "venue" if venue is not None else ("plan" if not _stored(name) else "venue (not connected)")
     try:
         runner = lp.LongPaper(db, venue)
         result = None
-        if send and slot is not None and (venue is not None or not _stored()):
+        if send and slot is not None and (venue is not None or not _stored(name)):
             result = await runner.run_pass(ops, _marks, slot, session)
             deadline = time.monotonic() + FILL_WAIT
             while venue is not None and result["sent"] and time.monotonic() < deadline:
@@ -195,9 +234,10 @@ async def _go(send: bool) -> dict:
                     runner.mark_nav(session, marks, "last IEX trade after the close (not the official close)")
             except ValueError:
                 pass
-        st = report.state(db, ops, mode=mode, account=ACCOUNT_VENUE if venue is not None else ACCOUNT_PLAN,
-                          marks=marks, errors=errors)
+        account = ACCOUNT_PLAN if venue is None else ACCOUNT_WEBULL if name == venues.WEBULL else ACCOUNT_VENUE
+        st = report.state(db, ops, mode=mode, account=account, marks=marks, errors=errors)
         st["last_pass"] = result
+        st["venue"] = name
         return st
     finally:
         if broker is not None:
@@ -227,6 +267,9 @@ def cmd_state() -> int:
 
 
 def cmd_verify() -> int:
+    if venues.chosen(DIR) != venues.ALPACA:
+        print("long_paper verify: this check is for the Alpaca paper venue; the venue in force is " + venues.chosen(DIR))
+        return 1
     if not _stored():
         print("long_paper verify: key pair not stored (" + " / ".join(KEYS) + ")")
         return 1
@@ -275,7 +318,7 @@ def cmd_resume() -> int:
     if not _stored():
         print("long_paper resume: plan mode has no broker to reconcile with")
         return 1
-    db = OpsStore(LEDGER_DB)
+    db = OpsStore(venues.ledger_path(DIR, venues.chosen(DIR)))
     lp.init(db)
 
     async def go() -> list[str] | None:
@@ -298,15 +341,41 @@ def cmd_resume() -> int:
     return 0
 
 
-COMMANDS = {"run": cmd_run, "state": cmd_state, "verify": cmd_verify, "keys": cmd_keys, "resume": cmd_resume}
+def cmd_venue(name: str | None = None) -> int:
+    """Show the venue in force, or set it. A change is refused while the venue being left holds shares or an order."""
+    _refuse_root()
+    if name is None:
+        now = venues.chosen(DIR)
+        print(f"long_paper venue: {now} ({venues.LABELS[now]}); "
+              + ("connection details stored" if _stored(now) else "not connected: plan mode, nothing is sent")
+              + f"; known: {', '.join(venues.NAMES)}")
+        return 0
+    try:
+        before = venues.choose(DIR, name)
+    except venues.SwitchRefused as exc:
+        print("long_paper venue: NOT changed;", exc)
+        return 1
+    if before != name:
+        OpsStore().audit("long_paper_venue_changed", before=before, after=name)
+    print(f"long_paper venue: {name} ({venues.LABELS[name]}); was {before}")
+    return 0
+
+
+COMMANDS = {"run": cmd_run, "state": cmd_state, "verify": cmd_verify, "keys": cmd_keys, "resume": cmd_resume,
+            "venue": cmd_venue}
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=sorted(COMMANDS))
+    ap.add_argument("name", nargs="?", choices=venues.NAMES, help="with 'venue': the venue to switch the longs to")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if args.cmd == "venue":
+        return cmd_venue(args.name)
+    if args.name is not None:
+        ap.error("a venue name is only for the 'venue' command")
     return COMMANDS[args.cmd]()
 
 
