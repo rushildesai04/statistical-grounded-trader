@@ -77,15 +77,16 @@ def test_untrusted_text_can_never_end_the_script_and_bad_numbers_become_blanks()
 
 
 def test_the_template_writes_text_only_loads_no_outside_script_and_never_holds_the_secret_path():
-    js = TEMPLATE.read_text()
+    js = TEMPLATE.read_text() + desk.SCRIPT.read_text()          # the page and its script, as shipped
     for sink in ("innerHTML", "insertAdjacentHTML", "document.write", "outerHTML", "eval(", "new Function"):
         assert sink not in js, sink
     assert re.search(r"const el = \(tag, cls, text\) => \{[^}]*e\.textContent = text", js)
     assert "/*DESK*/null" in js and js.count("<script") == 2 and "<script src" not in js      # its own two; none from a host
     assert 'location.pathname.replace(/\\/desk\\/?$/, "")' in js and "fly.dev" not in js
     assert "token" not in js.lower().replace("/*sgt-tokens*/", "")             # the design-token marker is not a secret
+    assert "/*DESK-JS*/" in TEMPLATE.read_text() and "</script" not in desk.SCRIPT.read_text()
     assert "prefers-reduced-motion" in js                                      # the animations can be turned off
-    for part in ('id="feed"', 'id="strip"', 'id="pipe"', 'id="orb"', 'id="detail"', 'id="reasons"', 'id="exits"',
+    for part in ('id="feed"', 'id="strip"', 'id="pipe"', 'id="field"', 'id="curves"', 'id="stats"', 'id="borrow"', 'id="detail"', 'id="reasons"', 'id="exits"',
                  'id="log"', 'id="books"', 'id="problems"'):
         assert part in js, part
 
@@ -115,3 +116,27 @@ def test_the_server_serves_the_desk_under_the_secret_path_only(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_the_borrow_group_comes_from_the_fact_recorded_at_the_alert():
+    assert desk.cohort_of(None, None) == "unknown" and desk.cohort_of(0, 250.0) == "none"
+    assert desk.cohort_of(5000, 100.0) == "hf" and desk.cohort_of(5000, 99.9) == "lf" and desk.cohort_of(5000, None) == "lf"
+
+
+def test_the_page_carries_its_script_the_stop_and_the_alert_longs_book(tmp_path):
+    db = _db(tmp_path)
+    c = sqlite3.connect(db.path)
+    c.execute("UPDATE fade_trades SET ib_avail = 8000, ib_fee = 390.0 WHERE symbol = 'CCC'")
+    for i, (session, net, weight) in enumerate((("2026-12-17", -0.04, 0.05), ("2026-12-18", 0.02, 0.05), ("2026-12-18", None, 0.05))):
+        c.execute("INSERT INTO long_trades(fade_id, symbol, session, status, weight, net, created_at) VALUES (?,?,?,?,?,?,?)",
+                  (i + 1, "LLL", session, "settled" if net is not None else "open", weight, net, session))
+    c.commit()
+    c.close()
+    d = desk.data(db, NOW)
+    assert {a["symbol"]: a["cohort"] for a in d["alerts"]}["CCC"] == "hf" and d["alerts"][0]["cohort"] == "unknown"
+    books = {b["key"]: b for b in d["books"]}
+    assert abs(books["long"]["ret"] - (-0.04 + 0.02) * 0.05) < 1e-12 and books["long"]["sessions"] == 2
+    assert [p[0] for p in books["long"]["curve"]] == d["sessions"]
+    assert d["stop"] == 0.20 and d["hf_fee"] == 100.0 and d["hold_after"] == "2026-12-18"
+    html = desk.build(db, NOW)
+    assert "/*DESK-JS*/" not in html and "function fieldFrame(" in html and html.count("</script>") == 2
