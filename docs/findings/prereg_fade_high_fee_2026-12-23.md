@@ -85,6 +85,7 @@ arithmetic to the read's own sample cut. It is stored in its own file
 registered read, and is reported BESIDE it. If the two disagree, the registered verdict stands as the registered
 verdict and the point-in-time figure is the one that says what could have been selected.
 
-Also reported beside the read, from the nightly execution ledger's own flag: how many high-fee alerts fell under
-the short-sale restriction and their share of the total. On the discovery sample that share was about four fifths,
-and a short under the restriction cannot be sold at the bid as the result assumes.
+To be stated beside the read (by hand, from the nightly execution ledger's own restriction flag; no code computes
+it yet): how many high-fee alerts fell under the short-sale restriction and their share of the total. On the
+discovery sample that share was about four fifths, and a short under the restriction cannot be sold at the bid as
+the result assumes.

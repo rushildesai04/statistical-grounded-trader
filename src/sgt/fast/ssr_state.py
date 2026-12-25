@@ -14,6 +14,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from sgt.fast import exact_price
+
 TRIGGER = 0.10
 CARRIED, TODAY, OFF, UNKNOWN = "carried", "today", "off", "unknown"
 
@@ -27,7 +29,8 @@ def _num(v: Any) -> float | None:
 def _hit(low: float | None, prior_close: float | None) -> bool | None:
     if low is None or prior_close is None:
         return None
-    return low <= prior_close * (1 - TRIGGER)
+    # the repo's one exact comparison for this test (decimal levels: a float product can sit a hair off the cent)
+    return bool(exact_price.decimal_price_test(prior_close, low))
 
 
 def state(days: list[dict], session: str) -> dict:
