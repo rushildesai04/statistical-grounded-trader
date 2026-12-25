@@ -69,3 +69,23 @@ Found while checking membership: 3 of the 54 high-fee alerts took their cohort f
 alerts, +7.12%. The registered rule ("first recorded borrow fact for that symbol-session") is unchanged; each read also
 reports the mean on the alerts whose fact was on record at the event, as a sensitivity and not as a criterion.
 The alert channel announced a break (its last message, 2026-12-18) until Monday 2027-01-04, so counting starts then.
+
+## Point-in-time companion (added 2026-12-25, before any forward alert existed; NOT part of the registration)
+Nothing above changes: population, cohorts, read points, criteria, cost and the single verdict stay as registered.
+
+Why: the registered cohort is a symbol-session's first RECORDED borrow fact. On the discovery sample 3 of 54 such
+facts sat on a later alert of the session and 13 high-fee events carried no recorded fact at all
+(`high_fee_point_in_time_2026-12-25.md`). A live selection can only use what was in hand at the event.
+
+What: at each registered read, and only then, `sgt.fast.high_fee_pit` rebuilds every event's cohort from the stored
+stock-loan lists (the list in hand when our row for the first regular-session alert was written: receipt time at or
+before that moment; a list older than three hours is not used; absent symbol = no shares) and applies the same
+arithmetic to the read's own sample cut. It is stored in its own file
+(`reports/alert_fade/high_fee_read_<point>_point_in_time.json`), carries no verdict, never alters or delays the
+registered read, and is reported BESIDE it. If the two disagree, the registered verdict stands as the registered
+verdict and the point-in-time figure is the one that says what could have been selected.
+
+To be stated beside the read (by hand, from the nightly execution ledger's own restriction flag; no code computes
+it yet): how many high-fee alerts fell under the short-sale restriction and their share of the total. On the
+discovery sample that share was nearly nine tenths (27 of 67 alerts), and a short under the restriction cannot be sold at the bid as
+the result assumes.
