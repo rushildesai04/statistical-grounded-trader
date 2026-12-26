@@ -117,3 +117,10 @@ second run). Tests: `tests/fast/test_gainer_reversal_study.py`, synthetic bars o
 2,379 development events on 1,274 symbols and 336 sessions; median gain 44%, 1% of events above 497%, largest
 15,926%. The eight largest were checked against the vendor's reverse-split list (1,530 reverse splits in the window):
 none falls on a reverse split's first day, so they stay in as the data shows them. No event was removed by hand.
+
+**First start of `dev` stopped on a defect of mine (2026-12-26 ~02:52 ET), before any result existed.** The hedge's
+IWM bars were asked from the same cache folder as the universe's first chunk, so the cache answered with other
+stocks; the run crashed on the duplicate days ("cannot reindex on an axis with duplicate labels") before one return
+was computed for a report, printed or written. No result file exists. Fixed: one cache tag per symbol list, a refusal
+when a cache holds symbols that were not asked for, and a check of the IWM series; a test covers it. The run after
+this note is the one development run.

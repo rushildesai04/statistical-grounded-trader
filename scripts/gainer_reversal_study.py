@@ -110,12 +110,14 @@ def parse_bars(payload: dict) -> list[tuple]:
     return out
 
 
-def fetch_daily(client, symbols: list[str], adjustment: str, start: str = FETCH[0], end: str = FETCH[1]) -> pd.DataFrame:
-    """Daily bars of ``symbols`` (cached per chunk). ``adjustment``: ``raw`` or ``split``."""
+def fetch_daily(client, symbols: list[str], adjustment: str, start: str = FETCH[0], end: str = FETCH[1],
+                tag: str = "daily") -> pd.DataFrame:
+    """Daily bars of ``symbols`` (cached per chunk under ``tag``: one tag per symbol list, or the cache of one list
+    answers for another). ``adjustment``: ``raw`` or ``split``."""
     from sgt.config import get_settings
 
     url = get_settings().alpaca_data_url.rstrip("/") + "/v2/stocks/bars"
-    folder = CACHE / f"daily_{adjustment}_{start}_{end}"
+    folder = CACHE / f"{tag}_{adjustment}_{start}_{end}"
     folder.mkdir(parents=True, exist_ok=True)
     frames = []
     for i in range(0, len(symbols), CHUNK):
@@ -136,7 +138,10 @@ def fetch_daily(client, symbols: list[str], adjustment: str, start: str = FETCH[
                 raise RuntimeError("daily bars: more pages than the bound")
             pd.DataFrame(rows, columns=["symbol", "day", "open", "high", "low", "close", "volume"]).to_parquet(path)
         frames.append(pd.read_parquet(path))
-    return pd.concat(frames, ignore_index=True).drop_duplicates(["symbol", "day"])
+    out = pd.concat(frames, ignore_index=True).drop_duplicates(["symbol", "day"])
+    if not set(out.symbol) <= set(symbols):
+        raise RuntimeError(f"cache under {folder} holds symbols that were not asked for")
+    return out
 
 
 def panel(raw: pd.DataFrame, adj: pd.DataFrame) -> pd.DataFrame:
@@ -252,7 +257,9 @@ def dev_report(ev: pd.DataFrame, iwm: pd.DataFrame, sessions: list[str]) -> dict
 def load(client) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     syms = universe(client)
     p = panel(fetch_daily(client, syms, "raw"), fetch_daily(client, syms, "split"))
-    iwm = fetch_daily(client, ["IWM"], "split").sort_values("day")
+    iwm = fetch_daily(client, ["IWM"], "split", tag="iwm").sort_values("day")
+    if iwm.day.duplicated().any() or len(iwm) < 250:
+        raise RuntimeError("IWM: duplicate or too few sessions")
     return p, iwm, sorted(iwm.day.unique())
 
 

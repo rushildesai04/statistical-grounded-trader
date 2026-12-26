@@ -116,3 +116,14 @@ def test_dev_refuses_a_second_run(tmp_path, monkeypatch, capsys):
     (tmp_path / g.OUT / "result_dev.json").write_text("{}")
     monkeypatch.setattr(g, "_client", lambda: pytest.fail("no vendor call on a refused run"))
     assert g.main(["dev"]) == 2 and (tmp_path / g.OUT / "result_dev.json").read_text() == "{}"
+
+
+def test_one_symbol_list_never_reads_the_cache_of_another(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "CACHE", tmp_path)
+    page = {"bars": {"AAA": [{"t": "2026-01-02T05:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10}]}}
+    monkeypatch.setattr(g, "_get", lambda client, url, params: page)
+    assert list(g.fetch_daily(None, ["AAA"], "split").symbol) == ["AAA"]
+    with pytest.raises(RuntimeError):                    # same tag, other list: refused, never answered from AAA
+        g.fetch_daily(None, ["IWM"], "split")
+    page["bars"] = {"IWM": page["bars"]["AAA"]}
+    assert list(g.fetch_daily(None, ["IWM"], "split", tag="iwm").symbol) == ["IWM"]
