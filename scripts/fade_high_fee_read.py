@@ -21,6 +21,26 @@ OUT = Path("reports/alert_fade")
 BORROW = Path("data/borrow")
 
 
+def registered_posts():
+    """The forward record's own events with their post times (the registered event of each symbol-session), built by
+    the forward test's own loader. Only the companion needs it, so the research loaders are imported here, when asked;
+    their own count lines go to stderr. 2026-12-25: the companion's moment is the registered event's decision time."""
+    import contextlib
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from alert_fade_forward import CHANNEL, DB, forward_events
+    from megacap_forward import last_complete_session
+    from telegram_alert_test import load_alerts
+
+    from sgt.intraday.store import ParquetBarStore
+
+    with contextlib.redirect_stdout(sys.stderr):
+        through = last_complete_session(datetime.now(ZoneInfo("America/New_York")))
+        ev = forward_events(load_alerts(DB, CHANNEL), ParquetBarStore("data/alpaca"), through, fill_bars=False)
+    return ev[ev.status == "ok"][["symbol", "session", "posted_at"]]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", nargs="?", default="read", choices=("read", "reproduce"))
@@ -38,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(hf.reproduce(a.forward, a.ops_db), indent=2))
             if a.borrow.exists():                    # the same sample, cohorts rebuilt from the lists in hand
                 ev = hf.events(a.forward, a.ops_db, after=None, until=hf.AFTER)
-                print(json.dumps(pit.summary(a.forward, a.ops_db, a.borrow, ev), indent=2))
+                print(json.dumps(pit.summary(a.forward, a.ops_db, a.borrow, ev, registered_posts()), indent=2))
             return 0
         st = hf.read(a.forward, a.ops_db, a.out)
     except hf.NotReadable as exc:
@@ -56,7 +76,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {'ok  ' if chk['ok'] else 'FAIL'} {chk['name']}: {chk['value']}")
     if st["stored"]:                                 # 2026-12-25: the companion never changes or delays the read above
         try:
-            done = pit.write_companion(a.forward, a.ops_db, a.borrow, a.out, st["stored"]) if a.borrow.exists() else None
+            done = (pit.write_companion(a.forward, a.ops_db, a.borrow, a.out, st["stored"], registered_posts)
+                    if a.borrow.exists() else None)
             if done is not None:
                 print(f"point-in-time companion written (not the registered evaluation): {done.name}")
             elif not a.borrow.exists():

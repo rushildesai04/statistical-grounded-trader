@@ -45,3 +45,8 @@ two do not move together (correlation of paired results 0.30; same sign in 41 of
 3. One observable worth a registered question, not a rule: whether the scanner had ALREADY flagged a name before
    the channel's alert. It is known at the alert, and it is a different thing from a spike that comes later (which
    is only the fade failing). Nothing is computed on it here.
+
+## Correction (2026-12-25, night)
+"The scanner also flagged the name that session" includes flags made after the alert. That is information from later
+in the session: the split is a description of this sample, never an actionable filter. Only a flag that existed
+before the alert could qualify for a prospective hypothesis; none is registered and none is proposed here.

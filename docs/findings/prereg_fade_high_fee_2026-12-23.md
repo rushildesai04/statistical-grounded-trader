@@ -89,3 +89,9 @@ To be stated beside the read (by hand, from the nightly execution ledger's own r
 it yet): how many high-fee alerts fell under the short-sale restriction and their share of the total. On the
 discovery sample that share was nearly nine tenths (27 of 67 alerts), and a short under the restriction cannot be sold at the bid as
 the result assumes.
+
+Correction to the companion's definition (2026-12-25, night; still before any forward alert exists; nothing
+registered changes): its event moment is the registered event's decision time, not the first row of the session: the
+forward record's own event, the stored receipt of exactly that alert, and the later of that receipt and the start of
+the tested minute. An alert with no stored receipt, or received more than five minutes after its post, is unknown.
+Reason and figures: `high_fee_point_in_time_2026-12-25.md`, correction.
