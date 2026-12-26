@@ -49,11 +49,10 @@ def common_stock(asset: dict) -> bool:
 
 
 def _client():
-    import httpx
-
     from sgt.intraday.sources import _alpaca_headers
+    from sgt.ops import vendor_budget
 
-    return httpx.Client(headers=_alpaca_headers(), timeout=TIMEOUT)
+    return vendor_budget.client(vendor_budget.BACKGROUND, headers=_alpaca_headers(), timeout=TIMEOUT)   # counted, yields to the books
 
 
 def _get(client, url: str, params: dict):
