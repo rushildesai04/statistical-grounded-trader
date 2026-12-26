@@ -303,3 +303,16 @@ def test_the_daily_bar_read_refuses_anything_but_a_readable_answer():
             fl.daily_lows(c, "ABCD", now)
     with pytest.raises(ValueError):
         fl.daily_lows(ok, "../x", now)
+
+
+def test_no_spike_is_detected_after_a_half_days_close():
+    """2026-12-26: a fixed 15:44 read 13:00-15:44 ET on a half day as session time (2026-11-27 closed at 13:00)."""
+    half_open = pd.Timestamp("2026-11-27 14:30", tz="UTC")                       # 09:30 ET
+    morning = tape(start=half_open + pd.Timedelta(minutes=150))                  # the spike bar closes 12:30 ET
+    assert scanner.detect(morning, after(morning)) is not None
+    last = tape(start=half_open + pd.Timedelta(minutes=180))                     # the spike bar closes 13:00 ET: no entry bar
+    assert scanner.detect(last, after(last)) is None
+    afternoon = tape(start=half_open + pd.Timedelta(minutes=240))                # 13:30-14:00 ET: the market is closed
+    assert scanner.detect(afternoon, after(afternoon)) is None
+    closed = tape(start=pd.Timestamp("2026-11-26 15:30", tz="UTC"))              # Thanksgiving: no session
+    assert scanner.detect(closed, after(closed)) is None

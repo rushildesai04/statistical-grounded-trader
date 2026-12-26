@@ -294,7 +294,27 @@ COSTS = ("net of modeled spread and delay (shorts also net of an assumed 0.5% lo
          "and depth effects; a quote-based price is not proof of a fill")
 
 
-def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = None) -> str | None:
+SSR_READS = Path("reports/ssr_limit")              # the single read of short-ssr-limit-v1 is stored here, once
+SSR_READ_MAX = 2_000_000
+
+
+def ssr_label(folder: Path = SSR_READS) -> str | None:
+    """The registered label of the price-test class (``ssr_limit_read.label``) from the stored single read; None when
+    no read is on file or the file cannot be used (hostile bytes: bounded, strictly parsed, never guessed)."""
+    from sgt.fast import ssr_limit_read
+
+    try:
+        files = sorted(Path(folder).glob("read_*.json"))
+        if not files or files[-1].stat().st_size > SSR_READ_MAX:
+            return None
+        rep = json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return ssr_limit_read.label(rep) if isinstance(rep, dict) else None
+
+
+def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = None,
+         ssr_reads: Path = SSR_READS) -> str | None:
     """One line for the nightly summary: the forward sample only (trades from REVIEW_FROM); None while it is empty.
     ``outside`` = per book, the ids of trades marked outside the tested population (see ``mismatch``)."""
     s, parts, sens = summary(path, REVIEW_FROM), [], sensitivity(path, REVIEW_FROM)
@@ -331,5 +351,9 @@ def line(path: Path = LEDGER, today: str | None = None, outside: dict | None = N
     # Owner 2026-12-09: "Use 'execution feasibility not established' while broker approval, order feasibility, or
     # costs are unresolved." "Listed shares and a positive replay never establish an executable edge." The ledger's
     # registered name ("executable baseline": the trades with no exclusion flag) stays; the label says what it is not.
+    # 2026-12-26: the registration of short-ssr-limit-v1 puts "a permanent label on this class in every report".
+    lab = ssr_label(ssr_reads)
+    if lab and parts:
+        parts.append(f"price-test shorts (never counted above): {lab}")
     return f"executable baseline since {REVIEW_FROM[5:]}{through} (a model, not fills; {COSTS}; {FEASIBILITY}; a " \
         "research ledger, not stop protection): " + "; ".join(parts) if parts else None

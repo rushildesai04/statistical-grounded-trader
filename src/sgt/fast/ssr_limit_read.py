@@ -197,3 +197,28 @@ def report(lines: list[dict], today: str) -> dict:
             "may_a_follow_up_be_proposed": overall,
             "what_passing_would_mean": "permission to PROPOSE one independent follow-up, by the owner's decision. "
                                        "Not evidence of an edge; authorizes no trade and no change to any book."}
+
+
+def label(rep: dict) -> str | None:
+    """The registered permanent label of the price-test class ("What the result is used for": "not sellable as the
+    baseline assumes; at a limit at the offer: filled N of 30, X% per filled trade, Y% per alert"), built from the
+    single read's stored output and from nothing else. A figure the read could not establish is said as not
+    established, never filled in. None when ``rep`` is not that read's output. Added 2026-12-26 (owner: "Complete the
+    registered reporting obligation for the SSR class without changing its outcome")."""
+    try:
+        if rep.get("variant") != VARIANT:
+            return None
+        arms = rep["fixed_research_size"]["all_events"]
+        w, sp = arms["as_written"]["figures"], arms["as_specified"]["figures"]
+        n = int(rep["sample"]["events"])
+
+        def pct(v) -> str:
+            return "not established" if v is None else f"{float(v):+.1%}"
+        per_alert = sorted({pct(f["per_alert_unfilled_at_0"]["mean"]) for f in (w, sp)})
+        return (f"not sellable as the baseline assumes; at a limit at the offer ({rep.get('label', LABEL)}): filled "
+                f"{int(w['fills'])} of {n} as written and {int(sp['fills'])} as specified ({int(sp['full_fills'])} in full), "
+                f"{pct(w['net_per_filled_trade'])} / {pct(sp['net_per_filled_trade'])} per filled trade with a known exit, "
+                f"per alert {' / '.join(per_alert)}; the registered follow-up condition was not established "
+                f"(single read {rep.get('read_on')})")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None

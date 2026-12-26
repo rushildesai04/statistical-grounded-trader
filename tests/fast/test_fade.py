@@ -1108,3 +1108,18 @@ def test_the_cards_stop_share_is_the_registered_count_over_its_population():
     assert f"{fade_rule.STOP_RATE:.1%}" == "25.4%"
     body = fade.ask_text("XYZ", "resumed", 4.2, 5000.0, {}, "", (0, None))
     assert "stopped 194 of 764 (25%)" in body and "16%" not in body
+
+
+def test_the_entry_window_follows_the_sessions_own_close_never_a_fixed_1544():
+    """2026-12-26: three places compared against a fixed 15:44; on the half day 2026-11-27 (13:00 close) the sealed
+    variant's membership admitted alerts at 14:15, 14:50 and 15:21 ET."""
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    at = lambda d, h, m: datetime(2026, *d, h, m, 5, tzinfo=et)  # noqa: E731
+    assert fade.in_entry_window(at((11, 27), 12, 59)) and not fade.in_entry_window(at((11, 27), 13, 0))
+    assert not any(fade.in_entry_window(at((11, 27), h, m)) for h, m in ((14, 15), (14, 50), (15, 21)))
+    assert fade.in_entry_window(at((11, 25), 15, 44)) and not fade.in_entry_window(at((11, 25), 15, 45))
+    assert fade.in_entry_window(at((11, 25), 9, 30)) and not fade.in_entry_window(at((11, 25), 9, 29))
+    assert not fade.in_entry_window(at((11, 28), 11, 0)) and not fade.in_entry_window(at((11, 26), 11, 0))   # Saturday, holiday
+    assert fade.in_entry_window(datetime(2026, 11, 27, 17, 59, tzinfo=timezone.utc))        # any zone: 12:59 ET

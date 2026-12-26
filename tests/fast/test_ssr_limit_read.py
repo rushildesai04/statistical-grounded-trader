@@ -175,3 +175,20 @@ def test_a_possible_selector_defect_is_named_at_the_read_apart_from_late_deliver
     r = rd.report(sample(gross=0.08) + [late, miss], "2027-01-15")
     assert r["sample"]["possible_selector_defects"] == ["MISS 2026-12-03: no record shows its data was missing when the walk passed"]
     assert len(r["sample"]["arrived_late_not_in_the_sample"]) == 2 and r["sample"]["events"] == 30
+
+
+def test_the_registered_label_states_only_what_the_read_established():
+    """2026-12-26 (the registration's "permanent label on this class in every report")."""
+    lines = sample(30, written="full", spec="full", gross=0.03)
+    done = rd.report(lines, "2026-12-25")
+    lab = rd.label(done)
+    assert lab.startswith("not sellable as the baseline assumes; at a limit at the offer (locate assumed 0.5%): filled 30 of 30")
+    assert "per filled trade with a known exit" in lab and "single read 2026-12-25" in lab
+    assert "the registered follow-up condition was not established" in lab
+    # a figure the read could not establish is said so, never filled in
+    broken = json.loads(json.dumps(done))
+    for m in ("as_written", "as_specified"):
+        broken["fixed_research_size"]["all_events"][m]["figures"]["per_alert_unfilled_at_0"]["mean"] = None
+        broken["fixed_research_size"]["all_events"][m]["figures"]["net_per_filled_trade"] = None
+    assert "per alert not established" in rd.label(broken) and "not established / not established per filled trade" in rd.label(broken)
+    assert rd.label({"variant": "other"}) is None and rd.label({}) is None and rd.label({"variant": rd.VARIANT}) is None

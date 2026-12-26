@@ -173,3 +173,85 @@ money. The switch `long_off` was set to `retired` on the runner at 23:57 ET (no 
 long; no "seen, not traded" text, no armed text, no daily reminder; the setup the book would have opened is still
 recorded and scored nightly, and the long shadow and its registered read are untouched. Back on only by the owner's
 word.
+
+## 9. Corrections (2026-12-26, owner's review). The registered result above is unchanged and stays as disclosed
+
+### 9.1 What the read does and does not say
+Section 4 described the three after-close events as the reason exits were unresolved. That understates it. **Three
+events entered a population they were not eligible for: a sample-integrity failure of the variant's selector**, not
+merely an unresolved exit. The sample is not reconstructed and no more favourable sample is computed. Four separate
+statements, none standing in for another:
+
+| Statement | Status |
+|---|---|
+| The registered condition for proposing a follow-up | not established |
+| The operational size arm | inconclusive (a missing record, not a result) |
+| The fixed-size economic measurement | **incomplete**: its governing per-alert figure does not exist, and the per-filled-trade figures (-0.00% / -0.01%) rest on the filled trades with a known exit of a sample that holds three ineligible events |
+| Whether every possible restriction-compliant short execution is unprofitable | **not established by this study.** It measured one order (a limit at the offer for 60 seconds) on 30 events |
+
+Section 4's sentence "This does not change the answer" is true of the formal follow-up condition only, because the
+operational arm could not pass. It is **not** a statement about the economic estimates: with a clean sample of 30
+eligible events those could have been different, in either direction, and this document does not know which.
+Sections 6 and 7 said the question was "closed" and gave "No. Closed" for this direction. What is closed is this
+registration, by its own terms. A different restriction-compliant execution would need its own registration, on new
+events, with the selector defect below repaired first; nothing in hand argues for or against one.
+
+### 9.2 The half-day defect: repaired where the logic is reusable, and the same mistake looked for elsewhere
+One helper, `fade.in_entry_window`, now answers "is this an entry minute of its own session" from the exchange
+calendar (09:30 ET to 15:44, or to the minute before an early close).
+
+| Path | Fixed 15:44 before? | Demonstrated effect | Action |
+|---|---|---|---|
+| Sealed variant's membership (`scripts/ssr_limit.py`) | yes | **3 ineligible events of 30** (2026-11-27) | repaired for any reuse; this registration's walk had ended, no member re-decided |
+| Nightly modelled ledger's event check (`scripts/exec_ledger.py`) | yes | none: 0 of its half-day rows have an entry after 13:00 ET | repaired |
+| Scanner detection (`scanner.detect`) | yes | none: 0 spikes stored after 13:00 ET on either half day | repaired |
+| Live alert short book (`fade.last_entry`) | no: calendar-aware since November | its 15 post-close alerts of the two half days were refused ("outside 09:30-12:59") | none needed |
+| Forward record (`telegram_alert_test`) | fixed minutes, but regular-session bars only | none: the three events are not in it | none needed |
+| Megacap live decision | a separate 12:50 ET job exists for half days | orders booked on both half days | none needed |
+| Registered high-fee read (`high_fee_read.first_facts`) | counts rows before 16:00 ET as regular | can only change which row's borrow fact is "first recorded" on a half day; no forward event exists yet | **left as registered**; disclosed here, to be stated at its read |
+
+Half days checked: 2026-11-27 and 2026-12-24 (runner, `cal79`).
+
+### 9.3 The registered label is now in the nightly report
+The nightly summary's ledger line ends with the class label, built from the stored single read and nothing else
+(`ssr_limit_read.label`): "price-test shorts (never counted above): not sellable as the baseline assumes; at a limit
+at the offer (locate assumed 0.5%): filled 24 of 30 as written and 22 as specified (19 in full), -0.0% / -0.0% per
+filled trade with a known exit, per alert not established; the registered follow-up condition was not established
+(single read 2026-12-25)". No figure, sample or verdict of the read changes.
+
+### 9.4 Liquid-stock execution: the section 7 measure understated the uncertainty
+Section 7 reported 250 orders at a bar price and called the average cost "not different from zero". Two faults.
+
+**The missing 229 were not random.** Every order through 2026-11-30 was measured and every order from 2026-12-01 was
+not: the minute store on the runner holds no December files for these names. The figure was a November figure.
+
+**A bar's opening print is not a quote.** Redone on every order with a change of target, both months, against the
+national best quote standing at 15:52:00 ET (12:52 on the two half days): buys at the ask, sells at the bid, against
+the close print the book booked. 500 orders, 37 sessions, 0 without a usable quote; quote age a median 0.16 s.
+
+| | Orders | Sessions | Cost at the quote, mean | Session-bootstrap 5% to 95% | By-session sd |
+|---|---|---|---|---|---|
+| All four megacap books | 500 | 37 | +2.0 bp | -3.7 to +8.2 bp | 23 bp |
+| November | 266 | 19 | +7.1 bp | -0.7 to +17.6 bp | 28 bp |
+| December | 234 | 18 | -3.8 bp | -10.4 to +3.6 bp | 16 bp |
+| Buys | 240 | 31 | **+9.5 bp** | **+0.8 to +17.5 bp** | 28 bp |
+| Sells | 260 | 34 | -5.0 bp | -15.4 to +7.0 bp | 37 bp |
+| Long-only book (`megacap_long`) | 152 | 25 | +7.4 bp | -2.3 to +18.4 bp | 33 bp |
+
+Read plainly:
+- The half-spread is under one basis point; the cost is not the spread. It is the move between 15:52 and the close,
+  which is common to a session (9 sessions averaged worse than +10 bp, 9 better than -10 bp) and typically 19 bp an
+  order either way, 71 bp at the 90th percentile.
+- The two months disagree in sign. The average over both is not established to be zero or to be anything else.
+- Buys cost about 9.5 bp against the close, and that interval excludes zero: on this record the names bought were
+  on average lower at the close than at 15:52. The long-only book's estimate is +7.4 bp an order, above the 5 bp the
+  book charges, with an interval that includes zero. Its whole result over the period is +0.18%; taking these quotes
+  in place of the close would have cost it about 0.45% of the book. **Its paper result is smaller than its
+  execution uncertainty.**
+- The shown size at the touch covered the order's dollars in 89% of cases at the simulated book's $100,000.
+
+What this is not: a fill. A quote at 15:52:00 is a price a marketable order could be sent at; queue position, the
+order's own delay after a 15:50 decision, the closing auction's cut-off times and a real account's fees are not in
+it. No order of these books has ever been sent to a broker. **Liquid megacaps are a more plausible execution
+environment. They are not execution-verified, and nothing here says the strategy is profitable.** Section 7's
+"direction" stands corrected accordingly: it identifies where execution is less hostile, not where an edge is.
