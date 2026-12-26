@@ -293,8 +293,9 @@ def forward_rows(api: Api, c: sqlite3.Connection, limit: int | None) -> tuple[li
         label = _label(m, flags)
         if m.get("status") == "ok":
             at = pd.Timestamp(m["entry_at"]).tz_convert(ET)
-            mins = at.hour * 60 + at.minute
-            if not (1 <= m["entry"] <= 50 and 9 * 60 + 30 <= mins <= 15 * 60 + 44) or at - posted.tz_convert(ET) > pd.Timedelta(fade.MAX_ENTRY_DELAY):
+            # 2026-12-26: the session's own hours (was a fixed 09:30-15:44, which reads 13:00-15:44 on a half day as
+            # session time). No ledger row was affected: 0 of the half-day rows on file had an entry after 13:00.
+            if not (1 <= m["entry"] <= 50 and fade.in_entry_window(at.to_pydatetime())) or at - posted.tz_convert(ET) > pd.Timedelta(fade.MAX_ENTRY_DELAY):
                 label = "NOT AN EVENT AT THE FILL"
         rows.append({**out, "model": m, "stress_latency_net": s5.get("net"), "flags": flags, "label": label})
     return rows, counts

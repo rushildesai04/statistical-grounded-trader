@@ -393,6 +393,19 @@ def last_entry(session: date) -> time:
     return min(LAST_ENTRY, (close - timedelta(minutes=1)).time())
 
 
+def in_entry_window(at: datetime) -> bool:
+    """Is ``at`` (aware) an entry minute of the tested rule on ITS session: 09:30 ET to ``last_entry`` (15:44, or the
+    minute before an early close)? 2026-12-26: three places compared against a fixed 15:44 and so took 13:00-15:44 on
+    a half day for session time (the sealed variant's membership admitted three alerts after the close of 2026-11-27,
+    docs/findings/ssr_limit_read_2026-12-25.md section 4). A day that is not a session has no entry minute."""
+    et = at.astimezone(ET)
+    try:
+        last = last_entry(et.date())
+    except ValueError:                                  # the calendar has no bounds for a closed day
+        return False
+    return FIRST_ENTRY <= et.time().replace(second=0, microsecond=0) <= last
+
+
 def prior_alert(db: OpsStore, symbol: str, day: date) -> str | None:
     """F8: the latest session 1..REPEAT_DAYS calendar days before ``day`` on which the channel alerted ``symbol`` in a
     tested cell inside the entry window, else None. The research counted every such alert with an entry bar priced

@@ -231,9 +231,10 @@ def member(api, e: dict, now: pd.Timestamp | None = None) -> tuple[str, dict]:
     except em.NoData as exc:
         return "undetermined", {"why": str(exc)[:120]}
     if entry.how != "last" and entry.px > 0:
-        et = entry.at.tz_convert(fade.ET)
-        mins = et.hour * 60 + et.minute
-        if not (fade.PRICE_MIN <= entry.px <= fade.PRICE_MAX and 9 * 60 + 30 <= mins <= 15 * 60 + 44) \
+        # 2026-12-26: the session's own hours (was a fixed 09:30-15:44: on the half day 2026-11-27 three alerts after
+        # the 13:00 close were admitted). The walk of this registration ended at 30 of 30 before this change; no
+        # sample member is added, removed or re-decided by it.
+        if not (fade.PRICE_MIN <= entry.px <= fade.PRICE_MAX and fade.in_entry_window(entry.at.to_pydatetime())) \
                 or entry.at - e["posted_at"] > pd.Timedelta(fade.MAX_ENTRY_DELAY):
             return "no", {"why": "not an event at the baseline's entry", "ssr_basis": basis}
     return "yes", {"ssr_basis": basis}

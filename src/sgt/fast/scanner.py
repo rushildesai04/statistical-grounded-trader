@@ -54,7 +54,15 @@ def detect(bars: pd.DataFrame, now: datetime) -> dict | None:
         return None
     t = len(b) - 1
     last = b.iloc[t]
-    close_et = (last.ts + pd.Timedelta(minutes=1)).tz_convert(ET).time()
+    closes = last.ts + pd.Timedelta(minutes=1)
+    close_et = closes.tz_convert(ET).time()
+    # 2026-12-26: never a bar of a half day's afternoon (a fixed 15:44 read 13:00-15:44 as session time; no stored
+    # spike was affected). The entry bar t+1 must start before the session's own close.
+    try:
+        if closes >= pd.Timestamp(default_calendar().bounds(closes.tz_convert(ET).date()).rth_close):
+            return None
+    except ValueError:                                  # no session that day: nothing to detect
+        return None
     if not FIRST_BAR <= close_et <= LAST_BAR or not PRICE_MIN <= last.close <= PRICE_MAX:
         return None
     prior = b.iloc[max(0, t - VOL_WINDOW):t]

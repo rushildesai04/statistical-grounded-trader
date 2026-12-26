@@ -394,3 +394,15 @@ def test_two_sealed_lines_with_and_without_a_write_time_never_break_the_walk(tmp
     path.write_text(json.dumps(old) + "\n" + json.dumps(new) + "\n")
     c = job.nightly(api, [cand("IN")], ops(tmp_path), path)
     assert c["undetermined"] is None and c["arrived_late"] == 0
+
+
+def test_membership_asks_the_sessions_own_hours(monkeypatch):
+    """2026-12-26: the membership check used a fixed 09:30-15:44 and admitted three alerts after a half day's close."""
+    from sgt.fast import fade
+
+    api = Fake({"IN": flagged(FILLED)})
+    assert job.member(api, cand("IN"))[0] == "yes"
+    seen = []
+    monkeypatch.setattr(fade, "in_entry_window", lambda at: seen.append(at) or False)
+    assert job.member(api, cand("IN")) [1]["why"] == "not an event at the baseline's entry"
+    assert len(seen) == 1 and seen[0].tzinfo is not None

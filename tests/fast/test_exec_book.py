@@ -350,3 +350,26 @@ def test_the_booked_reference_of_a_long_is_set_beside_the_official_offer_and_ent
     assert eb.reference_gap_line(p) == (
         "long entries since 11-25, booked reference against the official offer at the booking (a quote, not a fill): "
         "1 long, the offer was +1.6% from the booked price, quote age 0.4 s; 0 of 1 offered fewer shares than the order")
+
+
+def test_the_nightly_line_carries_the_registered_label_of_the_price_test_class(tmp_path):
+    """2026-12-26: only from the stored single read; absent, oversized or unreadable = no label, never a guess."""
+    import json
+
+    p, reads = tmp_path / "ledger.jsonl", tmp_path / "ssr"
+    reads.mkdir()
+    write(p, [row("short", 100, -0.10, -0.09)])
+    assert "price-test shorts" not in eb.line(p, ssr_reads=reads) and eb.ssr_label(reads) is None
+    fig = {"fills": 24, "full_fills": 24, "net_per_filled_trade": -0.00004, "per_alert_unfilled_at_0": {"mean": None}}
+    rep = {"variant": "short-ssr-limit-v1", "read_on": "2026-12-25", "label": "locate assumed 0.5%", "sample": {"events": 30},
+           "fixed_research_size": {"all_events": {"as_written": {"figures": fig},
+                                                  "as_specified": {"figures": {**fig, "fills": 22, "full_fills": 19}}}}}
+    (reads / "read_2026-12-25.json").write_text(json.dumps(rep))
+    t = eb.line(p, ssr_reads=reads)
+    assert t.endswith("price-test shorts (never counted above): not sellable as the baseline assumes; at a limit at the offer "
+                      "(locate assumed 0.5%): filled 24 of 30 as written and 22 as specified (19 in full), -0.0% / -0.0% per "
+                      "filled trade with a known exit, per alert not established; the registered follow-up condition was not "
+                      "established (single read 2026-12-25)")
+    (reads / "read_2026-12-25.json").write_text("{not json")
+    assert eb.ssr_label(reads) is None and "price-test shorts" not in eb.line(p, ssr_reads=reads)
+    assert eb.ssr_label(tmp_path / "absent") is None
