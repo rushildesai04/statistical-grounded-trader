@@ -256,6 +256,15 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
 | fade: re-short after its stop | -0.00% (n 170; 86 stopped again) | not opened | prereg_post_stop_reentry_2026-12-07 |
 | other: trader rules, ORB, crypto C1/C2/C2M, earnings, large-cap intraday | all FAIL | | docs/findings |
 
+- **Shorting the day's large gainers where shares are listed (`gainer-reversal-lendable-v1`, 2026-12-26): NOT
+  ESTABLISHED, closed.** Registered, gated on 16 months of prices (2,379 events: +2.2% net after one session, +6.1%
+  after five, a gate and not evidence), then read once on 29 sessions with the lender's list in hand and standing
+  quotes. Of 124 gainers 65 were lendable and unrestricted (100 needed); they made -4.4% net after one session and
+  +2.2% after five (lower bound -3.1%, five trades carry it, 22% recalled). The 35 that could not be borrowed fell
+  25.6% in five sessions on closes. Same wall as the high-fee cohort and the price-test variant: the fall is where
+  the shares are not. Do not re-test another threshold, horizon or filter on these samples.
+  `docs/findings/prereg_gainer_reversal_lendable_2026-12-26.md`.
+
 ## 5. Loss reviews (each: facts, classification, lesson, test)
 | trade | facts (official bars) | classification | lesson / action |
 |---|---|---|---|

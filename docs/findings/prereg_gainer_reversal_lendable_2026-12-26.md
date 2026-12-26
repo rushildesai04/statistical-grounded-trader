@@ -167,3 +167,71 @@ What was in hand when this was written: the development result above; the lender
    close; the registered 30% events are a subset, so the registered candidate rule (25%) loses none of them.
 6. Two steps: `prepare` stores bars and quotes and prints counts only; `decide` computes from the stored data and
    writes its result once (a second run refuses).
+
+## Decision result (the one read, 2026-12-26 03:16 ET; `reports/gainer_reversal/result_decide.json`, SHA-256 a95162aa...3d03ba5)
+**NOT ESTABLISHED at both horizons, and the estimates give the idea no support.** Two registered conditions fail
+before any economics: 65 events were lendable and unrestricted (100 needed), and 9% (S1) and 11% (S5) of them have
+no usable cover quote (2% allowed). No figure below is a fill: a bid or an ask at one second, 2,500 dollars, a
+listed share count that is not a locate.
+
+Population (124 events at the 30% threshold on 29 entry sessions, 2026-11-05 to 2026-12-16; adds to 124):
+
+| Class at the decision | Events | Share of 124 | Close-to-close short, one session | five sessions |
+|---|---|---|---|---|
+| Lendable and unrestricted (the priced class) | 65 | 52% | -0.42% | +7.02% |
+| Not lendable (31 absent or zero on the list in hand, 4 with too few shares) | 35 | 28% | +4.78% | +25.56% |
+| Lendable, under the price test | 24 | 19% | -1.72% | +2.78% |
+| Borrow unknown | 0 | 0% | | |
+
+The close-to-close columns are what a price-only study claims. The fall is in the class that could not be sold.
+
+The priced class at standing quotes (sell the bid, cover the ask, 5 minutes before the close):
+
+| | S1 (one session) | S5 (five sessions) |
+|---|---|---|
+| Entered / priced / unresolved cover / no entry quote | 65 / 59 / 6 / 0 | 65 / 58 / 7 / 0 |
+| Entry sessions with a priced event | 22 | 23 |
+| Mean gross | -3.63% | +3.29% |
+| Carry, commission (means) | 0.41%, 0.37% | 1.22%, 0.38% |
+| **Mean net, per priced event** | **-4.41%** | **+2.16%** |
+| One-sided lower bound (sessions resampled, alpha 0.025) | -8.01% | -3.09% |
+| Hedged mean net (lower bound) | -4.03% (-7.45%) | +1.51% (-3.54%) |
+| Winners, of priced | 39% of 59 | 59% of 58 |
+| Lost more than 20%, of priced | 14% of 59 | 14% of 58 |
+| Five worst | -57.7, -57.3, -38.8, -37.4, -28.4% | -95.0 (clip), -43.7, -38.8, -34.0, -25.1% |
+| Five best as a share of the total | total is negative | 144% |
+| Recalled before the fifth session | not applicable | 13 of 58 (22%) |
+| Events' close-to-close short against the quiet lendable stocks' (39,936 stock-days) | -0.42% against -0.08%; difference -0.34%, lower bound -2.68% | +7.02% against +1.31%; difference +5.71%, lower bound -0.64% |
+
+Criteria: S1 meets one of seven (15 sessions). S5 meets three (15 sessions, mean net above 0, hedged mean above 0)
+and fails four (100 events, lower bound, placebo bound, concentration).
+
+Reported, never criteria. By fee in the list at the decision, mean net per priced event: under 10% a year S1 -2.08%
+(32) / S5 +2.16% (32); 10 to 100% -13.56% (14) / -1.22% (15); 100% and over -0.28% (13) / +6.77% (11). Median quoted
+spread at entry 0.68%. Shown size at the bid covered 2,500 dollars on 41% of 59 if the feed's size is in shares, on
+all if it is in round lots: the unit is not verified. Threshold 20%: 314 events, 193 priced, S1 -1.41% on 174 (lower
+bound -3.61%), S5 -0.19% on 173 (-3.62%). Threshold 50%: 32 events, 14 priced, S1 +2.68% on 13 (-4.41%), S5 +10.10%
+on 11 (-0.49%). 10,000 dollars: 61 lendable and unrestricted, S1 -4.22% on 55, S5 +1.57% on 55.
+
+**The unresolved covers are a defect of my registration, said as such.** All 6 at S1 and 8 of the 9 nominal
+fifth-session covers failed one rule: the standing quote was older than 60 seconds (62 to 890 seconds old); one had
+no quote in the half hour. A day after their spike these stocks are quoted thinly, and a best bid and offer that has
+stood for two minutes is still the standing quote. I wrote the 60-second rule to catch halts and did not check it
+against how these names are quoted. The registered result stands as read; nothing is re-scored with another rule.
+The half-day amendment worked as intended: 2 priced events covered on 2026-11-27 and both had a quote.
+
+### What it says
+1. The reversal after a large one-day gain is real on prices in 16 months of development data and again here: +25.6%
+   in five sessions on the 35 stocks nobody could borrow from this lender's list.
+2. On the stocks that could be sold, it is not there at one session (-4.4% net, 39% winners) and is unproven at five
+   (+2.2% net, carried by five trades, one in five recalled, a -95% loser in 58).
+3. This is the third time the same wall appears: the channel's high-fee cohort, the price-test variant, and now every
+   gainer in the market. The return is the price of a constraint (no shares, or the price test), not a pattern a
+   small account with a listed-share feed can collect.
+4. Not shown: that no lender, pre-borrow or option structure could collect it. The read prices one lender's list at
+   2,500 dollars and no other route.
+
+### What follows
+Per the registration a result that is not a PASS starts no book. Shorting daily gainers on listed shares is closed:
+no other threshold, horizon, entry time, stop or filter is tried on these samples, and the 50% and 100%-fee rows
+above are descriptions, not candidates. The sealed channel study keeps its own date and is not touched.
