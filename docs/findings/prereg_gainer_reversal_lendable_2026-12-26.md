@@ -124,3 +124,46 @@ stocks; the run crashed on the duplicate days ("cannot reindex on an axis with d
 was computed for a report, printed or written. No result file exists. Fixed: one cache tag per symbol list, a refusal
 when a cache holds symbols that were not asked for, and a check of the IWM series; a test covers it. The run after
 this note is the one development run.
+
+## Development result (2026-12-26 ~02:53 ET; the one run; `reports/gainer_reversal/result_dev.json`)
+Price only, flat 1.5% cost, no borrow known: a gate, not evidence of a tradable result.
+
+| Horizon | Events | Sessions | Mean net | Lower bound | Hedged mean | Hedged lower bound | Winners | Lose over 20% | Five best, share of total |
+|---|---|---|---|---|---|---|---|---|---|
+| S1 (one session) | 2,379 | 336 | +2.22% | +1.18% | +2.30% | +1.26% | 58.6% | 10.0% of 2,379 | 8% |
+| S5 (five sessions) | 2,378 (1 unresolved) | 336 | +6.14% | +4.69% | +6.50% | +5.07% | 65.2% | 14.2% of 2,378 | 3% |
+
+Both halves of the window are positive at both horizons. By size of the gain (hedged, S1): 30 to 50% -0.17% (1,416
+events, lower bound -1.12%); 50 to 100% +2.77% (600); 100% and over +11.17% (363). The five worst at each horizon
+all sit at the -95% clip: a short of these names without a stop can lose nearly everything it sold.
+**Gate passed for S1 and S5.** The drift exists outside the channel's forward record on prices alone. Whether any of
+it can be borrowed and sold is what the decision leg reads, once.
+
+## Amendment A1 (2026-12-26 ~03:00 ET, before the decision leg was built or any of its prices read): half days
+The registration gives clock times for a full session only. 2026-11-27 closed at 13:00 ET; it is the cover day of
+every S1 event of 11-25 and every S5 event of 11-19. Read as written, those covers have no quote at 15:55 and the
+result would be "not established" by my omission, the same calendar mistake as in the price-test read. Fixed before
+the read, by one rule: **every clock time is a distance from that session's regular close taken from the exchange
+calendar.** Decision 10 minutes before the close (last minute bar 11 minutes before), quotes 5 minutes before, the
+list stamped at least 20 minutes before and received at least 15 minutes before (lists without a receipt time: stamped
+at least 30 minutes before), list age measured from the decision. On a full session these are exactly the registered
+times. A half day can be an entry day (11-27) under the same rule. Nothing else changes.
+What was in hand when this was written: the development result above; the lender's lists in hand for the 33 sessions
+2026-11-05 to 2026-12-23 and the channel's 250 keys, pulled read-only from the runner (no price, no outcome).
+
+## Build choices for the decision leg (2026-12-26, before any of its prices were read)
+1. Last price "at or before 15:49" = the close of the last regular-session minute bar that starts at or before 15:49.
+   Dollar volume = the sum over those bars of the bar's average price x volume.
+2. A day's gain needs the previous session on file, as in the development leg. With no D-2 close on file the D-1
+   price-test trigger cannot have fired: not restricted on that ground.
+3. A recall for S5: on a following session the list in hand shows fewer than ceil(2,500 / decision price) shares, or
+   the symbol is absent, or there is no list. The fee for the carry is the highest listed over D and every session
+   up to and including the cover day; no fee listed on any of them: carry 0 and the event is flagged.
+4. Commission per side = min(max(0.005 x shares, 1), 1% of the side's value), shares = 2,500 / bid. The clip is
+   applied to the net.
+5. Placebo and the events' close-to-close short use the development leg's exit rule (next close within five
+   sessions). A placebo stock's price test is read from daily lows (D and D-1): thousands of stocks have no minute
+   read. The 20% sensitivity reads minute bars for every stock whose daily high was 20% or more above the previous
+   close; the registered 30% events are a subset, so the registered candidate rule (25%) loses none of them.
+6. Two steps: `prepare` stores bars and quotes and prints counts only; `decide` computes from the stored data and
+   writes its result once (a second run refuses).
