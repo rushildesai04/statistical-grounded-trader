@@ -63,6 +63,9 @@ def test_the_alert_books_line_follows_the_switch_and_the_turn_of_month_book_is_l
     b = {x["name"]: x for x in ov.books(db, root)}
     assert b["Alert fade (shorts)"]["verdict"].startswith("switched off") and b["Alert long book"]["verdict"].startswith("switched off")
     assert not any("since 11-12" in x.get("verdict", "") or "measure-only" in x.get("verdict", "") for x in b.values())
+    db.set_flag(long_book.OFF_FLAG, long_book.RETIRED)
+    b = {x["name"]: x for x in ov.books(db, root)}
+    assert b["Alert long book"]["state"] == "off" and b["Alert long book"]["verdict"].startswith("retired by the owner 2026-12-25")
 
 
 def test_calls_are_the_latest_decision_with_tested_and_forward_records(env):

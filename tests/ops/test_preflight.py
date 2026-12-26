@@ -59,6 +59,8 @@ def test_a_switched_off_book_is_said_before_the_open(tmp_path):
     db.set_flag("paused", "1")
     lines = pf.switches(db)
     assert len(lines) == 3 and "PAUSED" in lines[0] and "alert longs are measure-only" in lines[2]
+    db.set_flag("long_off", "retired")                             # owner 2026-12-25: retired is not said every morning
+    assert len(pf.switches(db)) == 2 and not any("longs" in x for x in pf.switches(db))
 
 
 def test_the_switch_text_is_not_worded_as_a_fault(tmp_path):

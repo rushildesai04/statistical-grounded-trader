@@ -579,6 +579,23 @@ def test_long_off_opens_nothing_and_texts_the_setup_as_seen(db, flag, n):
     assert (bold("Buy ABCD") in sent[0]) == (n == 1)
 
 
+def test_a_retired_book_opens_nothing_and_sends_no_text_and_still_records_the_setup(db):
+    """Owner 2026-12-25 ("Retire it."): off and silent. The setup it would have opened is still recorded and scored."""
+    alert_row(db)
+    db.set_flag(lb.OFF_FLAG, lb.RETIRED)
+    sent = []
+    assert lb.is_off(db) and lb.is_retired(db)
+    assert lb.tick(db, feed(DAY), sent.append, now=at(3)) == 0
+    (t,) = trades(db)
+    assert t["status"] == "seen" and sent == []
+    lb.tick(db, feed(DAY), sent.append, now=at(50))
+    assert [x["status"] for x in trades(db)] == ["seen"] and sent == [] and lb.nav(db) == fade.NAV0
+    lb.settle(db, sip({"ABCD": DAY}), cost, now=datetime(2026, 11, 10, 2, 0, tzinfo=timezone.utc))
+    assert trades(db)[0]["net"] is not None                                           # still measured
+    db.set_flag(lb.OFF_FLAG, "1")
+    assert lb.is_off(db) and not lb.is_retired(db)                                    # plain off keeps its one text
+
+
 def test_a_seen_long_is_never_a_trade_and_is_scored_for_the_record(db):
     alert_row(db)
     db.set_flag(lb.OFF_FLAG, "1")

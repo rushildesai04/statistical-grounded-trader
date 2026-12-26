@@ -166,3 +166,10 @@ registered forward tests that need no further building.
    prices against the book's close.
 3. The turn-of-month window of 2026-12-30 (share book and the simulated call) is observed as registered.
 4. No order with real money. Nothing here changes a size, a gate or a registered criterion.
+
+## 8. Alert long book retired (owner, 2026-12-25 night: "Retire it.")
+Evidence put to the owner: 35 settled paper longs, -2.20% a trade, t -2.91, profit factor 0.27; no tested setup made
+money. The switch `long_off` was set to `retired` on the runner at 23:57 ET (no long was open). Retired means: no new
+long; no "seen, not traded" text, no armed text, no daily reminder; the setup the book would have opened is still
+recorded and scored nightly, and the long shadow and its registered read are untouched. Back on only by the owner's
+word.

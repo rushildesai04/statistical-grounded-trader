@@ -528,6 +528,18 @@ def is_off(db: OpsStore) -> bool:
     return v is not None and v != "0"
 
 
+# Owner 2026-12-25 ("Retire it.", after 35 settled paper longs at -2.20% a trade, t -2.91, and no tested setup that
+# made money; docs/findings/ssr_limit_read_2026-12-25.md, section 7). Flag value ``retired``: off as above (no new
+# long; an open one still exits and settles) AND silent: no "seen, not traded" text, no armed text, no daily
+# reminder. The setup the book would have opened is still recorded as ``seen`` and scored nightly, so the record and
+# the long shadow lose nothing. Back on only by the owner's word.
+RETIRED = "retired"
+
+
+def is_retired(db: OpsStore) -> bool:
+    return db.flag(OFF_FLAG) == RETIRED
+
+
 def _window_over(row: dict, now: datetime) -> bool:
     posted = pd.Timestamp(row["posted_at"]).tz_convert("UTC")
     return pd.Timestamp(now) >= posted + pd.Timedelta(fade.MAX_ENTRY_DELAY) + long_shadow.REOPEN_MAX + LIVE_WATCH + GRACE
@@ -677,7 +689,7 @@ def tick(db: OpsStore, bars: LiveBars, send, now: datetime | None = None, arm=No
                 log.info("long %s %s: not opened in this pass: %s", row["symbol"], s.kind, unobserved_words(seen_to))
                 continue                                   # looked at again next pass; recorded when the window ends
             if off:
-                if _insert(db, row, s, t, SEEN, now):
+                if _insert(db, row, s, t, SEEN, now) and not is_retired(db):      # retired: recorded, never texted
                     send(seen_text(db, row["symbol"], s, t) + now_line + matrix_line(raw, now))
                 continue
             # owner 2026-12-09 (long-offer-entry-v1): every check above allowed the long. It is priced now, from the
@@ -770,6 +782,8 @@ def matrix_line(raw: pd.DataFrame, now: datetime) -> str:
 def _arm(db: OpsStore, row: dict, f: pd.DataFrame, now: datetime, off: bool, arm, extra: str = "") -> None:
     """Text a pending setup once, before it fills. Never lets a failure reach the book: logged."""
     try:
+        if is_retired(db):                                 # owner 2026-12-25: a retired book sends no text
+            return
         from sgt.fast import long_armed
 
         msg = long_armed.note(db, row, f, now, off)

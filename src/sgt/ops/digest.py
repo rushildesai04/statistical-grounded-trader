@@ -645,7 +645,7 @@ def long_today(db: OpsStore, day: date) -> tuple[list[str], float]:
 
     lt = long_book.today_line(db, day.isoformat())
     off = ([f"\U0001F440 {bold('longs')} {italic('measure-only')} (your choice): each setup is texted as seen, none is "
-            "traded or counted"] if long_book.is_off(db) else [])
+            "traded or counted"] if long_book.is_off(db) and not long_book.is_retired(db) else [])   # retired 2026-12-25: silent
     seen = long_book.seen_line(db, day.isoformat())
     off += [f"\U0001F440 {seen}"] if seen else []
     dear = long_book.costly_line(db, day.isoformat())           # owner 2026-11-20: listed, never bought or counted
