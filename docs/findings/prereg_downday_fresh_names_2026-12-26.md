@@ -54,3 +54,35 @@ standard deviation); share of names where down-day calls beat that name's plain 
 - FAIL: the lead is labelled "not confirmed on unseen stocks"; no engineering goes to it before its own forward
   decision; the megacap long book is described as a market-timed long exposure with no demonstrated selection edge.
 - No variant (another threshold, another horizon, a different model) is tried on this sample after the result.
+
+## Result (2026-12-26 ~04:00 ET, the one run; `reports/downday_fresh/result.json`, SHA-256 3c848586...6bb16e4)
+**FAIL: T1 is not met; T2 is met.** 80 names, 126,118 name-days, 2020-01-02 to 2026-06-30; 5,445 down-day calls on
+79 names (size requirement met).
+
+| Test | Sessions | Mean | Lower bound | Met |
+|---|---|---|---|---|
+| T1: down-day calls, session mean, net of 4 bp | 1,155 | +0.115% | -0.017% | no (halves +0.158% / +0.071%, both above 0; the bound is not) |
+| T2: down-day calls minus the plain dips of the same session | 1,147 | +0.100% | +0.006% | yes |
+
+Per name-day, pooled (reported): down-day calls +0.364% (54% winners of 5,445); plain dips +0.056% (25,591); long
+calls on other days +0.076% (8,097); an ordinary day +0.057%. By year, calls against plain dips: 2020 +0.92% / +0.22%;
+2021 +0.38% / +0.19%; 2022 -0.05% / -0.21%; 2023 +0.07% / +0.02%; 2024 +0.26% / +0.05%; 2025 +0.67% / +0.06%; 2026
+(to June) +0.50% / +0.05%. Down-day calls beat that name's own plain dips on 57 of 77 names with 20 of each. The five
+best sessions are 51% of the session total. T1 at twice the cost: +0.075% (lower bound -0.057%); at 30 basis points:
+-0.145%. Worst calls: -27.0%, -26.0%, -17.4%, -14.8%, -14.2%, all in March 2020.
+
+### Reading it
+- The model's information is real on stocks it never saw: on the same day, among stocks that are down, the ones it
+  calls do better than the ones it does not (T2), in every year of seven.
+- That it PAYS per session after costs is not shown at the registered confidence (T1). The per-call average
+  (+0.36%) is three times the per-session average (+0.12%) because calls bunch on a few heavy days: half of the
+  session total comes from five sessions. A book that needs those days carries their risk (-27% in a day on the
+  worst call).
+- The result lives or dies on execution cost: +0.115% a session at 4 basis points, about zero near 15, negative at
+  30. Tonight's quote measurement of the megacap book's own orders put one side at +7.4 basis points (-2.3 to +18.4)
+  against the close it books. That is the open quantity, and it is measurable.
+- One sentence of the registration's FAIL consequence is wrong for this outcome and is corrected here rather than
+  applied: with T2 met, the megacap long book is NOT described as having "no demonstrated selection edge". Accurate:
+  selection among down stocks shown on unseen names; profitability per session after costs not established.
+The rest of the FAIL consequence stands: the lead is "not confirmed on unseen stocks" as a paying rule, no variant
+is tried on this sample (no per-call weighting, no other threshold), and the forward ledger keeps its date.

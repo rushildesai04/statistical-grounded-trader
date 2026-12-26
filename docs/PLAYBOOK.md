@@ -265,6 +265,13 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
   the shares are not. Do not re-test another threshold, horizon or filter on these samples.
   `docs/findings/prereg_gainer_reversal_lendable_2026-12-26.md`.
 
+- **The daily model's down-day long calls on 80 large caps it never saw (`downday-fresh-v1`, 2026-12-26): FAIL, one
+  of two tests met.** The calls beat the same session's plain dips by +0.100% (lower bound +0.006%, 1,147 sessions):
+  the model picks on unseen stocks. Their session mean net of 4 basis points, +0.115%, has a lower bound of -0.017%,
+  half the total from five sessions, and is gone at about 15 basis points of cost. No variant on this sample; the
+  megacap forward ledger keeps 2027-04-30. `docs/findings/prereg_downday_fresh_names_2026-12-26.md`,
+  `docs/findings/alpha_research_plan_2026-12-26.md`.
+
 ## 5. Loss reviews (each: facts, classification, lesson, test)
 | trade | facts (official bars) | classification | lesson / action |
 |---|---|---|---|
