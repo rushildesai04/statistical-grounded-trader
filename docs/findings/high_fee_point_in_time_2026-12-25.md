@@ -71,3 +71,40 @@ says the profit is not concentrated in the names whose listing vanished.)
    10% or more under the previous close, the definition of `sgt.fast.exec_model.ssr`); a split between two days
    would distort it. A first pass that also counted pre-market prints gave 32 of 67 (+11.47% against +1.80%); the
    regular-hours figures above replace it.
+
+## Correction (2026-12-25, night; owner's second review)
+
+**1. The event moment was not the registered event's decision time.** Section 1 took "when our row for the first
+regular-session alert was written". Checked against the forward record's own events (their post times, from the
+forward test's loader) and the stored receipt of exactly that alert:
+
+| Check on the 250 discovery events | Result |
+|---|---|
+| A row was written AFTER the registered event's receipt and lent it a later list | 0 events: where a receipt is stored, the row's time equals it |
+| The moment came from an EARLIER alert of another kind in the same session | 17 events |
+| The registered alert has no stored receipt (the row used was not the registered event) | 39 events, 8 of them in the high-fee cohort |
+
+So no borrow list from after the decision entered the cohort, but 8 high-fee members were placed by a row that was
+not their event. Rebuilt at the registered decision time (the later of the receipt of that alert and the start of the
+tested minute; no stored receipt = unknown):
+
+| | Alerts | Sessions | Mean net | Win | Bootstrap 5th pct | Five best / total |
+|---|---|---|---|---|---|---|
+| Section 1 (first row of the session) | 69 | 29 | +6.71% | 62% | +3.38% | 45% |
+| **At the registered decision time** | **61** | 29 | **+5.20%** | 59% | **+1.56%** | **65%** |
+
+Low fee 93 (-3.23%), no shares 57, unknown 39. The figure fell by a point and a half, its lower bound by more than
+half, and five alerts now make two thirds of the total. This replaces the 69 as "what the system could have
+selected". `sgt.fast.high_fee_pit` now computes it this way (the first version is kept in the file as a dated
+comment). The execution measures of section 2 were made on the 69 and are not recomputed.
+
+**2. The 40 unrestricted alerts are not established executable trades.** Section 2 called them "the part of this
+cohort's evidence that is executable as modelled". Withdrawn. They lack one obstacle, the short-sale restriction. A
+granted locate, liquidity at the size, the price obtained and the fill remain assumptions for them as for the rest.
+
+**3. The scanner relation is retrospective.** `scanner_vs_alert_2026-12-25.md` conditions on whether the scanner
+flagged the name at any time that session, which includes after the alert. It is a description of the sample and is
+not a filter. Only a scanner flag that existed before the alert could enter a prospective hypothesis, and none is
+registered.
+
+The sealed test named in section 3 was read once that night: `ssr_limit_read_2026-12-25.md`.

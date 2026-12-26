@@ -6,8 +6,13 @@ borrow fact; on the discovery sample 3 of 54 such facts sat on a later alert, an
 fact at all. A selection can only use what was in hand at the event, so this module rebuilds the cohort from the
 stored stock-loan lists themselves:
 
-- event moment T = when our row for the symbol-session's first regular-session alert was written (``created_at``;
-  ``posted_at`` when missing);
+- event moment T = the REGISTERED event's decision time (corrected 2026-12-25, owner's second review): the forward
+  record's own event (its post time), our stored receipt of exactly that alert (the row with the same symbol and post
+  time), and the later of that receipt and the start of the tested minute (``fade.entry_start``), as the registered
+  rule decides. No stored receipt for that alert, or a receipt more than five minutes after the post: unknown. The
+  first version took the earliest regular-session row of the symbol-session instead; on the discovery sample that was
+  an earlier alert of another kind for 17 events, and for 8 high-fee events a row that was not the registered event
+  at all (`high_fee_point_in_time_2026-12-25.md`, correction);
 - the list in hand at T = the latest list whose receipt time is at or before T. Lists stored before receipt times
   existed (before 2026-11-27) count as in hand only when their stamp is at least 15 minutes before T (a list is
   stamped before it is fetched, and lists are fetched every 15 minutes);
@@ -22,11 +27,13 @@ from __future__ import annotations
 import bisect
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 
+from sgt.fast import fade
 from sgt.fast import high_fee_read as hf
 from sgt.fast.borrow import STALE
 
@@ -35,18 +42,36 @@ LOOK_BACK = 8                            # lists examined before T (two hours of
 NAME = "high_fee_read_{point}_point_in_time.json"
 
 
-def _moments(ops_db: Path) -> pd.DataFrame:
+NO_RECEIPT, LATE = "no stored receipt for the registered event", "received more than five minutes after the post"
+
+
+def _moments(ops_db: Path, posted: pd.DataFrame) -> pd.DataFrame:
+    """Per registered event (``posted``: symbol, session, posted_at of the forward record's own events): the decision
+    time T, or no T with the reason. The receipt is the row of exactly that alert, never another alert of the day."""
     con = sqlite3.connect(f"file:{ops_db}?mode=ro", uri=True, timeout=30)
     try:
-        rows = pd.read_sql_query("SELECT symbol, session, posted_at, created_at FROM fade_trades ORDER BY posted_at, id",
-                                 con)
+        rows = pd.read_sql_query("SELECT symbol, posted_at, created_at FROM fade_trades ORDER BY created_at, id", con)
     finally:
         con.close()
-    at = pd.to_datetime(rows.posted_at, utc=True, errors="coerce")
-    rows["T"] = pd.to_datetime(rows.created_at, utc=True, errors="coerce").fillna(at)
-    et = at.dt.tz_convert("America/New_York")
-    regular = rows[(et.dt.hour * 60 + et.dt.minute >= 9 * 60 + 30) & (et.dt.hour < 16) & rows["T"].notna()]
-    return regular.groupby(hf.KEYS, as_index=False)["T"].min()
+    rows["posted_at"] = pd.to_datetime(rows.posted_at, utc=True, errors="coerce")
+    rows["received"] = pd.to_datetime(rows.created_at, utc=True, errors="coerce")
+    rows = rows.dropna(subset=["posted_at", "received"]).drop_duplicates(["symbol", "posted_at"])
+    ev = posted[[*hf.KEYS, "posted_at"]].assign(posted_at=pd.to_datetime(posted.posted_at, utc=True, errors="coerce"))
+    ev = ev.merge(rows[["symbol", "posted_at", "received"]], on=["symbol", "posted_at"], how="left", validate="many_to_one")
+    start = pd.Series([pd.Timestamp(fade.entry_start(p.to_pydatetime())) if pd.notna(p) else pd.NaT for p in ev.posted_at],
+                      index=ev.index, dtype="datetime64[ns, UTC]")
+    ev["T"] = pd.concat([ev.received, start], axis=1).max(axis=1).where(ev.received.notna())
+    late = ev["T"].notna() & (ev["T"] - ev.posted_at > pd.Timedelta(fade.MAX_ENTRY_DELAY))
+    ev["no_moment"] = pd.Series(NO_RECEIPT, index=ev.index).where(ev["T"].isna()).mask(late, LATE)
+    ev.loc[late, "T"] = pd.NaT
+    return ev[[*hf.KEYS, "T", "no_moment"]]
+
+
+# Superseded 2026-12-25 (owner's second review: the moment must be the registered event's decision time):
+# def _moments(ops_db):  # earliest ``created_at`` (else ``posted_at``) among the symbol-session's regular-session rows
+#     rows = SELECT symbol, session, posted_at, created_at FROM fade_trades ORDER BY posted_at, id
+#     rows["T"] = created_at, filled with posted_at; regular = rows posted 09:30-16:00 ET
+#     return regular.groupby(KEYS)["T"].min()
 
 
 class Lists:
@@ -94,19 +119,21 @@ class Lists:
         return {"pit": "unknown", "pit_basis": "no usable list in hand", "pit_stamp": None}
 
 
-def cohorts(events: pd.DataFrame, ops_db: Path, borrow_root: Path) -> pd.DataFrame:
-    """``events`` (symbol, session, ...) with the point-in-time cohort added. Reads no outcome."""
+def cohorts(events: pd.DataFrame, ops_db: Path, borrow_root: Path, posted: pd.DataFrame) -> pd.DataFrame:
+    """``events`` (symbol, session, ...) with the point-in-time cohort added. ``posted``: the forward record's own
+    events with their post times (symbol, session, posted_at). Reads no outcome."""
     lists = Lists(borrow_root)
-    ev = events.merge(_moments(ops_db), on=hf.KEYS, how="left", validate="one_to_one")
+    ev = events.merge(_moments(ops_db, posted), on=hf.KEYS, how="left", validate="one_to_one")
     facts = [lists.in_hand(t.to_pydatetime(), s) if pd.notna(t) else
-             {"pit": "unknown", "pit_basis": "no regular-session row", "pit_stamp": None}
-             for s, t in zip(ev.symbol, ev["T"])]
-    return pd.concat([ev.reset_index(drop=True), pd.DataFrame(facts)], axis=1)
+             {"pit": "unknown", "pit_basis": why if isinstance(why, str) else "not an event of the forward record",
+              "pit_stamp": None}
+             for s, t, why in zip(ev.symbol, ev["T"], ev.no_moment)]
+    return pd.concat([ev.drop(columns=["no_moment"]).reset_index(drop=True), pd.DataFrame(facts)], axis=1)
 
 
-def summary(forward_csv: Path, ops_db: Path, borrow_root: Path, events: pd.DataFrame) -> dict:
+def summary(forward_csv: Path, ops_db: Path, borrow_root: Path, events: pd.DataFrame, posted: pd.DataFrame) -> dict:
     """The registered arithmetic (``hf.evaluate``, no verdict) on the point-in-time cohorts of a fixed sample."""
-    ev = cohorts(events, ops_db, borrow_root)
+    ev = cohorts(events, ops_db, borrow_root, posted)
     cross = pd.crosstab(ev.cohort, ev.pit)
     out = {"note": "point-in-time companion; NOT the registered evaluation", "prereg": hf.PREREG,
            "events": int(len(ev)), "basis": {str(k): int(v) for k, v in ev.pit_basis.value_counts().items()},
@@ -125,7 +152,8 @@ def summary(forward_csv: Path, ops_db: Path, borrow_root: Path, events: pd.DataF
     return out
 
 
-def write_companion(forward_csv: Path, ops_db: Path, borrow_root: Path, out_dir: Path, stored: dict) -> Path | None:
+def write_companion(forward_csv: Path, ops_db: Path, borrow_root: Path, out_dir: Path, stored: dict,
+                    posted: Callable[[], pd.DataFrame]) -> Path | None:
     """For each registered read on file, write its companion once (exclusive create), on the read's own sample cut.
     Returns the path written, or None. Never touches the registered files."""
     for point, read in sorted(stored.items(), key=lambda kv: int(kv[0])):
@@ -134,7 +162,7 @@ def write_companion(forward_csv: Path, ops_db: Path, borrow_root: Path, out_dir:
             continue
         ev = hf.events(forward_csv, ops_db)
         doc = {"read_point": int(point), "cut_session": read["cut_session"],
-               **summary(forward_csv, ops_db, borrow_root, ev[ev.session <= read["cut_session"]])}
+               **summary(forward_csv, ops_db, borrow_root, ev[ev.session <= read["cut_session"]], posted())}
         with open(path, "x", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)
         return path
