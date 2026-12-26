@@ -1,0 +1,97 @@
+# Pre-registration: shorting the day's large gainers into the close, only where shares are listed, at quotes and the recorded fee (`gainer-reversal-lendable-v1`, 2026-12-26)
+
+Status: FROZEN by this commit, before the script exists and before any return of any event below is computed.
+Script `scripts/gainer_reversal_study.py`: `dev` (run ONCE), then `decide` (run ONCE, only after a development pass).
+Owner, 2026-12-26: "Do not wait passively until April for existing registrations to mature. Preserve those studies,
+but develop independent, properly registered hypotheses in parallel where justified."
+
+## Why this, and what argues against it
+The largest regularity this project has measured is what happens after a small stock's attention day: from the
+close of a channel alert day the stock was 2.5% lower a day later and 6.3% lower after five days (2,319 alert days,
+2025-01 to 2026-06, `prereg_alert_after_day_2026-11-17`). It was never a trade: a short held overnight needs shares
+every night, at a fee. Its forward test on lendable names (`prereg_after_day_borrow_forward_2026-11-17`) is sealed
+at 120 of 300 events and the channel is dark until 2027-01-04.
+
+The mechanism (buying pressure from attention, then reversal; Barber and Odean 2008; the extreme-daily-return effect
+of Bali, Cakici and Whitelaw 2011) does not depend on that channel. The runner has stored the lender's list (shares
+and annual fee, about 19,000 symbols) every 15 minutes since 2026-11-05. So the same question can be asked of every
+US stock that gained 30% or more in a day, whether or not the channel named it: a much larger sample, available now.
+
+Why this entry and not the intraday fade: the intraday fade's entry minute has a median range of 7% of price and
+its best events are under the short-sale price test. A stock that is UP 30% on the day is, by that rule's own
+definition, almost never under the price test that day; an order five minutes before the close is sent against a
+standing quote with a known list in hand; nothing has to be filled in the first seconds of a spike.
+
+Against it, stated first:
+- Our own finding 11: spikes we detect ourselves fade +0.11% in the hour before costs; "the edge is the channel's
+  selection, not the price pattern". That was the 60-minute intraday fade; the multi-day horizon on self-detected
+  events has not been measured. It may fail the same way.
+- The high-fee finding: on channel alerts the profit sat in the names with a fee of 100% a year or more. Lendable at
+  a low fee may be exactly the gainers that do not fall.
+- The development window overlaps a period whose channel-alert subset was already seen falling (above). Development
+  is therefore a gate, not evidence. The judge is the lendable sample, which nothing has scored.
+- One lender's list is not a granted locate; a quote is not a fill. A pass here earns a paper record, nothing more.
+Prior: a FAIL is more likely than a PASS.
+
+## Kept apart from the sealed study
+No symbol-day inside the channel's forward record takes part: an event is dropped when the symbol had a channel
+alert day (any row of `reports/alert_fade/forward.csv`, keys only) on D or on any of the five sessions before D or
+after D. The sealed study's events and outcomes are not read, computed or pooled.
+
+## Universe
+US common stocks from the data vendor's asset list (active and inactive), listed on NYSE, NASDAQ or NYSE American.
+Dropped by name: funds, ETFs, ETNs, trusts, notes, warrants, units, rights, preferred. Dropped by symbol: anything
+not purely letters, and five-letter symbols ending in W, R or U.
+
+## Development (price only; run once; a gate)
+Sessions 2025-07-01 to 2026-10-30. Event: split-adjusted close-to-close gain of 30% or more on D; raw close $1 to
+$50; raw close x volume at least $1,000,000; the first such day of a symbol in any six sessions. Trade: short at the
+close of D, cover at the close of D+1 (S1) and of D+5 (S5). Cost: a flat 1.5% round trip. No borrow is known for
+this period: the leg says only whether the drift exists at all outside the channel.
+Hedged result = the short's net plus IWM's close-to-close return over the same days (the short is long the market's
+fall; the hedge takes that out).
+**Gate:** for at least one horizon, hedged mean net above 0 with the one-sided session-bootstrap lower bound above 0
+at alpha = 0.05 / 2 (10,000 resamples of entry sessions, seed 20261226), and at least 300 events. No gate, no
+`decide`: the lendable sample stays unread and the idea is closed.
+
+## The decision (lendable sample; run once; only horizons that passed the gate)
+Entry sessions D from 2026-11-05 to 2026-12-16 (so that D+5 is on file). Everything is taken as it stood before the
+order:
+- **Event at 15:50 ET.** From the stock's regular-session minute bars of D: last price at or before 15:49 is 30% or
+  more above the previous close (split-adjusted to D); that price is $1 to $50; dollar volume through 15:49 is at
+  least $1,000,000; first event of the symbol in six sessions. Candidates for the minute-bar read are the symbol-days
+  whose daily HIGH is 25% or more above the previous close.
+- **List in hand.** The lender's latest list stamped at or before 15:40 ET that had been received by 15:45 ET (lists
+  stored before receipt times existed: stamped at or before 15:30 ET). Older than 3 hours: borrow unknown. LENDABLE
+  = the list shows at least ceil(2,500 / price) shares.
+- **Price test.** Restricted when the regular-session low of D through 15:49, or the daily low of D-1, is 10% or more
+  under that day's previous close (from bars, not the listing market's notice). A restricted event is counted and
+  NOT priced: a short cannot be sold at the bid there.
+- **Prices are standing quotes, not closes.** Sell 2,500 dollars at the national best BID at 15:55:00 ET on D. Cover
+  at the national best ASK at 15:55:00 ET on D+1 (S1) or D+5 (S5). S5 covers earlier, at 15:55:00 of the first
+  following session whose list in hand no longer shows the shares (a recall) or is missing. No usable quote at the
+  entry (none, a zero side, ask at or under bid, older than 60 s): no trade, counted. No usable quote at the cover:
+  the event is UNRESOLVED and the result is then not established for that horizon if more than 2% of events are so.
+- **Costs.** Carry: the highest annual fee in the lists in hand over the days held, / 360, x calendar days. Commission
+  each side: the lender's published fixed schedule, 0.005 dollars a share, at least 1 dollar, at most 1% of the trade
+  value (advertised, not verified at an account). A split inside the hold is applied from the adjusted bars.
+  Returns clipped at -95% / +300%.
+- **Benchmarks.** (1) Hedged: net plus IWM's return over the same days, close to close. (2) Placebo: on the same D,
+  every lendable, unrestricted stock of the universe in the same price and dollar-volume band whose day's gain is
+  between -5% and +5%; its close-to-close short over the same horizon, against the events' close-to-close short.
+- **PASS for a horizon needs ALL:** at least 100 priced events on at least 15 entry sessions; mean net above 0;
+  one-sided session-bootstrap lower bound of the mean net above 0 at alpha = 0.05 / 2; hedged mean net above 0; the
+  events' mean close-to-close short return above the placebo's with the session-bootstrap lower bound of the
+  difference above 0; the five best trades make less than half of the total. Fewer than 100 priced events or 15
+  sessions: NO VERDICT (recorded as not established, never as a pass).
+- Reported with it, never criteria: the share of gainers that were lendable, restricted, unknown; results by fee
+  band (under 10%, 10 to 100%, 100% and over); the not-lendable gainers at closes (what paper would have claimed);
+  recalls; share losing more than 20% and the five worst (there is no stop); quoted spread and shown size at entry;
+  sensitivity to a 20% and a 50% threshold and to a $10,000 position against the shown size.
+
+## What follows
+- PASS: not a live rule and no money. A record-only prospective book starts on the next session: decisions stamped
+  at 15:50 ET from live data with the list in hand, quotes captured at 15:55, scored as above, read once at a fixed
+  count registered before its first event. Broker-paper orders only when a margin paper account exists.
+- FAIL or no gate: recorded; shorting daily gainers is closed, and the sealed channel study keeps its own date.
+- Not done: no other threshold, horizon, entry time, stop or filter is tried on these samples after a result.
