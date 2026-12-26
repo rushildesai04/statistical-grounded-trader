@@ -95,3 +95,20 @@ order:
   count registered before its first event. Broker-paper orders only when a margin paper account exists.
 - FAIL or no gate: recorded; shorting daily gainers is closed, and the sealed channel study keeps its own date.
 - Not done: no other threshold, horizon, entry time, stop or filter is tried on these samples after a result.
+
+## Build choices for the development leg (2026-12-26, written before the leg was run)
+The registration above is silent on four points. Each choice below was fixed with the script, before any outcome
+existed, and none is a change of a registered term.
+1. **A day's gain needs the previous session on file.** A gain measured across a missing session (a halt, a listing
+   gap) is not a one-day gain and is not an event.
+2. **A missing exit close.** When the stock has no bar on D+1 (or D+5), its next close within five sessions is the
+   exit; with none, that horizon is unresolved for the event: counted, not scored. The count is printed.
+3. **Channel keys.** The (symbol, session) pairs come from the Mac's copy of the forward record (249 rows, sessions
+   2026-10-30 to 2026-12-18). No other column is read. Channel alert days before the forward record began are NOT
+   removed: the registration names the forward record only, so the development sample overlaps the channel's own
+   history and is a gate, not independent evidence. The decision leg uses the runner's copy.
+4. **The hedge** is IWM's close-to-close return over the nominal one or five sessions, also when an exit was late.
+Known limit of the data, not corrected: the vendor's asset list can reuse a symbol for a later company; a jump across
+two companies under one symbol would count as a gain. The dollar-volume floor is the only guard.
+Script: `scripts/gainer_reversal_study.py` (`fetch` caches bars and computes no outcome; `dev` runs once and refuses a
+second run). Tests: `tests/fast/test_gainer_reversal_study.py`, synthetic bars only.
