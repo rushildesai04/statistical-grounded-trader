@@ -112,3 +112,8 @@ Known limit of the data, not corrected: the vendor's asset list can reuse a symb
 two companies under one symbol would count as a gain. The dollar-volume floor is the only guard.
 Script: `scripts/gainer_reversal_study.py` (`fetch` caches bars and computes no outcome; `dev` runs once and refuses a
 second run). Tests: `tests/fast/test_gainer_reversal_study.py`, synthetic bars only.
+
+**Count-only check before the run (2026-12-26 ~02:50 ET, no return read):** 5,508 symbols with bars, 395 sessions;
+2,379 development events on 1,274 symbols and 336 sessions; median gain 44%, 1% of events above 497%, largest
+15,926%. The eight largest were checked against the vendor's reverse-split list (1,530 reverse splits in the window):
+none falls on a reverse split's first day, so they stay in as the data shows them. No event was removed by hand.
