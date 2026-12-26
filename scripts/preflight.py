@@ -135,7 +135,7 @@ def switches(db: OpsStore) -> list[str]:
         out.append("everything is PAUSED: no book trades until it is resumed")
     if fade.is_off(db):
         out.append("alert shorts (fade) are OFF: no short trades and no short texts today")
-    if long_book.is_off(db):
+    if long_book.is_off(db) and not long_book.is_retired(db):    # retired (owner 2026-12-25): not said every morning
         out.append("alert longs are measure-only: each setup is texted as seen, none is traded or counted")
     return out
 

@@ -108,7 +108,9 @@ def books(db: OpsStore, root: Path) -> list[dict]:
                 "trades": int(ln), "per_trade": _f(lm), "total": _f(long_book.nav(db) / NAV0 - 1),
                 "nav": _f(long_book.nav(db)),
                 "tested": "-2.1% per trade, 14% winners; loses in every tested slice",
-                "verdict": ("switched off; the shadow book still scores every alert" if long_off else
+                "verdict": ("retired by the owner 2026-12-25; setups are still recorded and scored, no texts"
+                            if long_book.is_retired(db) else
+                            "switched off; the shadow book still scores every alert" if long_off else
                             "on, paper (owner 11-18); every tested setup lost on past alerts")})
     return out
 
