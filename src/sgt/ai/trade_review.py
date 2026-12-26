@@ -28,7 +28,7 @@ MAX_ATTEMPTS, PER_TICK, MAX_OUT = 3, 4, 3000
 BarsFn = Callable[[str, datetime, datetime], pd.DataFrame]   # IEX 1-minute bars (ts UTC) in [start, end)
 # /app/src/sgt/ai -> /app/docs on Fly (Dockerfile copies docs/PLAYBOOK.md), repo docs/ locally
 PLAYBOOK = Path(__file__).resolve().parents[3] / "docs" / "PLAYBOOK.md"
-TESTED_CHARS = 16_000                      # 2026-11-12: sections 3-4 reached 12.3k; a test guards silent truncation
+TESTED_CHARS = 17_000                      # 2026-12-26: sections 3-4 reached 16.5k (was 16,000 since 2026-11-12); a test guards silent truncation
 NOTE_SETTLE = timedelta(minutes=2)         # the owner saves in bursts: review a note once it has rested
 # 2026-11-12 (owner: the analyses were wrong): the minute path is SIP (all venues), free 15 minutes late, so a first
 # review waits until SIP covers the whole window (exit + 10 min path tail + 16 min). IEX-only paths showed RETO's

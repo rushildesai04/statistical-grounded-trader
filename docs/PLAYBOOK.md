@@ -256,6 +256,11 @@ marks the spree. Held-out result: **+1.12% per trade net of costs**, win 57%, n 
 | fade: re-short after its stop | -0.00% (n 170; 86 stopped again) | not opened | prereg_post_stop_reentry_2026-12-07 |
 | other: trader rules, ORB, crypto C1/C2/C2M, earnings, large-cap intraday | all FAIL | | docs/findings |
 
+- **Shorting 30% daily gainers on listed shares (2026-12-26): NOT ESTABLISHED, closed.** Lendable 65 of 124: -4.4%
+  net after one session, +2.2% after five (bound -3.1%); the 35 not lendable fell 25.6%. `prereg_gainer_reversal_lendable_2026-12-26`.
+- **Model's down-day long calls on 80 unseen large caps (2026-12-26): FAIL.** Beat same-day plain dips (+0.10%, bound
+  +0.006%); net per session +0.115%, bound -0.017%, gone near 15 bp of cost. `prereg_downday_fresh_names_2026-12-26`.
+
 ## 5. Loss reviews (each: facts, classification, lesson, test)
 | trade | facts (official bars) | classification | lesson / action |
 |---|---|---|---|
